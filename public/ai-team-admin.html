@@ -17,7 +17,7 @@
     <section class="team-head">
       <p class="team-muted">لوحة الأدمن — فريق العوامي الذكي</p>
       <h1>فريق تطوير الموقع والتطبيق</h1>
-      <p class="team-muted">الفريق يقرأ فهرس المستودع ويحمّل الملفات النصية الأكثر ارتباطًا بكل مهمة، ثم يراجعها عبر 8 مجموعات تضم 40 دورًا تخصصيًا. موافقتك تنشئ فرعًا مستقلًا وPull Request مسودة فقط؛ لا يوجد دمج أو نشر تلقائي.</p>
+      <p class="team-muted">الفريق يقرأ فهرس المستودع ويحمّل الملفات النصية الأكثر ارتباطًا بكل مهمة، ثم يراجعها عبر 8 مجموعات تضم 40 دورًا تخصصيًا. الموافقة الأولى تنشئ Pull Request مسودة على فرع معزول. بعد المراجعة يُنقل نفس الطلب إلى main مع إبقائه مسودة حتى تكتمل فحوص CI؛ ولا يصبح جاهزًا للدمج أو النشر إلا بموافقة نهائية منفصلة منك.</p>
       <div id="teamAuthStatus" class="team-status" role="status">جارٍ التحقق من صلاحية الأدمن…</div>
       <div id="teamGithubStatus" class="team-status" role="status">جارٍ التحقق من اتصال GitHub…</div>
       <div class="team-roles" aria-label="المجموعات الأربعون للفريق">
@@ -38,7 +38,7 @@
         <textarea id="teamTaskInput" maxlength="5000" placeholder="مثال: راجع طريقة تسجيل الدخول الموحد بين الموقع وتطبيق Android واقترح خطة آمنة…" required disabled></textarea>
         <div class="team-row"><button id="teamRunButton" class="team-button" type="submit" disabled>شغّل فريق التطوير</button><button id="teamRefreshButton" class="team-button secondary" type="button" disabled>تحديث المهام</button></div>
       </form>
-      <p class="team-muted">لا تضع كلمات مرور أو مفاتيح API أو بيانات عملاء في وصف المهمة. يظل Gemini هو المنسق، وقد يستخدم OpenRouter المجاني للمراجعة الثانية عند توفره. إنشاء Pull Request لا يعني تشغيل الاختبارات أو الدمج أو النشر؛ يلزم فحص الـ PR قبل أي اعتماد نهائي.</p>
+      <p class="team-muted">لا تضع كلمات مرور أو مفاتيح API أو بيانات عملاء في وصف المهمة. يظل Gemini هو المنسق، وقد يستخدم OpenRouter المجاني للمراجعة الثانية عند توفره. إنشاء المسودة لا يشغّل اختبارات الإنتاج. افحص تغييرات PR ونتيجة CI على main بنفسك؛ الموافقة النهائية وحدها تطلق مسار الدمج والنشر.</p>
       <div id="teamNewResult" class="team-hidden"></div>
     </section>
     <section class="team-panel">

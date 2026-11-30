@@ -24,6 +24,7 @@ jobs:
     outputs:
       merged: ${{ steps.publish.outputs.merged }}
       merge_sha: ${{ steps.publish.outputs.merge_sha }}
+      pr_number: ${{ steps.publish.outputs.pr_number }}
     steps:
       - name: Verify signed admin approval, exact commit and CI, then merge
         id: publish
@@ -67,7 +68,6 @@ jobs:
 
             const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
             if (pr.state !== 'open' || pr.merged || pr.draft) fail('pull request is not open and ready');
-            if (String(pr.user?.login || '').toLowerCase() !== owner.toLowerCase()) fail('pull request author is not the repository owner automation');
             if (String(pr.base?.ref || '') !== 'main') fail('pull request target is not main');
             if (String(pr.head?.ref || '') !== branch || String(pr.head?.sha || '') !== headSha) fail('pull request changed after admin review');
             if (String(pr.head?.repo?.full_name || '').toLowerCase() !== (owner + '/' + repo).toLowerCase()) fail('fork pull requests are not eligible');
@@ -89,18 +89,39 @@ jobs:
             }
             if (!ciPassed) fail('the required CI checks did not finish successfully within 8 minutes');
 
+            // Atomically persist nonce use in Git refs; a repeated dispatch cannot create this ref twice.
+            try {
+              await github.rest.git.createRef({ owner, repo, ref: `refs/tags/ai-team-publish-nonce-${nonce}`, sha: headSha });
+            } catch (error) {
+              fail('approval nonce was already consumed or could not be recorded: ' + String(error.message || error));
+            }
+
             // SHA pin prevents a time-of-check/time-of-use merge race.
             const { data: merged } = await github.rest.pulls.merge({ owner, repo, pull_number: prNumber, sha: headSha, merge_method: 'squash', commit_title: 'Publish approved ElaWamy AI Team update' });
             if (!merged.merged || !merged.sha) fail('GitHub did not confirm the merge');
-            await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body: 'تم الدمج بعد التحقق من موافقة الأدمن الموقّعة ونجاح فحوص CI لنفس بصمة الكود. بدأ سير النشر الإنتاجي.' });
             core.setOutput('merged', 'true');
             core.setOutput('merge_sha', merged.sha);
+            core.setOutput('pr_number', String(prNumber));
+            try { await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body: 'تم الدمج بعد التحقق من موافقة الأدمن الموقّعة ونجاح فحوص CI لنفس بصمة الكود. بدأ سير النشر الإنتاجي.' }); } catch (error) { core.warning('Merge succeeded but the PR comment failed: ' + String(error.message || error)); }
+
+      - name: Report approval verification failure on the PR
+        if: failure()
+        uses: actions/github-script@v7
+        env:
+          PR_NUMBER: ${{ github.event.client_payload.pr_number }}
+        with:
+          script: |
+            const prNumber = Number(process.env.PR_NUMBER || 0);
+            if (!Number.isSafeInteger(prNumber) || prNumber < 1) return;
+            try { await github.rest.issues.createComment({ owner: context.repo.owner, repo: context.repo.repo, issue_number: prNumber, body: 'توقفت مرحلة التحقق من الموافقة أو PR أو CI قبل الدمج. لم يبدأ النشر؛ راجع سجل تشغيل GitHub Actions.' }); }
+            catch (error) { core.warning('Could not post verification failure comment: ' + String(error.message || error)); }
 
   deploy-production:
     needs: verify-and-merge
     if: needs.verify-and-merge.outputs.merged == 'true'
     permissions:
       contents: read
+      issues: write
     runs-on: ubuntu-latest
     timeout-minutes: 25
     concurrency:
@@ -150,3 +171,122 @@ jobs:
           done
           echo 'Deployment commands completed, but the public health checks did not recover.'
           exit 1
+      - name: Report deployment result on the approved PR
+        if: always()
+        uses: actions/github-script@v7
+        env:
+          PR_NUMBER: ${{ needs.verify-and-merge.outputs.pr_number }}
+          DEPLOY_RESULT: ${{ job.status }}
+        with:
+          script: |
+            const prNumber = Number(process.env.PR_NUMBER || 0);
+            if (!Number.isSafeInteger(prNumber) || prNumber < 1) return;
+            const message = process.env.DEPLOY_RESULT === 'success'
+              ? 'اكتمل نشر الإصدار المعتمد إلى Vercel وFirebase، كما نجحت فحوص الصحة.'
+              : 'تنبيه: فشلت مرحلة النشر أو فحوص الصحة بعد الدمج. قد تكون إحدى المنصتين قد نُشرت والأخرى لا؛ راجع سجلات النشر وفحوص الصحة قبل أي إصلاح.';
+            try {
+              await github.rest.issues.createComment({ owner: context.repo.owner, repo: context.repo.repo, issue_number: prNumber, body: message });
+            } catch (error) {
+              core.error('Could not post deployment result comment: ' + String(error.message || error));
+            }
+
+
+  report-final-result:
+    name: Report signed publish result to ElaWamy backend
+    if: always()
+    needs: [verify-and-merge, deploy-production]
+    permissions:
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send an authenticated and idempotent result callback
+        uses: actions/github-script@v7
+        env:
+          AI_TEAM_PUBLISH_HMAC_SECRET: ${{ secrets.AI_TEAM_PUBLISH_HMAC_SECRET }}
+          VERIFY_JOB_RESULT: ${{ needs.verify-and-merge.result }}
+          DEPLOY_JOB_RESULT: ${{ needs.deploy-production.result }}
+          ELAWAMY_API_BASE_URL: https://elawamy-file-server.vercel.app
+        with:
+          script: |
+            const crypto = require('node:crypto');
+            const p = context.payload.client_payload || {};
+            const secret = String(process.env.AI_TEAM_PUBLISH_HMAC_SECRET || '');
+            const repository = `${context.repo.owner}/${context.repo.repo}`.toLowerCase();
+            const taskId = String(p.task_id || '');
+            const prNumber = Number(p.pr_number);
+            const headSha = String(p.head_sha || '').toLowerCase();
+            const nonce = String(p.nonce || '');
+            if (Buffer.byteLength(secret, 'utf8') < 32) throw new Error('Cannot sign publish result: HMAC secret is missing or too short');
+            if (!/^[A-Za-z0-9_-]{10,150}$/.test(taskId) || !Number.isSafeInteger(prNumber) || prNumber < 1 || !/^[a-f0-9]{40}$/.test(headSha) || !/^[a-f0-9-]{36}$/i.test(nonce)) {
+              throw new Error('Cannot report publish result: original approval payload is incomplete');
+            }
+
+            const verifyResult = String(process.env.VERIFY_JOB_RESULT || 'unknown');
+            const deployResult = String(process.env.DEPLOY_JOB_RESULT || 'unknown');
+            let prState = 'unknown';
+            let merged = false;
+            let mergeSha = '';
+            try {
+              const { data: pr } = await github.rest.pulls.get({ owner: context.repo.owner, repo: context.repo.repo, pull_number: prNumber });
+              prState = String(pr.state || 'unknown');
+              merged = pr.merged === true;
+              if (merged && /^[a-f0-9]{40}$/i.test(String(pr.merge_commit_sha || ''))) mergeSha = String(pr.merge_commit_sha).toLowerCase();
+            } catch (error) {
+              core.warning('Could not confirm PR merge state: ' + String(error.message || error));
+            }
+
+            let result = 'outcome_unknown';
+            if (merged && deployResult === 'success') result = 'deployed';
+            else if (merged && ['failure', 'cancelled'].includes(deployResult)) result = 'deployment_failed';
+            else if (!merged && prState === 'open' && ['failure', 'cancelled'].includes(verifyResult)) result = 'verification_failed';
+
+            const completedAt = Math.floor(Date.now() / 1000);
+            const payload = {
+              repository,
+              workflow_run_id: String(context.runId),
+              workflow_run_attempt: Number(context.runAttempt || 1),
+              task_id: taskId,
+              pr_number: prNumber,
+              head_sha: headSha,
+              result,
+              merge_sha: mergeSha,
+              completed_at: completedAt,
+              nonce
+            };
+            const canonical = [
+              'elawamy-ai-team-publish-result-v1',
+              payload.repository,
+              payload.workflow_run_id,
+              String(payload.workflow_run_attempt),
+              payload.task_id,
+              String(payload.pr_number),
+              payload.head_sha,
+              payload.result,
+              payload.merge_sha,
+              String(payload.completed_at),
+              payload.nonce
+            ].join(String.fromCharCode(10));
+            payload.signature = crypto.createHmac('sha256', secret).update(canonical).digest('hex');
+
+            const endpoint = `${String(process.env.ELAWAMY_API_BASE_URL || '').replace(/\/$/, '')}/api/ai/team/publish-result`;
+            let lastError;
+            for (let attempt = 1; attempt <= 3; attempt++) {
+              try {
+                const response = await fetch(endpoint, {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify(payload)
+                });
+                const responseBody = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(`Backend callback returned HTTP ${response.status}: ${String(responseBody.error || 'unknown error')}`);
+                core.setOutput('publish_result', result);
+                core.notice(`ElaWamy backend recorded signed publish result: ${result}`);
+                return;
+              } catch (error) {
+                lastError = error;
+                core.warning(`Publish-result callback attempt ${attempt}/3 failed: ${String(error.message || error)}`);
+                if (attempt < 3) await new Promise(resolve => setTimeout(resolve, attempt * 3000));
+              }
+            }
+            throw new Error('GitHub could not deliver the signed publish result to the backend: ' + String(lastError?.message || lastError));

@@ -16,6 +16,8 @@ const assert = require('node:assert/strict');
   const source = 'const flag = false;\nexport { flag };\n';
   const blob = Buffer.from(source, 'utf8').toString('base64');
   const calls = [];
+  const openPullRequests = [];
+  let nextPullRequestNumber = 7;
 
   globalThis.fetch = async (url, options = {}) => {
     const parsed = new URL(url);
@@ -45,12 +47,29 @@ const assert = require('node:assert/strict');
       const updated = Buffer.from(JSON.parse(options.body).content, 'base64').toString('utf8');
       assert.match(updated, /const flag = true;/);
       payload = { commit: { sha: 'new-commit-sha' } };
+    } else if (path === '/repos/owner/repo/pulls' && method === 'GET') {
+      payload = openPullRequests;
     } else if (path === '/repos/owner/repo/pulls' && method === 'POST') {
       const body = JSON.parse(options.body);
       assert.equal(body.base, 'ai-team-bootstrap-20261125');
       assert.equal(body.draft, true);
       assert.match(body.body, /لم تُشغّل الاختبارات/);
-      payload = { number: 7, html_url: 'https://github.com/owner/repo/pull/7', draft: true };
+      const number = nextPullRequestNumber++;
+      payload = {
+        number,
+        html_url: `https://github.com/owner/repo/pull/${number}`,
+        state: 'open',
+        draft: true,
+        body: body.body,
+        base: { ref: body.base, sha: 'base-sha' },
+        head: {
+          ref: body.head,
+          sha: 'new-commit-sha',
+          repo: { full_name: 'owner/repo' }
+        },
+        updated_at: '2026-11-30T00:00:00Z'
+      };
+      openPullRequests.push(payload);
     } else {
       throw new Error(`Unexpected mocked GitHub request: ${method} ${path}`);
     }
@@ -87,6 +106,73 @@ const assert = require('node:assert/strict');
   assert.equal(pr.baseBranch, 'ai-team-bootstrap-20261125');
   assert.equal(pr.testsStatus, 'not_run');
   assert.ok(calls.some(call => call.path.endsWith('/pulls') && call.method === 'POST'));
+
+
+  // إعادة المهمة نفسها تسترجع PR السابق ولا تنشئ فرعًا أو PR جديدًا.
+  const refsBeforeRetry = calls.filter(call => call.path.endsWith('/git/refs') && call.method === 'POST').length;
+  const pullsBeforeRetry = calls.filter(call => call.path.endsWith('/pulls') && call.method === 'POST').length;
+
+  const recoveredPr = await createElaWamyGitHubDraftPullRequest({
+    taskId: 'test-task-id',
+    task: 'change flag',
+    report: 'Approved test change'
+  });
+
+  assert.equal(recoveredPr.pullRequestNumber, pr.pullRequestNumber);
+  assert.equal(recoveredPr.lastCommitSha, pr.lastCommitSha);
+  assert.equal(
+    calls.filter(call => call.path.endsWith('/git/refs') && call.method === 'POST').length,
+    refsBeforeRetry,
+    'retry must not create another branch'
+  );
+  assert.equal(
+    calls.filter(call => call.path.endsWith('/pulls') && call.method === 'POST').length,
+    pullsBeforeRetry,
+    'retry must not create another pull request'
+  );
+
+  // مهمتان تتشابهان في أول 12 حرفًا يجب أن تبقيا منفصلتين.
+  const collisionGenerator = async () => JSON.stringify({
+    summary: 'Enable the flag',
+    test_plan: [],
+    changes: [{
+      path: 'public/js/example.js',
+      summary: 'Turn flag on',
+      replace: [{ old: 'const flag = false;', new: 'const flag = true;' }]
+    }]
+  });
+
+  const collisionPrA = await createElaWamyGitHubDraftPullRequest({
+    taskId: 'abcdefghijkl-one',
+    task: 'change flag',
+    report: 'First task',
+    generateText: collisionGenerator
+  });
+
+  assert.match(collisionPrA.branch, /^ai-team\/task-[a-f0-9]{64}-/);
+
+  const refsAfterA = calls.filter(call => call.path.endsWith('/git/refs') && call.method === 'POST').length;
+  const pullsAfterA = calls.filter(call => call.path.endsWith('/pulls') && call.method === 'POST').length;
+
+  const collisionPrB = await createElaWamyGitHubDraftPullRequest({
+    taskId: 'abcdefghijkl-two',
+    task: 'change flag',
+    report: 'Second task',
+    generateText: collisionGenerator
+  });
+
+  assert.match(collisionPrB.branch, /^ai-team\/task-[a-f0-9]{64}-/);
+  assert.notEqual(collisionPrA.branch, collisionPrB.branch);
+  assert.notEqual(collisionPrA.pullRequestNumber, collisionPrB.pullRequestNumber);
+
+  assert.equal(
+    calls.filter(call => call.path.endsWith('/git/refs') && call.method === 'POST').length,
+    refsAfterA + 1
+  );
+  assert.equal(
+    calls.filter(call => call.path.endsWith('/pulls') && call.method === 'POST').length,
+    pullsAfterA + 1
+  );
 
   const beforeUnsafeRefs = calls.filter(call => call.path.endsWith('/git/refs') && call.method === 'POST').length;
   const beforeUnsafePulls = calls.filter(call => call.path.endsWith('/pulls') && call.method === 'POST').length;

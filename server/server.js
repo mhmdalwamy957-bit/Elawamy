@@ -11,8 +11,18 @@ import { createPublicRateLimitKey, getPublicRateLimitWindow } from './public-rat
 import {
   getElaWamyGitHubConnectionStatus,
   getElaWamyGitHubRepositorySnapshot,
-  createElaWamyGitHubDraftPullRequest
+  createElaWamyGitHubDraftPullRequest,
+  getElaWamyGitHubPullRequest,
+  prepareElaWamyGitHubPullRequestForFinalReview,
+  markElaWamyGitHubPullRequestReadyForFinalApproval,
+  getElaWamyGitHubPullRequestChecks,
+  dispatchElaWamyGitHubPublish
 } from './ai-team-github.js';
+import {
+  classifyElaWamyDispatchFailure,
+  getElaWamyPublishResultState,
+  verifyElaWamyPublishResultSignature
+} from './ai-team-publish-result.js';
 import {
   confirmDemoPayment,
   confirmXPayPayment,
@@ -4491,9 +4501,14 @@ app.post(
         decisionBy: null,
         decisionNote: '',
         pullRequestUrl: '',
+        pullRequestNumber: 0,
         branch: '',
+        lastCommitSha: '',
         changedFiles: [],
-        testsStatus: 'not_run'
+        testsStatus: 'not_run',
+        finalReviewStatus: 'not_started',
+        finalReviewHeadSha: '',
+        publishStatus: 'not_started'
       });
 
       return res.status(201).json({
@@ -4547,7 +4562,19 @@ app.get(
           decisionNote: String(data.decisionNote || ''),
           repository: data.repository || null,
           pullRequestUrl: String(data.pullRequestUrl || ''),
+          pullRequestNumber: Number(data.pullRequestNumber || 0),
           branch: String(data.branch || ''),
+          lastCommitSha: String(data.lastCommitSha || ''),
+          finalReviewStatus: String(data.finalReviewStatus || 'not_started'),
+          finalReviewHeadSha: String(data.finalReviewHeadSha || ''),
+          publishStatus: String(data.publishStatus || 'not_started'),
+          publishResult: String(data.publishResult || ''),
+          publishWorkflowRunId: String(data.publishWorkflowRunId || ''),
+          publishWorkflowRunAttempt: Number(data.publishWorkflowRunAttempt || 0),
+          publishMergeSha: String(data.publishMergeSha || ''),
+          publishResultAt: data.publishResultAt?.toMillis?.() || 0,
+          finalReviewError: String(data.finalReviewError || ''),
+          publishError: String(data.publishError || ''),
           changedFiles: Array.isArray(data.changedFiles) ? data.changedFiles : [],
           testPlan: Array.isArray(data.testPlan) ? data.testPlan : [],
           testsStatus: String(data.testsStatus || 'not_run'),
@@ -4697,6 +4724,433 @@ app.post(
     }
   }
 );
+app.post(
+  '/api/ai/team/tasks/:taskId/final-review',
+  requireFirebaseUser,
+  rateLimit({ name: 'ai-team-final-review', maxRequests: 12, windowMs: 60_000 }),
+  async (req,res) => {
+    if (req.user.admin !== true) return res.status(403).json({error:'Admin access required'});
+    const taskId=String(req.params?.taskId || '').trim();
+    if (!/^[A-Za-z0-9_-]{10,150}$/.test(taskId)) return res.status(400).json({error:'INVALID_TASK_ID'});
+    const db=admin.firestore(), taskRef=db.collection('aiTeamTasks').doc(taskId);
+    let taskData;
+    try {
+      await db.runTransaction(async tx => {
+        const snap=await tx.get(taskRef);
+        if (!snap.exists) throw new Error('AI_TEAM_TASK_NOT_FOUND');
+        const current=snap.data() || {};
+        const allowed=['draft_pr_created','final_review_preparation_failed','final_review_checks_pending','final_review_checks_failed','awaiting_final_approval','awaiting_final_review'];
+        if (!allowed.includes(String(current.status || ''))) throw new Error('AI_TEAM_FINAL_REVIEW_NOT_ALLOWED');
+        if (Number(current.pullRequestNumber || 0)<1 || !current.branch || !/^[a-f0-9]{40}$/i.test(String(current.lastCommitSha || ''))) throw new Error('AI_TEAM_PR_METADATA_INCOMPLETE');
+        taskData=current;
+        tx.update(taskRef,{status:'preparing_final_review',finalReviewRequestedBy:req.user.uid,finalReviewRequestedAt:admin.firestore.FieldValue.serverTimestamp(),updatedAt:admin.firestore.FieldValue.serverTimestamp()});
+      });
+      const baselineCheckIds=Array.isArray(taskData.finalReviewBaselineCheckIds) ? taskData.finalReviewBaselineCheckIds.map(String) : (await getElaWamyGitHubPullRequestChecks({headSha:taskData.lastCommitSha})).checkRunIds;
+      await taskRef.update({finalReviewBaselineCheckIds:baselineCheckIds});
+      const pr=await prepareElaWamyGitHubPullRequestForFinalReview({pullRequestNumber:taskData.pullRequestNumber,expectedHeadSha:taskData.lastCommitSha,expectedBaseSha:taskData.repository?.headSha});
+      const checks=await getElaWamyGitHubPullRequestChecks({headSha:pr.headSha,baselineCheckIds});
+      const status=checks.status==='passed'?'awaiting_final_approval':checks.status==='failed'?'final_review_checks_failed':'final_review_checks_pending';
+      await taskRef.update({status,finalReviewStatus:checks.status,finalReviewHeadSha:pr.headSha,finalReviewBaseSha:pr.baseSha,finalReviewUrl:pr.url,finalReviewCheckedAt:admin.firestore.FieldValue.serverTimestamp(),finalReviewError:'',updatedAt:admin.firestore.FieldValue.serverTimestamp()});
+      return res.json({ok:true,taskId,status,ciStatus:checks.status,requiredCheck:checks.requiredCheck,completedChecks:checks.completed,failedCheck:checks.failedCheck,pullRequestUrl:pr.url,pullRequestNumber:pr.number,headSha:pr.headSha});
+    } catch(error) {
+      if(error?.message==='AI_TEAM_TASK_NOT_FOUND') return res.status(404).json({error:error.message});
+      if(error?.message==='AI_TEAM_FINAL_REVIEW_NOT_ALLOWED') return res.status(409).json({error:error.message});
+      console.error('ELAWAMY AI TEAM FINAL REVIEW ERROR:',error?.message || error);
+      try { const latest=await taskRef.get(); if(latest.exists && latest.data()?.status==='preparing_final_review') await taskRef.update({status:'final_review_preparation_failed',finalReviewError:String(error?.message || 'Final review preparation failed').slice(0,400),updatedAt:admin.firestore.FieldValue.serverTimestamp()}); } catch(saveError) { console.error('ELAWAMY AI TEAM FINAL REVIEW STATUS ERROR:',saveError?.message || saveError); }
+      return res.status(502).json({error:'AI_TEAM_FINAL_REVIEW_FAILED',message:String(error?.message || 'تعذر تجهيز المراجعة النهائية.').slice(0,240)});
+    }
+  }
+);
+
+app.post(
+  '/api/ai/team/tasks/:taskId/final-approval',
+  requireFirebaseUser,
+  rateLimit({ name: 'ai-team-final-approval', maxRequests: 5, windowMs: 60_000 }),
+  async (req, res) => {
+    if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
+    const taskId = String(req.params?.taskId || '').trim();
+    if (!/^[A-Za-z0-9_-]{10,150}$/.test(taskId)) return res.status(400).json({ error: 'INVALID_TASK_ID' });
+
+    const secret = String(process.env.AI_TEAM_PUBLISH_HMAC_SECRET || '');
+    if (Buffer.byteLength(secret, 'utf8') < 32) {
+      return res.status(503).json({ error: 'AI_TEAM_PUBLISH_NOT_CONFIGURED', message: 'توقيع النشر غير مضبوط على الخادم.' });
+    }
+
+    const db = admin.firestore();
+    const taskRef = db.collection('aiTeamTasks').doc(taskId);
+    try {
+      const snap = await taskRef.get();
+      if (!snap.exists) return res.status(404).json({ error: 'AI_TEAM_TASK_NOT_FOUND' });
+      const task = snap.data() || {};
+      const taskStatus = String(task.status || '');
+
+      // This legacy state covered both a rejected dispatch and a successful dispatch
+      // followed by a Firestore write failure. It is unsafe to retry automatically.
+      if (taskStatus === 'publish_dispatch_failed') {
+        return res.status(409).json({
+          error: 'AI_TEAM_LEGACY_DISPATCH_OUTCOME_UNKNOWN',
+          message: 'هذه حالة إرسال قديمة ونتيجتها غير محسومة. افحص تشغيل GitHub Actions وPR قبل أي إجراء؛ لن نكرر الإرسال تلقائيًا.'
+        });
+      }
+
+      const retryableStatuses = ['publish_pre_dispatch_failed', 'publish_verification_failed'];
+      const allowedStatuses = ['awaiting_final_approval', ...retryableStatuses];
+      if (!allowedStatuses.includes(taskStatus)) {
+        return res.status(409).json({
+          error: 'AI_TEAM_FINAL_APPROVAL_NOT_ALLOWED',
+          message: 'لا يمكن إرسال موافقة جديدة في هذه الحالة. انتظر النتيجة الموثّقة أو راجع تشغيل GitHub Actions.'
+        });
+      }
+
+      const requestedHeadSha = String(req.body?.headSha || '').toLowerCase();
+      if (!/^[a-f0-9]{40}$/.test(requestedHeadSha) ||
+          requestedHeadSha !== String(task.finalReviewHeadSha || '').toLowerCase() ||
+          requestedHeadSha !== String(task.lastCommitSha || '').toLowerCase()) {
+        return res.status(409).json({
+          error: 'AI_TEAM_FINAL_APPROVAL_SHA_MISMATCH',
+          message: 'نسخة SHA المعروضة لم تعد تطابق النسخة المعتمدة للمراجعة.'
+        });
+      }
+
+      const pr = await getElaWamyGitHubPullRequest({ pullRequestNumber: task.pullRequestNumber });
+      const mayAlreadyBeReady = retryableStatuses.includes(taskStatus);
+      if (pr.state !== 'open' || (pr.draft === false && !mayAlreadyBeReady) ||
+          pr.baseBranch !== 'main' || pr.headBranch !== String(task.branch || '') ||
+          String(pr.headRepository || '').toLowerCase() !== String(pr.repository || '').toLowerCase() ||
+          String(pr.headSha || '').toLowerCase() !== String(task.finalReviewHeadSha || '').toLowerCase() ||
+          String(pr.headSha || '').toLowerCase() !== String(task.lastCommitSha || '').toLowerCase()) {
+        await taskRef.update({
+          status: 'final_review_stale',
+          finalReviewStatus: 'stale',
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        });
+        return res.status(409).json({
+          error: 'AI_TEAM_FINAL_REVIEW_STALE',
+          message: 'تغيرت نسخة PR أو حالته بعد المراجعة. أعد تجهيز المراجعة النهائية.'
+        });
+      }
+
+      const baselineCheckIds = Array.isArray(task.finalReviewBaselineCheckIds)
+        ? task.finalReviewBaselineCheckIds.map(String)
+        : null;
+      if (!baselineCheckIds) {
+        return res.status(409).json({
+          error: 'AI_TEAM_FINAL_REVIEW_BASELINE_MISSING',
+          message: 'أعد تجهيز المراجعة النهائية قبل الموافقة.'
+        });
+      }
+
+      const checks = await getElaWamyGitHubPullRequestChecks({ headSha: pr.headSha, baselineCheckIds });
+      if (checks.status !== 'passed') {
+        const next = checks.status === 'failed' ? 'final_review_checks_failed' : 'final_review_checks_pending';
+        await taskRef.update({
+          status: next,
+          finalReviewStatus: checks.status,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        });
+        return res.status(409).json({
+          error: 'AI_TEAM_CI_NOT_PASSED',
+          ciStatus: checks.status,
+          failedCheck: checks.failedCheck || ''
+        });
+      }
+
+      const approvedAt = Math.floor(Date.now() / 1000);
+      const expiresAt = approvedAt + 600;
+      const nonce = crypto.randomUUID();
+      const approvedByUid = String(req.user.uid || '');
+      const repository = String(pr.repository || '').toLowerCase();
+      const canonical = [
+        '1', repository, String(pr.number), pr.headSha, pr.headBranch, 'main',
+        taskId, approvedByUid, String(approvedAt), String(expiresAt), nonce
+      ].join(String.fromCharCode(10));
+      const signature = crypto.createHmac('sha256', secret).update(canonical).digest('hex');
+      const clientPayload = {
+        task_id: taskId,
+        pr_number: pr.number,
+        head_sha: pr.headSha,
+        branch: pr.headBranch,
+        approved_by_uid: approvedByUid,
+        approved_at: approvedAt,
+        expires_at: expiresAt,
+        nonce,
+        signature
+      };
+      const nonceRef = db.collection('aiTeamPublishNonces').doc(nonce);
+
+      await db.runTransaction(async tx => {
+        const currentSnap = await tx.get(taskRef);
+        if (!currentSnap.exists) throw new Error('AI_TEAM_TASK_NOT_FOUND');
+        const current = currentSnap.data() || {};
+        if (!allowedStatuses.includes(String(current.status || '')) ||
+            String(current.finalReviewHeadSha || '').toLowerCase() !== pr.headSha.toLowerCase() ||
+            String(current.lastCommitSha || '').toLowerCase() !== pr.headSha.toLowerCase()) {
+          throw new Error('AI_TEAM_FINAL_APPROVAL_RACE');
+        }
+        tx.create(nonceRef, {
+          taskId,
+          pullRequestNumber: pr.number,
+          headSha: pr.headSha,
+          approvedByUid,
+          issuedAt: admin.firestore.FieldValue.serverTimestamp(),
+          expiresAt: admin.firestore.Timestamp.fromMillis(expiresAt * 1000),
+          status: 'dispatching'
+        });
+        tx.update(taskRef, {
+          status: 'publish_dispatching',
+          publishStatus: 'dispatching',
+          publishError: '',
+          publishResult: '',
+          publishResultNonce: '',
+          finalApprovalBy: approvedByUid,
+          finalApprovalAt: admin.firestore.FieldValue.serverTimestamp(),
+          finalApprovalHeadSha: pr.headSha,
+          finalApprovalNonce: nonce,
+          publishDispatchStartedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        });
+      });
+
+      const saveAttemptFailure = async ({ state, nonceState, message }) => {
+        try {
+          await db.runTransaction(async tx => {
+            const currentSnap = await tx.get(taskRef);
+            const currentNonceSnap = await tx.get(nonceRef);
+            if (!currentSnap.exists || !currentNonceSnap.exists) return;
+            const current = currentSnap.data() || {};
+            if (String(current.finalApprovalNonce || '') !== nonce) return;
+            // A callback may have completed before this request persisted its local outcome.
+            if (String(current.publishResultNonce || '') === nonce) return;
+            tx.update(nonceRef, {
+              status: nonceState,
+              dispatchError: String(message || '').slice(0, 240),
+              updatedAt: admin.firestore.FieldValue.serverTimestamp()
+            });
+            tx.update(taskRef, {
+              status: state,
+              publishStatus: state === 'publish_pre_dispatch_failed' ? 'pre_dispatch_failed' : 'dispatch_unknown',
+              publishError: String(message || '').slice(0, 240),
+              updatedAt: admin.firestore.FieldValue.serverTimestamp()
+            });
+          });
+        } catch (saveError) {
+          console.error('ELAWAMY AI TEAM DISPATCH FAILURE STATUS ERROR:', saveError?.message || saveError);
+        }
+      };
+
+      try {
+        await markElaWamyGitHubPullRequestReadyForFinalApproval({
+          pullRequestNumber: pr.number,
+          expectedHeadSha: pr.headSha,
+          allowAlreadyReady: mayAlreadyBeReady
+        });
+      } catch (readyError) {
+        await saveAttemptFailure({
+          state: 'publish_pre_dispatch_failed',
+          nonceState: 'not_dispatched',
+          message: readyError?.message || 'GitHub could not prepare the pull request'
+        });
+        return res.status(502).json({
+          error: 'AI_TEAM_PR_READY_FAILED',
+          message: 'تعذر تجهيز PR للإرسال. لم يُرسل حدث النشر؛ راجع السبب ثم أعد المراجعة والموافقة.'
+        });
+      }
+
+      try {
+        await dispatchElaWamyGitHubPublish({ clientPayload });
+      } catch (dispatchError) {
+        const rejected = classifyElaWamyDispatchFailure(dispatchError) === 'rejected';
+        const state = rejected ? 'publish_pre_dispatch_failed' : 'publish_dispatch_unknown';
+        await saveAttemptFailure({
+          state,
+          nonceState: rejected ? 'not_dispatched' : 'dispatch_unknown',
+          message: dispatchError?.message || 'GitHub dispatch outcome is unknown'
+        });
+        return res.status(rejected ? 502 : 202).json({
+          ok: !rejected,
+          taskId,
+          status: state,
+          retryAllowed: rejected,
+          message: rejected
+            ? 'رفض GitHub طلب الإرسال صراحةً؛ لم يبدأ سير النشر. راجع السبب قبل إصدار موافقة جديدة.'
+            : 'تعذر تأكيد استلام GitHub للطلب. لن نعيد الإرسال تلقائيًا؛ افحص GitHub Actions.'
+        });
+      }
+
+      // GitHub accepted repository_dispatch. Do not convert a later Firestore write
+      // failure into a retryable dispatch failure; the signed callback is authoritative.
+      try {
+        await db.runTransaction(async tx => {
+          const currentSnap = await tx.get(taskRef);
+          const currentNonceSnap = await tx.get(nonceRef);
+          if (!currentSnap.exists || !currentNonceSnap.exists) throw new Error('AI_TEAM_DISPATCH_STATE_MISSING');
+          const current = currentSnap.data() || {};
+          if (String(current.finalApprovalNonce || '') !== nonce) throw new Error('AI_TEAM_DISPATCH_NONCE_CHANGED');
+          if (String(current.publishResultNonce || '') === nonce) return;
+          tx.update(nonceRef, {
+            status: 'dispatched',
+            dispatchedAt: admin.firestore.FieldValue.serverTimestamp()
+          });
+          tx.update(taskRef, {
+            status: 'publish_dispatched',
+            publishStatus: 'dispatched',
+            publishDispatchedAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+          });
+        });
+      } catch (persistenceError) {
+        console.error('ELAWAMY AI TEAM DISPATCH ACCEPTED BUT STATUS SAVE FAILED:', persistenceError?.message || persistenceError);
+        return res.status(202).json({
+          ok: true,
+          taskId,
+          status: 'publish_dispatching',
+          resultPending: true,
+          message: 'قبل GitHub طلب النشر. تقرير النتيجة الموقّع سيحدّث الحالة؛ لا تكرر الموافقة.'
+        });
+      }
+
+      return res.status(202).json({
+        ok: true,
+        taskId,
+        status: 'publish_dispatched',
+        resultPending: true,
+        pullRequestNumber: pr.number,
+        headSha: pr.headSha
+      });
+    } catch (error) {
+      if (error?.message === 'AI_TEAM_FINAL_APPROVAL_RACE') return res.status(409).json({ error: error.message });
+      console.error('ELAWAMY AI TEAM FINAL APPROVAL ERROR:', error?.message || error);
+      return res.status(502).json({
+        error: 'AI_TEAM_FINAL_APPROVAL_FAILED',
+        message: String(error?.message || 'تعذر إرسال الموافقة النهائية.').slice(0, 240)
+      });
+    }
+  }
+);
+
+// GitHub Actions reports the final result using an HMAC that is separate by
+// canonical domain from the admin-approval signature. No Firebase token is used.
+app.post('/api/ai/team/publish-result', async (req, res) => {
+  const secret = String(process.env.AI_TEAM_PUBLISH_HMAC_SECRET || '');
+  const payload = req.body && typeof req.body === 'object' ? req.body : {};
+  const taskId = String(payload.task_id || '');
+  const repository = String(payload.repository || '').trim().toLowerCase();
+  const expectedRepository = String(process.env.GITHUB_REPOSITORY || 'mhmdalwamy957-bit/Elawamy').trim().toLowerCase();
+  const runId = String(payload.workflow_run_id || '');
+  const runAttempt = Number(payload.workflow_run_attempt);
+  const prNumber = Number(payload.pr_number);
+  const headSha = String(payload.head_sha || '').toLowerCase();
+  const result = String(payload.result || '');
+  const mergeSha = String(payload.merge_sha || '').toLowerCase();
+  const completedAt = Number(payload.completed_at);
+  const nonce = String(payload.nonce || '');
+
+  if (!/^[A-Za-z0-9_-]{10,150}$/.test(taskId) || repository !== expectedRepository ||
+      !/^\d{1,20}$/.test(runId) || !Number.isSafeInteger(runAttempt) || runAttempt < 1 || runAttempt > 100 ||
+      !Number.isSafeInteger(prNumber) || prNumber < 1 ||
+      !/^[a-f0-9]{40}$/.test(headSha) ||
+      !['deployed', 'deployment_failed', 'verification_failed', 'outcome_unknown'].includes(result) ||
+      (mergeSha && !/^[a-f0-9]{40}$/.test(mergeSha)) ||
+      (['deployed', 'deployment_failed'].includes(result) && !/^[a-f0-9]{40}$/.test(mergeSha)) ||
+      !Number.isSafeInteger(completedAt) || Math.abs(Math.floor(Date.now() / 1000) - completedAt) > 20 * 60 ||
+      !/^[a-f0-9-]{36}$/i.test(nonce)) {
+    return res.status(400).json({ error: 'INVALID_AI_TEAM_PUBLISH_RESULT' });
+  }
+  if (Buffer.byteLength(secret, 'utf8') < 32) {
+    return res.status(503).json({ error: 'AI_TEAM_PUBLISH_RESULT_NOT_CONFIGURED' });
+  }
+  if (!verifyElaWamyPublishResultSignature(payload, secret)) {
+    return res.status(401).json({ error: 'INVALID_AI_TEAM_PUBLISH_RESULT_SIGNATURE' });
+  }
+
+  const db = admin.firestore();
+  const taskRef = db.collection('aiTeamTasks').doc(taskId);
+  const nonceRef = db.collection('aiTeamPublishNonces').doc(nonce);
+  const resultRef = db.collection('aiTeamPublishResults').doc(nonce);
+  const mapped = getElaWamyPublishResultState(result);
+  try {
+    let duplicate = false;
+    await db.runTransaction(async tx => {
+      const taskSnap = await tx.get(taskRef);
+      const nonceSnap = await tx.get(nonceRef);
+      const resultSnap = await tx.get(resultRef);
+      if (!taskSnap.exists) throw new Error('AI_TEAM_PUBLISH_TASK_NOT_FOUND');
+      const task = taskSnap.data() || {};
+
+      if (resultSnap.exists) {
+        const previous = resultSnap.data() || {};
+        if (String(previous.taskId || '') !== taskId ||
+            String(previous.headSha || '').toLowerCase() !== headSha ||
+            Number(previous.pullRequestNumber || 0) !== prNumber ||
+            String(previous.nonce || '') !== nonce) {
+          throw new Error('AI_TEAM_PUBLISH_RESULT_COLLISION');
+        }
+        duplicate = true;
+        return;
+      }
+
+      if (!nonceSnap.exists || String(nonceSnap.data()?.taskId || '') !== taskId ||
+          Number(nonceSnap.data()?.pullRequestNumber || 0) !== prNumber ||
+          String(nonceSnap.data()?.headSha || '').toLowerCase() !== headSha ||
+          String(nonceSnap.data()?.status || '') === 'not_dispatched' ||
+          String(task.finalApprovalNonce || '') !== nonce ||
+          String(task.finalApprovalHeadSha || '').toLowerCase() !== headSha ||
+          String(task.finalReviewHeadSha || '').toLowerCase() !== headSha ||
+          Number(task.pullRequestNumber || 0) !== prNumber) {
+        throw new Error('AI_TEAM_PUBLISH_RESULT_DOES_NOT_MATCH_APPROVAL');
+      }
+
+      tx.create(resultRef, {
+        nonce,
+        taskId,
+        pullRequestNumber: prNumber,
+        headSha,
+        repository,
+        result,
+        mergeSha,
+        workflowRunId: runId,
+        workflowRunAttempt: runAttempt,
+        completedAt: admin.firestore.Timestamp.fromMillis(completedAt * 1000),
+        receivedAt: admin.firestore.FieldValue.serverTimestamp()
+      });
+      tx.update(nonceRef, {
+        status: 'result_received',
+        result,
+        workflowRunId: runId,
+        workflowRunAttempt: runAttempt,
+        resultReceivedAt: admin.firestore.FieldValue.serverTimestamp()
+      });
+      tx.update(taskRef, {
+        status: mapped.status,
+        publishStatus: mapped.publishStatus,
+        publishResult: result,
+        publishResultNonce: nonce,
+        publishWorkflowRunId: runId,
+        publishWorkflowRunAttempt: runAttempt,
+        publishMergeSha: mergeSha,
+        publishResultAt: admin.firestore.Timestamp.fromMillis(completedAt * 1000),
+        publishError: result === 'deployment_failed'
+          ? 'تم الدمج، لكن النشر أو فحوص الصحة لم تكتمل بنجاح. قد تكون إحدى المنصتين نُشرت دون الأخرى.'
+          : result === 'verification_failed'
+            ? 'أوقف GitHub Actions التحقق قبل تأكيد الدمج. راجع سجل التشغيل قبل إصدار موافقة جديدة.'
+            : result === 'outcome_unknown'
+              ? 'تعذر تأكيد النتيجة النهائية من GitHub. لا تكرر الإرسال قبل الفحص اليدوي.'
+              : '',
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      });
+    });
+    return res.status(200).json({ ok: true, duplicate, result });
+  } catch (error) {
+    if (error?.message === 'AI_TEAM_PUBLISH_TASK_NOT_FOUND') return res.status(404).json({ error: error.message });
+    if (error?.message === 'AI_TEAM_PUBLISH_RESULT_DOES_NOT_MATCH_APPROVAL' ||
+        error?.message === 'AI_TEAM_PUBLISH_RESULT_COLLISION') {
+      return res.status(409).json({ error: error.message });
+    }
+    console.error('ELAWAMY AI TEAM PUBLISH RESULT ERROR:', error?.message || error);
+    return res.status(500).json({ error: 'AI_TEAM_PUBLISH_RESULT_SAVE_FAILED' });
+  }
+});
+
 app.get('/health', (req, res) => {
   const localEmulators =
     !process.env.VERCEL &&
