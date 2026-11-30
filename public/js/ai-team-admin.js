@@ -36,6 +36,22 @@ function statusLabel(status) {
   if (status === 'pending_review') return ['بانتظار قرارك', 'pending'];
   if (status === 'preparing_pr') return ['الفريق يجهز فرعًا وطلب مراجعة', 'approved'];
   if (status === 'draft_pr_created') return ['تم إنشاء Pull Request مسودة', 'approved'];
+  if (status === 'preparing_final_review') return ['جارٍ تجهيز المراجعة النهائية', 'approved'];
+  if (status === 'final_review_preparation_failed') return ['تعذر تجهيز المراجعة النهائية', 'rejected'];
+  if (status === 'final_review_checks_pending') return ['بانتظار اكتمال CI على main', 'pending'];
+  if (status === 'final_review_checks_failed') return ['فشل فحص CI — لا يمكن النشر', 'rejected'];
+  if (status === 'awaiting_final_review') return ['بانتظار فحوص CI', 'pending'];
+  if (status === 'awaiting_final_approval') return ['نجح CI — بانتظار موافقتك النهائية', 'approved'];
+  if (status === 'final_review_stale') return ['تغيرت نسخة PR — يلزم فحص جديد', 'rejected'];
+  if (status === 'publish_dispatching') return ['أُرسل الطلب أو يجري تأكيده — ننتظر تقرير GitHub الموقّع', 'pending'];
+  if (status === 'publish_dispatched') return ['استلم GitHub الطلب — بانتظار النتيجة الموثّقة', 'approved'];
+  if (status === 'publish_pre_dispatch_failed') return ['لم يُرسل الطلب إلى GitHub — راجع السبب قبل موافقة جديدة', 'rejected'];
+  if (status === 'publish_dispatch_unknown') return ['نتيجة إرسال GitHub غير محسومة — ممنوع تكرار الإرسال', 'pending'];
+  if (status === 'publish_verification_failed') return ['أوقف GitHub التحقق قبل الدمج — راجع Actions قبل موافقة جديدة', 'rejected'];
+  if (status === 'publish_deployment_failed') return ['تم الدمج لكن النشر أو فحص الصحة فشل — يلزم فحص يدوي', 'rejected'];
+  if (status === 'publish_deployed') return ['اكتمل الدمج والنشر وفحص الصحة', 'approved'];
+  if (status === 'publish_result_unknown') return ['نتيجة الدمج أو النشر غير مؤكدة — لا تكرر المحاولة', 'pending'];
+  if (status === 'publish_dispatch_failed') return ['حالة إرسال قديمة غير محسومة — افحص GitHub Actions ولا تكرر الإرسال', 'pending'];
   if (status === 'implementation_failed') return ['تعذر تجهيز التغيير — يمكن إعادة المحاولة', 'rejected'];
   if (status === 'approved_for_manual_implementation') return ['موافق عليه للتنفيذ اليدوي', 'approved'];
   if (status === 'rejected') return ['مرفوض', 'rejected'];
@@ -71,12 +87,18 @@ function makeTaskCard(task) {
     }
   }
   card.appendChild(report);
+  if (task.lastCommitSha) {
+    const sha = document.createElement('p');
+    sha.className = 'team-meta';
+    sha.textContent = `نسخة الكود: ${task.lastCommitSha}`;
+    card.appendChild(sha);
+  }
   if (task.pullRequestUrl && /^https:\/\/github\.com\//i.test(task.pullRequestUrl)) {
     const prLink = document.createElement('a');
     prLink.href = task.pullRequestUrl;
     prLink.target = '_blank';
     prLink.rel = 'noopener noreferrer';
-    prLink.textContent = `فتح Pull Request المسودة${task.pullRequestNumber ? ` #${task.pullRequestNumber}` : ''}`;
+    prLink.textContent = `فتح Pull Request${task.pullRequestNumber ? ` #${task.pullRequestNumber}` : ''}`;
     card.appendChild(prLink);
     const tests = document.createElement('p');
     tests.className = 'team-meta';
@@ -114,6 +136,36 @@ function makeTaskCard(task) {
     }
     card.appendChild(actions);
   }
+  const reviewStatuses = ['draft_pr_created','final_review_preparation_failed','final_review_checks_pending','final_review_checks_failed','awaiting_final_review'];
+  const approvalStatuses = ['awaiting_final_approval','publish_pre_dispatch_failed','publish_verification_failed'];
+  if (reviewStatuses.includes(task.status) || approvalStatuses.includes(task.status)) {
+    const finalActions=document.createElement('div'); finalActions.className='team-card-actions';
+    if(reviewStatuses.includes(task.status)) {
+      const review=document.createElement('button'); review.type='button'; review.className='team-button secondary';
+      review.textContent=['draft_pr_created','final_review_preparation_failed'].includes(task.status)?'تجهيز PR النهائي وفحص CI':'تحديث حالة فحوص CI';
+      review.addEventListener('click',()=>prepareFinalReview(task.id)); finalActions.appendChild(review);
+    }
+    if(approvalStatuses.includes(task.status)) {
+      const approve=document.createElement('button'); approve.type='button'; approve.className='team-button';
+      approve.textContent=task.status==='awaiting_final_approval'?'موافقة نهائية على الدمج والنشر':'إصدار موافقة جديدة بعد مراجعة فشل GitHub Actions';
+      approve.addEventListener('click',()=>approveFinalPublish(task.id,task.finalReviewHeadSha || task.lastCommitSha,task.status)); finalActions.appendChild(approve);
+    }
+    card.appendChild(finalActions);
+  }
+  if (task.publishWorkflowRunId && /^\d{1,20}$/.test(String(task.publishWorkflowRunId))) {
+    const runLink=document.createElement('a');
+    runLink.href=`https://github.com/mhmdalwamy957-bit/Elawamy/actions/runs/${encodeURIComponent(task.publishWorkflowRunId)}`;
+    runLink.target='_blank'; runLink.rel='noopener noreferrer';
+    runLink.textContent=`فتح سجل GitHub Actions${task.publishWorkflowRunAttempt ? ` · المحاولة ${task.publishWorkflowRunAttempt}` : ''}`;
+    card.appendChild(runLink);
+  }
+  if (task.publishMergeSha && /^[a-f0-9]{40}$/i.test(task.publishMergeSha)) {
+    const merge=document.createElement('p'); merge.className='team-meta'; merge.textContent=`نسخة الدمج: ${task.publishMergeSha}`; card.appendChild(merge);
+  }
+  if(task.finalReviewError || task.publishError) {
+    const line=document.createElement('p'); line.className='team-meta';
+    line.textContent='آخر خطأ: ' + (task.finalReviewError || task.publishError); card.appendChild(line);
+  }
   if (task.decisionNote) {
     const note = document.createElement('p');
     note.className = 'team-meta';
@@ -136,6 +188,38 @@ async function loadTasks() {
   } catch (error) {
     tasksList.textContent = error.message || 'تعذر تحميل التقارير.';
   }
+}
+
+async function prepareFinalReview(taskId) {
+  if(!window.confirm('سيتم توجيه نفس Pull Request إلى main مع إبقائه مسودة حتى تكتمل فحوص CI؛ لن يحدث دمج أو نشر بهذه الخطوة.')) return;
+  try {
+    const result=await apiRequest(`/api/ai/team/tasks/${encodeURIComponent(taskId)}/final-review`,{method:'POST',body:JSON.stringify({})});
+    newResult.className='team-status';
+    newResult.textContent=result.ciStatus==='passed'
+      ? `نجحت فحوص CI على main. راجع PR #${result.pullRequestNumber} ونسخة الكود ${result.headSha}، ثم استخدم الموافقة النهائية عند الاستعداد.`
+      : result.ciStatus==='failed' ? ('فشلت فحوص CI (' + (result.failedCheck || 'فحص غير معروف') + '). لن يُسمح بالنشر.')
+      : ('تم تجهيز PR على main. فحوص CI لم تكتمل بعد؛ حدّث حالة الفحوص لاحقًا. النسخة: ' + result.headSha);
+    await loadTasks();
+  } catch(error) { window.alert(error.message || 'تعذر تجهيز المراجعة النهائية.'); await loadTasks(); }
+}
+
+async function approveFinalPublish(taskId, headSha, taskStatus) {
+  const sha=String(headSha || '');
+  if(!/^[a-f0-9]{40}$/i.test(sha)) { window.alert('لا توجد نسخة SHA صالحة للموافقة النهائية.'); return; }
+  const retryNotice = ['publish_pre_dispatch_failed','publish_verification_failed'].includes(String(taskStatus || ''))
+    ? '\n\nهذه موافقة جديدة بعد فشل موثّق سابق. تأكد أنك راجعت سجل GitHub Actions وسبب الفشل.'
+    : '';
+  if(!window.confirm(`هل توافق نهائيًا على دمج PR ونشر هذه النسخة؟
+
+SHA: ${sha}
+
+سيعيد GitHub Actions التحقق من التوقيع ونجاح CI قبل الدمج.${retryNotice}`)) return;
+  try {
+    const result=await apiRequest(`/api/ai/team/tasks/${encodeURIComponent(taskId)}/final-approval`,{method:'POST',body:JSON.stringify({headSha:sha})});
+    newResult.className='team-status';
+    newResult.textContent=`قبل GitHub طلب الموافقة. الحالة: ${result.status}. لا تكرر الموافقة؛ ستصل النتيجة النهائية الموقّعة إلى لوحة الأدمن تلقائيًا.`;
+    await loadTasks();
+  } catch(error) { window.alert(error.message || 'تعذر إرسال الموافقة النهائية.'); await loadTasks(); }
 }
 
 async function decideTask(taskId, action) {

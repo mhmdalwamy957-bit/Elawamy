@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 const GITHUB_API = 'https://api.github.com';
 const DEFAULT_REPOSITORY = 'mhmdalwamy957-bit/Elawamy';
 const DEFAULT_BASE_BRANCH = 'ai-team-bootstrap-20261125';
@@ -290,6 +291,27 @@ function applyTextReplacements(original, replacements) {
 
 export async function createElaWamyGitHubDraftPullRequest({ taskId, task, report, generateText }) {
   const { repository, baseBranch } = getConfig();
+  const taskIdentity = String(taskId || '').trim();
+  if (!taskIdentity || taskIdentity.length > 256) {
+    throw new Error('A valid AI team task ID is required');
+  }
+  const taskKey = createHash('sha256').update(taskIdentity, 'utf8').digest('hex');
+  const openPullRequests = await githubRequest(`/repos/${repository}/pulls?state=open&base=${encodeURIComponent(baseBranch)}&per_page=100`);
+  const existingPullRequest = (Array.isArray(openPullRequests) ? openPullRequests : [])
+    .filter(pr => pr?.draft === true && String(pr?.state || '') === 'open' &&
+      String(pr?.base?.ref || '') === baseBranch &&
+      String(pr?.head?.repo?.full_name || '').toLowerCase() === repository.toLowerCase() &&
+      String(pr?.head?.ref || '').startsWith(`ai-team/task-${taskKey}-`) &&
+      String(pr?.body || '').includes(`<!-- elawamy-task:${taskKey} -->`))
+    .sort((a,b) => Date.parse(b.updated_at || b.created_at || 0)-Date.parse(a.updated_at || a.created_at || 0))[0];
+  if (existingPullRequest) return {
+    repository, baseBranch, branch: String(existingPullRequest.head?.ref || ''),
+    pullRequestNumber: Number(existingPullRequest.number || 0),
+    pullRequestUrl: String(existingPullRequest.html_url || ''), pullRequestDraft: true,
+    baseSha: (/<!-- elawamy-base:([a-f0-9]{40}) -->/i.exec(String(existingPullRequest.body || '')) || [])[1] || String(existingPullRequest.base?.sha || ''),
+    changedFiles: [], testPlan: [], testsStatus: 'not_run',
+    lastCommitSha: String(existingPullRequest.head?.sha || '')
+  };
   if (typeof generateText !== 'function') throw new Error('The AI code generator is not configured');
   const snapshot = await getElaWamyGitHubRepositorySnapshot({ task, includeContents: true, maxFiles: 16, maxTotalChars: 68_000 });
   const generationPrompt = [
@@ -340,8 +362,7 @@ export async function createElaWamyGitHubDraftPullRequest({ taskId, task, report
   }
   if (totalBytes > 900_000) throw new Error('Total proposed code changes exceeded the safe size limit');
 
-  const safeTaskId = String(taskId || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 12) || 'task';
-  const branch = `ai-team/task-${safeTaskId}-${Date.now().toString(36)}`;
+  const branch = `ai-team/task-${taskKey}-${Date.now().toString(36)}`;
   await githubRequest(`/repos/${repository}/git/refs`, {
     method: 'POST',
     body: { ref: `refs/heads/${branch}`, sha: snapshot.headSha }
@@ -365,6 +386,8 @@ export async function createElaWamyGitHubDraftPullRequest({ taskId, task, report
   const title = `AI team: ${String(plan.summary || task || 'approved code proposal').replace(/[\r\n]+/g, ' ').slice(0, 78)}`;
   const testPlan = Array.isArray(plan.test_plan) ? plan.test_plan.map(item => String(item).slice(0, 240)).slice(0, 10) : [];
   const body = [
+    `<!-- elawamy-task:${taskKey} -->`,
+    `<!-- elawamy-base:${snapshot.headSha} -->`,
     '## ملخص التغيير',
     String(plan.summary || 'تغييرات مقترحة بواسطة فريق العوامي AI.'),
     '',
@@ -404,6 +427,114 @@ export async function createElaWamyGitHubDraftPullRequest({ taskId, task, report
     testsStatus: 'not_run',
     lastCommitSha: commits.filter(Boolean).at(-1) || ''
   };
+}
+
+function normalizePullRequest(pr, repository) {
+  return { repository, number: Number(pr?.number || 0), url: String(pr?.html_url || ''),
+    state: String(pr?.state || ''), draft: Boolean(pr?.draft), baseBranch: String(pr?.base?.ref || ''),
+    baseSha: String(pr?.base?.sha || ''), headBranch: String(pr?.head?.ref || ''),
+    headSha: String(pr?.head?.sha || ''), headRepository: String(pr?.head?.repo?.full_name || ''),
+    mergeable: typeof pr?.mergeable === 'boolean' ? pr.mergeable : null };
+}
+
+export async function getElaWamyGitHubPullRequest({ pullRequestNumber }) {
+  const { repository } = getConfig();
+  const number = Number(pullRequestNumber);
+  if (!Number.isSafeInteger(number) || number < 1) throw new Error('Invalid AI Team pull request number');
+  const pr = await githubRequest(`/repos/${repository}/pulls/${number}`);
+  return normalizePullRequest(pr, repository);
+}
+
+export async function prepareElaWamyGitHubPullRequestForFinalReview({ pullRequestNumber, expectedHeadSha, expectedBaseSha }) {
+  const { repository, baseBranch } = getConfig();
+  const number = Number(pullRequestNumber), expectedSha = String(expectedHeadSha || '').toLowerCase(), baseSha = String(expectedBaseSha || '').toLowerCase();
+  if (!Number.isSafeInteger(number) || number < 1 || !/^[a-f0-9]{40}$/.test(expectedSha) || !/^[a-f0-9]{40}$/.test(baseSha)) throw new Error('Invalid final-review pull request identity');
+  let pr = await githubRequest(`/repos/${repository}/pulls/${number}`);
+  if (pr.state !== 'open' || pr.merged) throw new Error('The AI Team pull request is not open');
+  if (String(pr.head?.sha || '').toLowerCase() !== expectedSha) throw new Error('The pull request head changed after the first admin approval');
+  if (String(pr.head?.repo?.full_name || '').toLowerCase() !== repository.toLowerCase()) throw new Error('Fork pull requests are not eligible for final review');
+  if (!/^ai-team\/task-[A-Za-z0-9._-]{1,120}$/.test(String(pr.head?.ref || ''))) throw new Error('The pull request branch is not an AI Team task branch');
+  if (![baseBranch,'main'].includes(String(pr.base?.ref || ''))) throw new Error('The pull request base is not the isolated AI Team branch or main');
+
+  const isolatedRef = await githubRequest(`/repos/${repository}/git/ref/heads/${encodeURIComponent(baseBranch)}`);
+  const mainRef = await githubRequest(`/repos/${repository}/git/ref/heads/main`);
+  const isolatedSha = String(isolatedRef?.object?.sha || '').toLowerCase(), mainSha = String(mainRef?.object?.sha || '').toLowerCase();
+  if (!isolatedSha || !mainSha) throw new Error('Could not verify the isolated and main branch heads');
+  const mainCompare = await githubRequest(`/repos/${repository}/compare/${baseSha}...${mainSha}`);
+  if (!['ahead','identical'].includes(String(mainCompare?.status || '')) || String(mainCompare?.merge_base_commit?.sha || '').toLowerCase() !== baseSha) throw new Error('The task base commit is not an ancestor of main; automatic PR promotion was stopped');
+  const taskCompare = await githubRequest(`/repos/${repository}/compare/${baseSha}...${expectedSha}`);
+  if (!['ahead','identical'].includes(String(taskCompare?.status || '')) || String(taskCompare?.merge_base_commit?.sha || '').toLowerCase() !== baseSha) throw new Error('The AI Team branch was not created from the recorded task base commit');
+
+  if (String(pr.base?.ref || '') === baseBranch) {
+    await githubRequest(`/repos/${repository}/pulls/${number}`,{method:'PATCH',body:{base:'main'}});
+    pr = await githubRequest(`/repos/${repository}/pulls/${number}`);
+  }
+  if (String(pr.base?.ref || '') !== 'main') throw new Error('GitHub did not retarget the pull request to main');
+  // Keep the PR in Draft throughout CI and human review. The separate final-approval
+  // route is the only code path allowed to mark it ready for review.
+  if (!pr.draft) throw new Error('The PR was made ready before the separate final admin approval');
+  for (let attempt=0; attempt<6 && pr.mergeable===null; attempt++) {
+    await new Promise(resolve=>setTimeout(resolve,1500));
+    pr=await githubRequest(`/repos/${repository}/pulls/${number}`);
+  }
+  if (!pr.draft || String(pr.base?.ref || '') !== 'main' || String(pr.head?.sha || '').toLowerCase() !== expectedSha) throw new Error('The pull request must remain a draft on main until the separate final approval');
+  if (pr.mergeable !== true) throw new Error(pr.mergeable === false ? 'GitHub reports merge conflicts against main; final review was stopped' : 'GitHub could not confirm whether the pull request is mergeable yet; retry final review');
+  return normalizePullRequest(pr,repository);
+}
+
+export async function markElaWamyGitHubPullRequestReadyForFinalApproval({ pullRequestNumber, expectedHeadSha, allowAlreadyReady = false }) {
+  const { repository } = getConfig();
+  const number=Number(pullRequestNumber), expectedSha=String(expectedHeadSha || '').toLowerCase();
+  if(!Number.isSafeInteger(number) || number<1 || !/^[a-f0-9]{40}$/.test(expectedSha)) throw new Error('Invalid final approval PR identity');
+  let pr=await githubRequest(`/repos/${repository}/pulls/${number}`);
+  if(pr.state!=='open' || String(pr.base?.ref || '')!=='main' || String(pr.head?.sha || '').toLowerCase()!==expectedSha || String(pr.head?.repo?.full_name || '').toLowerCase()!==repository.toLowerCase()) throw new Error('The pull request changed before final approval');
+  for(let attempt=0;attempt<6 && pr.mergeable===null;attempt++) {
+    await new Promise(resolve=>setTimeout(resolve,1500));
+    pr=await githubRequest(`/repos/${repository}/pulls/${number}`);
+  }
+  if(pr.mergeable!==true) throw new Error(pr.mergeable===false?'GitHub reports a merge conflict before final approval':'GitHub cannot confirm mergeability before final approval');
+  if(pr.draft) {
+    const nodeId=String(pr.node_id || '');
+    if(!nodeId) throw new Error('GitHub did not return a pull request node ID');
+    const graph=await githubRequest('/graphql',{method:'POST',body:{
+      query:'mutation MarkReady($pullRequestId: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $pullRequestId }) { pullRequest { isDraft headRefOid baseRefName url } } }',
+      variables:{pullRequestId:nodeId}
+    }});
+    if(Array.isArray(graph?.errors) && graph.errors.length) throw new Error('GitHub could not mark the pull request ready for final approval');
+    pr=await githubRequest(`/repos/${repository}/pulls/${number}`);
+  } else if(!allowAlreadyReady) {
+    throw new Error('The pull request was made ready before the final admin approval');
+  }
+  for(let attempt=0;attempt<6 && pr.mergeable===null;attempt++) {
+    await new Promise(resolve=>setTimeout(resolve,1500));
+    pr=await githubRequest(`/repos/${repository}/pulls/${number}`);
+  }
+  if(pr.draft || pr.state!=='open' || String(pr.base?.ref || '')!=='main' || String(pr.head?.sha || '').toLowerCase()!==expectedSha) throw new Error('The pull request did not reach the final approved state');
+  if(pr.mergeable!==true) throw new Error(pr.mergeable===false?'GitHub reports a merge conflict after final approval':'GitHub cannot confirm mergeability yet; retry final approval');
+  return normalizePullRequest(pr,repository);
+}
+
+export async function getElaWamyGitHubPullRequestChecks({ headSha, baselineCheckIds = [] }) {
+  const { repository } = getConfig(), sha = String(headSha || '').toLowerCase();
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Invalid commit SHA for CI verification');
+  const response = await githubRequest(`/repos/${repository}/commits/${sha}/check-runs?per_page=100`);
+  const runs = Array.isArray(response?.check_runs) ? response.check_runs : [];
+  const baseline = new Set((Array.isArray(baselineCheckIds) ? baselineCheckIds : []).map(String));
+  const freshRuns = runs.filter(item => !baseline.has(String(item?.id || '')));
+  const required = freshRuns.find(item => String(item?.name || '') === 'Project and AI Team Checks');
+  const allowed = new Set(['success','neutral','skipped']);
+  const failed = freshRuns.find(item => item?.status === 'completed' && item?.conclusion && !allowed.has(String(item.conclusion)));
+  const common = {requiredCheck:String(required?.name || ''),completed:freshRuns.length,failedCheck:failed ? String(failed.name || 'unknown') : '',checkRunIds:runs.map(item=>String(item?.id || '')).filter(Boolean)};
+  if (failed) return {status:'failed',...common};
+  if (required?.status === 'completed' && required.conclusion === 'success' && freshRuns.length>0 && freshRuns.every(item => item?.status === 'completed' && allowed.has(String(item?.conclusion || '')))) return {status:'passed',...common};
+  return {status:'pending',...common};
+}
+
+export async function dispatchElaWamyGitHubPublish({ clientPayload }) {
+  const { repository } = getConfig();
+  if (!clientPayload || typeof clientPayload !== 'object') throw new Error('Missing signed publish payload');
+  await githubRequest(`/repos/${repository}/dispatches`,{method:'POST',timeoutMs:18000,body:{event_type:'elawamy-ai-team-publish',client_payload:clientPayload}});
+  return {dispatched:true};
 }
 
 export async function getElaWamyGitHubConnectionStatus() {

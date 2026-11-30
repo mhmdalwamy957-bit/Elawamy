@@ -1360,5 +1360,15 @@ service cloud.firestore {
       allow read, create, update, delete: if false;
     }
 
+    // One-time AI Team publish approvals are server-only.
+    match /aiTeamPublishNonces/{nonceId} {
+      allow read, create, update, delete: if false;
+    }
+
+    // Signed AI Team workflow results are server-only and idempotent by approval nonce.
+    match /aiTeamPublishResults/{nonceId} {
+      allow read, create, update, delete: if false;
+    }
+
   }
 }
