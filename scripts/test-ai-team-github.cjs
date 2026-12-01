@@ -20,6 +20,8 @@ const assert = require('node:assert/strict');
   let mockedCheckRuns = [];
   const openPullRequests = [];
   let nextPullRequestNumber = 7;
+  let nextCommitNumber = 0;
+  let latestCommitSha = '0'.repeat(40);
 
   globalThis.fetch = async (url, options = {}) => {
     const parsed = new URL(url);
@@ -29,7 +31,7 @@ const assert = require('node:assert/strict');
     let payload;
     if (path === '/repos/owner/repo' && method === 'GET') {
       payload = { full_name: 'owner/repo', private: true, visibility: 'private' };
-    } else if (path === '/repos/owner/repo/git/ref/heads/ai-team-bootstrap-20261125' && method === 'GET') {
+    } else if (path === '/repos/owner/repo/git/ref/heads/main' && method === 'GET') {
       payload = { object: { sha: 'base-sha', url: 'https://api.github.test/ref' } };
     } else if (path === '/repos/owner/repo/git/commits/base-sha' && method === 'GET') {
       payload = { tree: { sha: 'tree-sha' } };
@@ -44,11 +46,13 @@ const assert = require('node:assert/strict');
     } else if (path === '/repos/owner/repo/git/blobs/rules-sha' && method === 'GET') {
       payload = { encoding: 'base64', content: Buffer.from("rules_version = '2';").toString('base64') };
     } else if (path === '/repos/owner/repo/git/refs' && method === 'POST') {
-      payload = { ref: 'refs/heads/ai-team/task-test' };
+      const body = JSON.parse(options.body);
+      payload = { ref: body.ref, object: { sha: body.sha } };
     } else if (path === '/repos/owner/repo/contents/public/js/example.js' && method === 'PUT') {
       const updated = Buffer.from(JSON.parse(options.body).content, 'base64').toString('utf8');
       assert.match(updated, /const flag = true;/);
-      payload = { commit: { sha: 'new-commit-sha' } };
+      latestCommitSha = (++nextCommitNumber).toString(16).padStart(40, '0');
+      payload = { commit: { sha: latestCommitSha } };
     } else if (
       path.startsWith('/repos/owner/repo/commits/') &&
       path.endsWith('/check-runs') &&
@@ -59,7 +63,7 @@ const assert = require('node:assert/strict');
       payload = openPullRequests;
     } else if (path === '/repos/owner/repo/pulls' && method === 'POST') {
       const body = JSON.parse(options.body);
-      assert.equal(body.base, 'ai-team-bootstrap-20261125');
+      assert.equal(body.base, 'main');
       assert.equal(body.draft, true);
       assert.match(body.body, /لم تُشغّل الاختبارات/);
       const number = nextPullRequestNumber++;
@@ -72,12 +76,20 @@ const assert = require('node:assert/strict');
         base: { ref: body.base, sha: 'base-sha' },
         head: {
           ref: body.head,
-          sha: 'new-commit-sha',
+          sha: latestCommitSha,
           repo: { full_name: 'owner/repo' }
         },
         updated_at: '2026-11-30T00:00:00Z'
       };
       openPullRequests.push(payload);
+    } else if (path.startsWith('/repos/owner/repo/pulls/') && path.split('/').length === 6 && method === 'GET') {
+      const number = Number(path.split('/').at(-1));
+      payload = openPullRequests.find(item => Number(item.number) === number);
+    } else if (path.startsWith('/repos/owner/repo/pulls/') && path.split('/').length === 6 && method === 'PATCH') {
+      const number = Number(path.split('/').at(-1));
+      const item = openPullRequests.find(entry => Number(entry.number) === number);
+      Object.assign(item, JSON.parse(options.body));
+      payload = item;
     } else {
       throw new Error(`Unexpected mocked GitHub request: ${method} ${path}`);
     }
@@ -88,7 +100,7 @@ const assert = require('node:assert/strict');
   assert.equal(status.connected, true);
   assert.equal(status.totalFiles, 3);
   assert.equal(status.textFiles, 2);
-  assert.equal(status.baseBranch, 'ai-team-bootstrap-20261125');
+  assert.equal(status.baseBranch, 'main');
 
   const snapshot = await getElaWamyGitHubRepositorySnapshot({ task: 'change flag', includeContents: true });
   assert.equal(snapshot.reviewedFiles, 2);
@@ -111,7 +123,7 @@ const assert = require('node:assert/strict');
   });
   assert.equal(pr.pullRequestNumber, 7);
   assert.equal(pr.pullRequestDraft, true);
-  assert.equal(pr.baseBranch, 'ai-team-bootstrap-20261125');
+  assert.equal(pr.baseBranch, 'main');
   assert.equal(pr.testsStatus, 'not_run');
   assert.ok(calls.some(call => call.path.endsWith('/pulls') && call.method === 'POST'));
 
@@ -138,6 +150,34 @@ const assert = require('node:assert/strict');
     pullsBeforeRetry,
     'retry must not create another pull request'
   );
+
+  // A retry skips only the superseded PR and creates a fresh draft from main.
+  const replacementPr = await createElaWamyGitHubDraftPullRequest({
+    taskId: 'test-task-id',
+    task: 'change flag',
+    report: 'Rebuild the same task on the latest main branch',
+    supersededPullRequestNumber: pr.pullRequestNumber,
+    generateText: async () => JSON.stringify({
+      summary: 'Rebuild the flag change on main',
+      test_plan: ['node --check public/js/example.js'],
+      changes: [{
+        path: 'public/js/example.js',
+        summary: 'Apply change on current main',
+        replace: [{ old: 'const flag = false;', new: 'const flag = true;' }]
+      }]
+    })
+  });
+  assert.notEqual(replacementPr.pullRequestNumber, pr.pullRequestNumber);
+  assert.notEqual(replacementPr.branch, pr.branch);
+  assert.equal(replacementPr.baseBranch, 'main');
+  assert.equal(replacementPr.pullRequestDraft, true);
+  const { closeElaWamyGitHubSupersededDraftPullRequest } = await import('../server/ai-team-github.js');
+  const closedOldPr = await closeElaWamyGitHubSupersededDraftPullRequest({
+    pullRequestNumber: pr.pullRequestNumber,
+    expectedHeadSha: pr.lastCommitSha,
+    expectedBranch: pr.branch
+  });
+  assert.equal(closedOldPr.state, 'closed');
 
   // مهمتان تتشابهان في أول 12 حرفًا يجب أن تبقيا منفصلتين.
   const collisionGenerator = async () => JSON.stringify({

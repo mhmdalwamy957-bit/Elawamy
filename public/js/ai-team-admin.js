@@ -195,10 +195,13 @@ async function prepareFinalReview(taskId) {
   try {
     const result=await apiRequest(`/api/ai/team/tasks/${encodeURIComponent(taskId)}/final-review`,{method:'POST',body:JSON.stringify({})});
     newResult.className='team-status';
-    newResult.textContent=result.ciStatus==='passed'
+    const reviewMessage=result.ciStatus==='passed'
       ? `نجحت فحوص CI على main. راجع PR #${result.pullRequestNumber} ونسخة الكود ${result.headSha}، ثم استخدم الموافقة النهائية عند الاستعداد.`
       : result.ciStatus==='failed' ? ('فشلت فحوص CI (' + (result.failedCheck || 'فحص غير معروف') + '). لن يُسمح بالنشر.')
       : ('تم تجهيز PR على main. فحوص CI لم تكتمل بعد؛ حدّث حالة الفحوص لاحقًا. النسخة: ' + result.headSha);
+    newResult.textContent=result.recoveredFromConflict
+      ? 'اكتشف الفريق تعارضًا في PR #' + result.supersededPullRequestNumber + '، وأعاد تنفيذ التغيير فوق أحدث main في PR مسودة جديد #' + result.pullRequestNumber + '.\n' + reviewMessage
+      : reviewMessage;
     await loadTasks();
   } catch(error) { window.alert(error.message || 'تعذر تجهيز المراجعة النهائية.'); await loadTasks(); }
 }
