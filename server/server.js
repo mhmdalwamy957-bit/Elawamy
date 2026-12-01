@@ -4745,10 +4745,8 @@ app.post(
         taskData=current;
         tx.update(taskRef,{status:'preparing_final_review',finalReviewRequestedBy:req.user.uid,finalReviewRequestedAt:admin.firestore.FieldValue.serverTimestamp(),updatedAt:admin.firestore.FieldValue.serverTimestamp()});
       });
-      const baselineCheckIds=Array.isArray(taskData.finalReviewBaselineCheckIds) ? taskData.finalReviewBaselineCheckIds.map(String) : (await getElaWamyGitHubPullRequestChecks({headSha:taskData.lastCommitSha})).checkRunIds;
-      await taskRef.update({finalReviewBaselineCheckIds:baselineCheckIds});
       const pr=await prepareElaWamyGitHubPullRequestForFinalReview({pullRequestNumber:taskData.pullRequestNumber,expectedHeadSha:taskData.lastCommitSha,expectedBaseSha:taskData.repository?.headSha});
-      const checks=await getElaWamyGitHubPullRequestChecks({headSha:pr.headSha,baselineCheckIds});
+      const checks=await getElaWamyGitHubPullRequestChecks({headSha:pr.headSha});
       const status=checks.status==='passed'?'awaiting_final_approval':checks.status==='failed'?'final_review_checks_failed':'final_review_checks_pending';
       await taskRef.update({status,finalReviewStatus:checks.status,finalReviewHeadSha:pr.headSha,finalReviewBaseSha:pr.baseSha,finalReviewUrl:pr.url,finalReviewCheckedAt:admin.firestore.FieldValue.serverTimestamp(),finalReviewError:'',updatedAt:admin.firestore.FieldValue.serverTimestamp()});
       return res.json({ok:true,taskId,status,ciStatus:checks.status,requiredCheck:checks.requiredCheck,completedChecks:checks.completed,failedCheck:checks.failedCheck,pullRequestUrl:pr.url,pullRequestNumber:pr.number,headSha:pr.headSha});
@@ -4830,17 +4828,7 @@ app.post(
         });
       }
 
-      const baselineCheckIds = Array.isArray(task.finalReviewBaselineCheckIds)
-        ? task.finalReviewBaselineCheckIds.map(String)
-        : null;
-      if (!baselineCheckIds) {
-        return res.status(409).json({
-          error: 'AI_TEAM_FINAL_REVIEW_BASELINE_MISSING',
-          message: 'أعد تجهيز المراجعة النهائية قبل الموافقة.'
-        });
-      }
-
-      const checks = await getElaWamyGitHubPullRequestChecks({ headSha: pr.headSha, baselineCheckIds });
+      const checks = await getElaWamyGitHubPullRequestChecks({ headSha: pr.headSha });
       if (checks.status !== 'passed') {
         const next = checks.status === 'failed' ? 'final_review_checks_failed' : 'final_review_checks_pending';
         await taskRef.update({

@@ -10,12 +10,14 @@ const assert = require('node:assert/strict');
   const {
     getElaWamyGitHubConnectionStatus,
     getElaWamyGitHubRepositorySnapshot,
-    createElaWamyGitHubDraftPullRequest
+    createElaWamyGitHubDraftPullRequest,
+    getElaWamyGitHubPullRequestChecks
   } = await import('../server/ai-team-github.js');
 
   const source = 'const flag = false;\nexport { flag };\n';
   const blob = Buffer.from(source, 'utf8').toString('base64');
   const calls = [];
+  let mockedCheckRuns = [];
   const openPullRequests = [];
   let nextPullRequestNumber = 7;
 
@@ -47,6 +49,12 @@ const assert = require('node:assert/strict');
       const updated = Buffer.from(JSON.parse(options.body).content, 'base64').toString('utf8');
       assert.match(updated, /const flag = true;/);
       payload = { commit: { sha: 'new-commit-sha' } };
+    } else if (
+      path.startsWith('/repos/owner/repo/commits/') &&
+      path.endsWith('/check-runs') &&
+      method === 'GET'
+    ) {
+      payload = { check_runs: mockedCheckRuns };
     } else if (path === '/repos/owner/repo/pulls' && method === 'GET') {
       payload = openPullRequests;
     } else if (path === '/repos/owner/repo/pulls' && method === 'POST') {
@@ -203,6 +211,137 @@ const assert = require('node:assert/strict');
   }), /blocked or duplicate file path/);
   assert.equal(calls.filter(call => call.path.endsWith('/git/refs') && call.method === 'POST').length, refsBeforeWorkflow, 'AI must never create or change GitHub Actions workflows');
   assert.equal(calls.filter(call => call.path.endsWith('/pulls') && call.method === 'POST').length, pullsBeforeWorkflow, 'blocked workflows must not create a pull request');
+
+
+  // فحص ناجح على SHA نفسه يُقبل حتى لو بدأ قبل طلب المراجعة النهائية.
+  const checkSha = 'a'.repeat(40);
+  mockedCheckRuns = [
+    {
+      id: 101,
+      name: 'Project and AI Team Checks',
+      head_sha: checkSha,
+      status: 'completed',
+      conclusion: 'success',
+      started_at: '2026-12-01T08:00:00Z',
+      completed_at: '2026-12-01T08:03:00Z',
+      app: { id: 1, slug: 'github-actions' }
+    },
+    {
+      id: 102,
+      name: 'Additional Check',
+      head_sha: checkSha,
+      status: 'completed',
+      conclusion: 'success',
+      started_at: '2026-12-01T08:01:00Z',
+      completed_at: '2026-12-01T08:04:00Z',
+      app: { id: 1, slug: 'github-actions' }
+    },
+    {
+      id: 999,
+      name: 'Project and AI Team Checks',
+      head_sha: 'b'.repeat(40),
+      status: 'completed',
+      conclusion: 'success',
+      started_at: '2026-12-01T08:05:00Z',
+      app: { id: 1, slug: 'github-actions' }
+    }
+  ];
+
+  const passedChecks = await getElaWamyGitHubPullRequestChecks({
+    headSha: checkSha,
+    baselineCheckIds: ['101', '102']
+  });
+  assert.equal(passedChecks.status, 'passed');
+  assert.equal(passedChecks.requiredCheck, 'Project and AI Team Checks');
+  assert.deepEqual(passedChecks.checkRunIds, ['101', '102']);
+
+  // أحدث محاولة ما زالت تعمل؛ لا يجوز اعتبار المحاولة القديمة نجاحًا نهائيًا.
+  mockedCheckRuns = [
+    {
+      id: 103,
+      name: 'Project and AI Team Checks',
+      head_sha: checkSha,
+      status: 'completed',
+      conclusion: 'success',
+      started_at: '2026-12-01T08:00:00Z',
+      app: { id: 1, slug: 'github-actions' }
+    },
+    {
+      id: 104,
+      name: 'Project and AI Team Checks',
+      head_sha: checkSha,
+      status: 'in_progress',
+      conclusion: null,
+      started_at: '2026-12-01T09:00:00Z',
+      app: { id: 1, slug: 'github-actions' }
+    }
+  ];
+
+  const pendingChecks = await getElaWamyGitHubPullRequestChecks({ headSha: checkSha });
+  assert.equal(pendingChecks.status, 'pending');
+  assert.deepEqual(pendingChecks.checkRunIds, ['104']);
+
+  // فشل الفحص الأساسي يجب أن يمنع الموافقة النهائية.
+  mockedCheckRuns = [
+    {
+      id: 105,
+      name: 'Project and AI Team Checks',
+      head_sha: checkSha,
+      status: 'completed',
+      conclusion: 'failure',
+      started_at: '2026-12-01T09:10:00Z',
+      app: { id: 1, slug: 'github-actions' }
+    }
+  ];
+
+  const failedChecks = await getElaWamyGitHubPullRequestChecks({ headSha: checkSha });
+  assert.equal(failedChecks.status, 'failed');
+  assert.equal(failedChecks.failedCheck, 'Project and AI Team Checks');
+
+  // نجاح فحص على SHA مختلف لا يثبت نجاح النسخة المطلوبة.
+  mockedCheckRuns = [
+    {
+      id: 106,
+      name: 'Project and AI Team Checks',
+      head_sha: 'b'.repeat(40),
+      status: 'completed',
+      conclusion: 'success',
+      started_at: '2026-12-01T09:20:00Z',
+      app: { id: 1, slug: 'github-actions' }
+    }
+  ];
+
+  const wrongShaChecks = await getElaWamyGitHubPullRequestChecks({ headSha: checkSha });
+  assert.equal(wrongShaChecks.status, 'pending');
+  assert.equal(wrongShaChecks.requiredCheck, '');
+
+  console.log('AI Team CI check-run tests passed: same-SHA success, latest attempt pending, failure, and different-SHA rejection.');
+
+  // نجاح أحدث إعادة تشغيل يجب أن يتجاوز فشل المحاولة الأقدم.
+  mockedCheckRuns = [
+    {
+      id: 107,
+      name: 'Project and AI Team Checks',
+      head_sha: checkSha,
+      status: 'completed',
+      conclusion: 'failure',
+      started_at: '2026-12-01T08:00:00Z',
+      app: { id: 1, slug: 'github-actions' }
+    },
+    {
+      id: 108,
+      name: 'Project and AI Team Checks',
+      head_sha: checkSha,
+      status: 'completed',
+      conclusion: 'success',
+      started_at: '2026-12-01T09:00:00Z',
+      app: { id: 1, slug: 'github-actions' }
+    }
+  ];
+
+  const rerunChecks = await getElaWamyGitHubPullRequestChecks({ headSha: checkSha });
+  assert.equal(rerunChecks.status, 'passed');
+  assert.deepEqual(rerunChecks.checkRunIds, ['108']);
 
   console.log('AI team GitHub checks passed: repository indexing, secret-config exclusion, protected security/workflow paths, exact text replacement, isolated branch, and draft PR only.');
 })().catch(error => {
