@@ -514,22 +514,71 @@ export async function markElaWamyGitHubPullRequestReadyForFinalApproval({ pullRe
   return normalizePullRequest(pr,repository);
 }
 
-export async function getElaWamyGitHubPullRequestChecks({ headSha, baselineCheckIds = [] }) {
+export async function getElaWamyGitHubPullRequestChecks({ headSha }) {
   const { repository } = getConfig(), sha = String(headSha || '').toLowerCase();
   if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Invalid commit SHA for CI verification');
+
   const response = await githubRequest(`/repos/${repository}/commits/${sha}/check-runs?per_page=100`);
   const runs = Array.isArray(response?.check_runs) ? response.check_runs : [];
-  const baseline = new Set((Array.isArray(baselineCheckIds) ? baselineCheckIds : []).map(String));
-  const freshRuns = runs.filter(item => !baseline.has(String(item?.id || '')));
-  const required = freshRuns.find(item => String(item?.name || '') === 'Project and AI Team Checks');
-  const allowed = new Set(['success','neutral','skipped']);
-  const failed = freshRuns.find(item => item?.status === 'completed' && item?.conclusion && !allowed.has(String(item.conclusion)));
-  const common = {requiredCheck:String(required?.name || ''),completed:freshRuns.length,failedCheck:failed ? String(failed.name || 'unknown') : '',checkRunIds:runs.map(item=>String(item?.id || '')).filter(Boolean)};
-  if (failed) return {status:'failed',...common};
-  if (required?.status === 'completed' && required.conclusion === 'success' && freshRuns.length>0 && freshRuns.every(item => item?.status === 'completed' && allowed.has(String(item?.conclusion || '')))) return {status:'passed',...common};
-  return {status:'pending',...common};
-}
+  const latestByCheck = new Map();
 
+  for (const item of runs) {
+    if (String(item?.head_sha || '').toLowerCase() !== sha) continue;
+
+    const name = String(item?.name || '');
+    if (!name) continue;
+
+    const appId = String(item?.app?.id || item?.app?.slug || 'unknown');
+    const key = `${name}::${appId}`;
+    const timestamp = Date.parse(item?.started_at || item?.created_at || item?.completed_at || '') || 0;
+    const previous = latestByCheck.get(key);
+    const previousTimestamp = previous
+      ? Date.parse(previous?.started_at || previous?.created_at || previous?.completed_at || '') || 0
+      : -1;
+
+    if (!previous || timestamp >= previousTimestamp) latestByCheck.set(key, item);
+  }
+
+  const evaluatedRuns = [...latestByCheck.values()];
+  const requiredCandidates = evaluatedRuns
+    .filter(item => String(item?.name || '') === 'Project and AI Team Checks')
+    .sort((a, b) => {
+      const aTime = Date.parse(a?.started_at || a?.created_at || a?.completed_at || '') || 0;
+      const bTime = Date.parse(b?.started_at || b?.created_at || b?.completed_at || '') || 0;
+      return bTime - aTime;
+    });
+
+  const required = requiredCandidates[0];
+  const allowed = new Set(['success', 'neutral', 'skipped']);
+  const failed = evaluatedRuns.find(item =>
+    item?.status === 'completed' &&
+    item?.conclusion &&
+    !allowed.has(String(item.conclusion))
+  );
+
+  const common = {
+    requiredCheck: String(required?.name || ''),
+    completed: evaluatedRuns.filter(item => item?.status === 'completed').length,
+    failedCheck: failed ? String(failed.name || 'unknown') : '',
+    checkRunIds: evaluatedRuns.map(item => String(item?.id || '')).filter(Boolean)
+  };
+
+  if (failed) return { status: 'failed', ...common };
+
+  if (
+    required?.status === 'completed' &&
+    required.conclusion === 'success' &&
+    evaluatedRuns.length > 0 &&
+    evaluatedRuns.every(item =>
+      item?.status === 'completed' &&
+      allowed.has(String(item?.conclusion || ''))
+    )
+  ) {
+    return { status: 'passed', ...common };
+  }
+
+  return { status: 'pending', ...common };
+}
 export async function dispatchElaWamyGitHubPublish({ clientPayload }) {
   const { repository } = getConfig();
   if (!clientPayload || typeof clientPayload !== 'object') throw new Error('Missing signed publish payload');
