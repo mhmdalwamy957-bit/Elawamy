@@ -18,6 +18,12 @@ const assert = require('node:assert/strict');
   const blob = Buffer.from(source, 'utf8').toString('base64');
   const creatorSource = '<!doctype html>\n<html><body>Creator profile</body></html>\n';
   const creatorBlob = Buffer.from(creatorSource, 'utf8').toString('base64');
+  const targetSource = '<!doctype html>\n<html><body>Target page</body></html>\n';
+  const targetBlob = Buffer.from(targetSource, 'utf8').toString('base64');
+  const targetEntries = Array.from({ length: 16 }, (_, index) => {
+    const suffix = String(index + 1).padStart(2, '0');
+    return { path: 'public/d-target-' + suffix + '.html', type: 'blob', sha: 'target-sha-' + suffix, size: Buffer.byteLength(targetSource) };
+  });
   const calls = [];
   let mockedCheckRuns = [];
   const openPullRequests = [];
@@ -40,6 +46,7 @@ const assert = require('node:assert/strict');
     } else if (path === '/repos/owner/repo/git/trees/tree-sha' && method === 'GET') {
       payload = { truncated: false, tree: [
         { path: 'public/js/example.js', type: 'blob', sha: 'blob-sha', size: Buffer.byteLength(source) },
+        ...targetEntries,
         { path: 'public/creator.html', type: 'blob', sha: 'creator-sha', size: Buffer.byteLength(creatorSource) },
         { path: 'firebase-config.generated.json', type: 'blob', sha: 'config-sha', size: 469 },
         { path: 'firestore.rules', type: 'blob', sha: 'rules-sha', size: 300 }
@@ -50,6 +57,8 @@ const assert = require('node:assert/strict');
       payload = { encoding: 'base64', content: creatorBlob };
     } else if (path === '/repos/owner/repo/git/blobs/rules-sha' && method === 'GET') {
       payload = { encoding: 'base64', content: Buffer.from("rules_version = '2';").toString('base64') };
+    } else if (path.startsWith('/repos/owner/repo/git/blobs/target-sha-') && method === 'GET') {
+      payload = { encoding: 'base64', content: targetBlob };
     } else if (path === '/repos/owner/repo/git/refs' && method === 'POST') {
       const body = JSON.parse(options.body);
       payload = { ref: body.ref, object: { sha: body.sha } };
@@ -62,7 +71,7 @@ const assert = require('node:assert/strict');
       const body = JSON.parse(options.body);
       const updated = Buffer.from(body.content, 'base64').toString('utf8');
       assert.equal(body.sha, 'creator-sha');
-      assert.match(updated, /Creator page updated/);
+      assert.match(updated, /Creator (?:page|layout) updated/);
       latestCommitSha = (++nextCommitNumber).toString(16).padStart(40, '0');
       payload = { commit: { sha: latestCommitSha } };
     } else if (
@@ -110,12 +119,12 @@ const assert = require('node:assert/strict');
 
   const status = await getElaWamyGitHubConnectionStatus();
   assert.equal(status.connected, true);
-  assert.equal(status.totalFiles, 4);
-  assert.equal(status.textFiles, 3);
+  assert.equal(status.totalFiles, 20);
+  assert.equal(status.textFiles, 19);
   assert.equal(status.baseBranch, 'main');
 
-  const snapshot = await getElaWamyGitHubRepositorySnapshot({ task: 'change flag', includeContents: true });
-  assert.equal(snapshot.reviewedFiles, 3);
+  const snapshot = await getElaWamyGitHubRepositorySnapshot({ task: 'change flag', includeContents: true, maxFiles: 20 });
+  assert.equal(snapshot.reviewedFiles, 19);
   assert.ok(snapshot.contextText.includes('public/js/example.js'));
   assert.ok(snapshot.contextText.includes('public/creator.html'));
   assert.ok(!snapshot.contextText.includes('firebase-config.generated.json'));
@@ -167,6 +176,76 @@ const assert = require('node:assert/strict');
   assert.equal(existingFileAttempts, 2, 'an existing-file create collision should trigger one corrective generation');
   assert.equal(existingFilePr.pullRequestDraft, true);
   assert.deepEqual(existingFilePr.changedFiles.map(file => file.path), ['public/creator.html']);
+
+
+
+  // An existing text file omitted by the first 16-file snapshot must be fetched on demand.
+  let missingSourceAttempts = 0;
+  const missingSourcePr = await createElaWamyGitHubDraftPullRequest({
+    taskId: 'missing-source-context-retry',
+    task: 'update target layout',
+    report: 'Update the existing creator page without duplicating it',
+    generateText: async prompt => {
+      missingSourceAttempts++;
+      if (missingSourceAttempts === 1) {
+        assert.ok(!prompt.includes('Creator profile'));
+        return JSON.stringify({
+          summary: 'Update creator page',
+          test_plan: ['Open /creator.html'],
+          changes: [{ path: 'public/creator.html', summary: 'Update existing creator page', replace: [{ old: 'Creator profile', new: 'Creator layout updated' }] }]
+        });
+      }
+      assert.ok(prompt.includes('EXISTING FILE: public/creator.html'));
+      assert.ok(prompt.includes('Creator profile'));
+      return JSON.stringify({
+        summary: 'Update creator page from current source',
+        test_plan: ['Open /creator.html'],
+        changes: [{ path: 'public/creator.html', summary: 'Update the existing creator page', replace: [{ old: 'Creator profile', new: 'Creator layout updated' }] }]
+      });
+    }
+  });
+  assert.equal(missingSourceAttempts, 2, 'an existing file omitted from the first snapshot should trigger a source-context retry');
+  assert.deepEqual(missingSourcePr.changedFiles.map(file => file.path), ['public/creator.html']);
+
+  // Invalid Gemini JSON is regenerated once rather than failing the whole task.
+  let malformedJsonAttempts = 0;
+  const malformedJsonPr = await createElaWamyGitHubDraftPullRequest({
+    taskId: 'malformed-json-retry',
+    task: 'change flag',
+    report: 'Enable the test flag',
+    generateText: async prompt => {
+      malformedJsonAttempts++;
+      if (malformedJsonAttempts === 1) return '{"summary":"incomplete response","changes":[';
+      assert.ok(prompt.includes('المخرجات السابقة'));
+      return JSON.stringify({
+        summary: 'Recover malformed plan',
+        test_plan: ['node --check public/js/example.js'],
+        changes: [{ path: 'public/js/example.js', summary: 'Enable flag', replace: [{ old: 'const flag = false;', new: 'const flag = true;' }] }]
+      });
+    }
+  });
+  assert.equal(malformedJsonAttempts, 2, 'malformed JSON should trigger one regeneration');
+  assert.equal(malformedJsonPr.pullRequestDraft, true);
+
+  // An empty plan is also regenerated once before the task is marked as failed.
+  let emptyPlanAttempts = 0;
+  const emptyPlanPr = await createElaWamyGitHubDraftPullRequest({
+    taskId: 'empty-plan-retry',
+    task: 'change flag',
+    report: 'Enable the test flag',
+    generateText: async prompt => {
+      emptyPlanAttempts++;
+      if (emptyPlanAttempts === 1) return JSON.stringify({ summary: 'No changes', test_plan: [], changes: [] });
+      assert.ok(prompt.includes('changes فارغة'));
+      return JSON.stringify({
+        summary: 'Recover empty plan',
+        test_plan: ['node --check public/js/example.js'],
+        changes: [{ path: 'public/js/example.js', summary: 'Enable flag', replace: [{ old: 'const flag = false;', new: 'const flag = true;' }] }]
+      });
+    }
+  });
+  assert.equal(emptyPlanAttempts, 2, 'an empty changes array should trigger one regeneration');
+  assert.equal(emptyPlanPr.pullRequestDraft, true);
 
   // إعادة المهمة نفسها تسترجع PR السابق ولا تنشئ فرعًا أو PR جديدًا.
   const refsBeforeRetry = calls.filter(call => call.path.endsWith('/git/refs') && call.method === 'POST').length;
