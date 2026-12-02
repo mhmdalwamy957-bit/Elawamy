@@ -16,6 +16,8 @@ const assert = require('node:assert/strict');
 
   const source = 'const flag = false;\nexport { flag };\n';
   const blob = Buffer.from(source, 'utf8').toString('base64');
+  const creatorSource = '<!doctype html>\n<html><body>Creator profile</body></html>\n';
+  const creatorBlob = Buffer.from(creatorSource, 'utf8').toString('base64');
   const calls = [];
   let mockedCheckRuns = [];
   const openPullRequests = [];
@@ -38,11 +40,14 @@ const assert = require('node:assert/strict');
     } else if (path === '/repos/owner/repo/git/trees/tree-sha' && method === 'GET') {
       payload = { truncated: false, tree: [
         { path: 'public/js/example.js', type: 'blob', sha: 'blob-sha', size: Buffer.byteLength(source) },
+        { path: 'public/creator.html', type: 'blob', sha: 'creator-sha', size: Buffer.byteLength(creatorSource) },
         { path: 'firebase-config.generated.json', type: 'blob', sha: 'config-sha', size: 469 },
         { path: 'firestore.rules', type: 'blob', sha: 'rules-sha', size: 300 }
       ] };
     } else if (path === '/repos/owner/repo/git/blobs/blob-sha' && method === 'GET') {
       payload = { encoding: 'base64', content: blob };
+    } else if (path === '/repos/owner/repo/git/blobs/creator-sha' && method === 'GET') {
+      payload = { encoding: 'base64', content: creatorBlob };
     } else if (path === '/repos/owner/repo/git/blobs/rules-sha' && method === 'GET') {
       payload = { encoding: 'base64', content: Buffer.from("rules_version = '2';").toString('base64') };
     } else if (path === '/repos/owner/repo/git/refs' && method === 'POST') {
@@ -51,6 +56,13 @@ const assert = require('node:assert/strict');
     } else if (path === '/repos/owner/repo/contents/public/js/example.js' && method === 'PUT') {
       const updated = Buffer.from(JSON.parse(options.body).content, 'base64').toString('utf8');
       assert.match(updated, /const flag = true;/);
+      latestCommitSha = (++nextCommitNumber).toString(16).padStart(40, '0');
+      payload = { commit: { sha: latestCommitSha } };
+    } else if (path === '/repos/owner/repo/contents/public/creator.html' && method === 'PUT') {
+      const body = JSON.parse(options.body);
+      const updated = Buffer.from(body.content, 'base64').toString('utf8');
+      assert.equal(body.sha, 'creator-sha');
+      assert.match(updated, /Creator page updated/);
       latestCommitSha = (++nextCommitNumber).toString(16).padStart(40, '0');
       payload = { commit: { sha: latestCommitSha } };
     } else if (
@@ -98,13 +110,14 @@ const assert = require('node:assert/strict');
 
   const status = await getElaWamyGitHubConnectionStatus();
   assert.equal(status.connected, true);
-  assert.equal(status.totalFiles, 3);
-  assert.equal(status.textFiles, 2);
+  assert.equal(status.totalFiles, 4);
+  assert.equal(status.textFiles, 3);
   assert.equal(status.baseBranch, 'main');
 
   const snapshot = await getElaWamyGitHubRepositorySnapshot({ task: 'change flag', includeContents: true });
-  assert.equal(snapshot.reviewedFiles, 2);
+  assert.equal(snapshot.reviewedFiles, 3);
   assert.ok(snapshot.contextText.includes('public/js/example.js'));
+  assert.ok(snapshot.contextText.includes('public/creator.html'));
   assert.ok(!snapshot.contextText.includes('firebase-config.generated.json'));
 
   const pr = await createElaWamyGitHubDraftPullRequest({
@@ -127,6 +140,33 @@ const assert = require('node:assert/strict');
   assert.equal(pr.testsStatus, 'not_run');
   assert.ok(calls.some(call => call.path.endsWith('/pulls') && call.method === 'POST'));
 
+  // A create collision should trigger one corrective generation using current file contents.
+  let existingFileAttempts = 0;
+  const existingFilePr = await createElaWamyGitHubDraftPullRequest({
+    taskId: 'existing-file-collision-retry',
+    task: 'update the creator page',
+    report: 'The existing creator page needs a small update',
+    generateText: async prompt => {
+      existingFileAttempts++;
+      if (existingFileAttempts === 1) {
+        return JSON.stringify({
+          summary: 'Update creator page',
+          test_plan: ['Open /creator.html'],
+          changes: [{ path: 'public/creator.html', summary: 'Update the creator page', create: '<!doctype html><html>new page</html>' }]
+        });
+      }
+      assert.ok(prompt.includes('public/creator.html'));
+      assert.ok(prompt.includes('Creator profile'));
+      return JSON.stringify({
+        summary: 'Update existing creator page',
+        test_plan: ['Open /creator.html'],
+        changes: [{ path: 'public/creator.html', summary: 'Update existing page', replace: [{ old: 'Creator profile', new: 'Creator page updated' }] }]
+      });
+    }
+  });
+  assert.equal(existingFileAttempts, 2, 'an existing-file create collision should trigger one corrective generation');
+  assert.equal(existingFilePr.pullRequestDraft, true);
+  assert.deepEqual(existingFilePr.changedFiles.map(file => file.path), ['public/creator.html']);
 
   // إعادة المهمة نفسها تسترجع PR السابق ولا تنشئ فرعًا أو PR جديدًا.
   const refsBeforeRetry = calls.filter(call => call.path.endsWith('/git/refs') && call.method === 'POST').length;
