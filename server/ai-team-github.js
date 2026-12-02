@@ -266,8 +266,35 @@ function parseGeneratedChanges(text) {
     parsed = JSON.parse(source.slice(start, end + 1));
   }
   if (!parsed || !Array.isArray(parsed.changes)) throw new Error('The AI implementation output did not include a changes array');
-  if (parsed.changes.length < 1 || parsed.changes.length > 5) throw new Error('The AI implementation must change between 1 and 5 files');
+  if (parsed.changes.length > 5) throw new Error('The AI implementation must change no more than 5 files');
   return parsed;
+}
+
+async function generatePlanWithRecovery(generateText, prompt) {
+  const firstResponse = await generateText(prompt);
+  let plan = null;
+  let parseError = null;
+  try {
+    plan = parseGeneratedChanges(firstResponse);
+  } catch (error) {
+    parseError = error;
+  }
+
+  if (!parseError && plan.changes.length > 0) return plan;
+
+  const retryPrompt = [
+    prompt,
+    parseError
+      ? 'تصحيح صيغة إلزامي: ردك السابق لم يكن JSON صالحًا أو لم يتضمن مصفوفة changes صحيحة.'
+      : 'إعادة محاولة إلزامية: المخرجات السابقة احتوت على مصفوفة changes فارغة ولم تنفذ أي تعديل.',
+    parseError
+      ? 'سبب الرفض: ' + String(parseError.message || 'Invalid JSON').slice(0, 240)
+      : 'نفّذ أصغر تعديل حقيقي وآمن يحقق المهمة اعتمادًا على الملفات الحالية. لا تخترع مسارات أو شيفرات غير موجودة.',
+    'أعد إنشاء JSON كامل وصالح فقط بالشكل المطلوب في المهمة، دون Markdown أو تعليق أو نص قبله أو بعده. يجب أن تحتوي changes على تعديل واحد على الأقل، ولا تتجاوز خمسة ملفات. استخدم replace للملفات الموجودة وcreate للملفات الجديدة فقط.',
+    'المخرجات السابقة التي يجب تصحيحها:\n' + String(firstResponse || '').slice(0, 10000)
+  ].join('\n\n');
+
+  return parseGeneratedChanges(await generateText(retryPrompt));
 }
 
 function applyTextReplacements(original, replacements) {
@@ -330,41 +357,62 @@ export async function createElaWamyGitHubDraftPullRequest({ taskId, task, report
     snapshot.contextText
   ].join('\n\n');
 
-  let plan = parseGeneratedChanges(await generateText(generationPrompt));
+  let plan = await generatePlanWithRecovery(generateText, generationPrompt);
   const existingCreateChanges = plan.changes.filter(change =>
     typeof change?.create === 'string' && snapshot.allPaths.has(String(change?.path || ''))
   );
+  const missingSourceChanges = plan.changes.filter(change => {
+    const path = String(change?.path || '');
+    return snapshot.allPaths.has(path) && typeof snapshot.fileContents.get(path) !== 'string';
+  });
+  const contextRecoveryChanges = [...new Map(
+    [...existingCreateChanges, ...missingSourceChanges]
+      .map(change => [String(change?.path || ''), change])
+  ).values()];
 
-  // Recover once when the model ignores the create-vs-replace instruction.
-  if (existingCreateChanges.length) {
-    const existingFileContexts = await mapLimit(existingCreateChanges, 4, async change => {
+  // Load existing files omitted by the relevance-limited snapshot before asking Gemini to correct the plan.
+  if (contextRecoveryChanges.length) {
+    const existingFileContexts = await mapLimit(contextRecoveryChanges, 4, async change => {
       const path = String(change?.path || '');
       const entry = snapshot.fileEntries.get(path);
       if (!entry?.sha) {
-        throw new Error(`The AI tried to create an existing file that is not safe to edit: ${path}`);
+        throw new Error('The AI referenced an existing file that is not safe to edit: ' + path);
       }
-      const original = snapshot.fileContents.get(path) ?? await readBlob(snapshot.repository, entry.sha);
+      let original = snapshot.fileContents.get(path);
+      if (typeof original !== 'string') {
+        original = await readBlob(snapshot.repository, entry.sha);
+        snapshot.fileContents.set(path, original);
+      }
       return {
         path,
-        excerpt: extractRelevantExcerpt(path, original, tokenize(task), 16_000)
+        operation: typeof change?.create === 'string' ? 'create-existing' : 'replace-with-unseen-source',
+        excerpt: extractRelevantExcerpt(path, original, tokenize(task), 16000)
       };
     });
 
     const correctionPrompt = [
       generationPrompt,
-      'تصحيح إلزامي: المخرجات السابقة غير صالحة لأنك استخدمت create لمسار موجود بالفعل في المستودع.',
-      'أعد توليد JSON كاملًا. لا تستخدم create لأي من المسارات الموجودة أدناه. استخدم replace فقط مع old حرفي ومميز موجود مرة واحدة في المحتوى الحالي، وnew يحتوي على التعديل المطلوب مع الحفاظ على بقية الملف.',
-      'لا تنشئ ملفًا بديلًا باسم مختلف ولا تنسخ الصفحة إلى مسار جديد. إذا كان الملف الموجود يحقق المطلوب بالفعل، اذكر ذلك بوضوح في summary ولا تنشئ نسخة أو مسارًا بديلًا؛ ويجب أن تحتوي changes على تعديل حقيقي آمن فقط.',
-      'المسارات والمحتوى الحالي:',
-      ...existingFileContexts.map(file => `===== EXISTING FILE: ${file.path} ====\n${file.excerpt}`)
+      'تصحيح إلزامي: بعض المسارات التي اقترحتها موجودة بالفعل، أو لم يكن محتواها ضمن الملفات المقروءة أول مرة.',
+      'لا تستخدم create لأي مسار موجود. استخدم replace فقط مع old حرفي ومميز موجود مرة واحدة في المحتوى الحالي المرفق أدناه، واجعل new يحافظ على بقية الملف ويحقق المهمة.',
+      'بالنسبة لأي ملف كان محتواه غير ظاهر في السياق الأول، استخدم النص الحالي المرفق هنا ولا تخمّن محتواه أو مواضع الاستبدال.',
+      'لا تنشئ ملفًا بديلًا باسم مختلف ولا تنسخ صفحة موجودة. إذا تعذر تعديل آمن، اشرح السبب في summary واترك changes فارغة.',
+      'المسارات والمحتوى الحالي الذي تمت قراءته الآن:',
+      ...existingFileContexts.map(file => '===== EXISTING FILE: ' + file.path + ' | previous operation: ' + file.operation + ' =====\n' + file.excerpt)
     ].join('\n\n');
 
-    plan = parseGeneratedChanges(await generateText(correctionPrompt));
+    plan = await generatePlanWithRecovery(generateText, correctionPrompt);
     const repeatedCollisions = plan.changes
       .filter(change => typeof change?.create === 'string' && snapshot.allPaths.has(String(change?.path || '')))
       .map(change => String(change?.path || '').slice(0, 160));
     if (repeatedCollisions.length) {
-      throw new Error(`The AI still proposed creating existing files after one corrective retry: ${repeatedCollisions.join(', ')}`);
+      throw new Error('The AI still proposed creating existing files after one corrective retry: ' + repeatedCollisions.join(', '));
+    }
+    const stillMissingSource = plan.changes
+      .filter(change => snapshot.allPaths.has(String(change?.path || '')) &&
+        typeof snapshot.fileContents.get(String(change?.path || '')) !== 'string')
+      .map(change => String(change?.path || '').slice(0, 160));
+    if (stillMissingSource.length) {
+      throw new Error('The AI proposed existing files outside the loaded source context after one corrective retry: ' + stillMissingSource.join(', '));
     }
   }
 
