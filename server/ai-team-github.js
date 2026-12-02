@@ -330,8 +330,44 @@ export async function createElaWamyGitHubDraftPullRequest({ taskId, task, report
     snapshot.contextText
   ].join('\n\n');
 
-  const generatedText = await generateText(generationPrompt);
-  const plan = parseGeneratedChanges(generatedText);
+  let plan = parseGeneratedChanges(await generateText(generationPrompt));
+  const existingCreateChanges = plan.changes.filter(change =>
+    typeof change?.create === 'string' && snapshot.allPaths.has(String(change?.path || ''))
+  );
+
+  // Recover once when the model ignores the create-vs-replace instruction.
+  if (existingCreateChanges.length) {
+    const existingFileContexts = await mapLimit(existingCreateChanges, 4, async change => {
+      const path = String(change?.path || '');
+      const entry = snapshot.fileEntries.get(path);
+      if (!entry?.sha) {
+        throw new Error(`The AI tried to create an existing file that is not safe to edit: ${path}`);
+      }
+      const original = snapshot.fileContents.get(path) ?? await readBlob(snapshot.repository, entry.sha);
+      return {
+        path,
+        excerpt: extractRelevantExcerpt(path, original, tokenize(task), 16_000)
+      };
+    });
+
+    const correctionPrompt = [
+      generationPrompt,
+      'تصحيح إلزامي: المخرجات السابقة غير صالحة لأنك استخدمت create لمسار موجود بالفعل في المستودع.',
+      'أعد توليد JSON كاملًا. لا تستخدم create لأي من المسارات الموجودة أدناه. استخدم replace فقط مع old حرفي ومميز موجود مرة واحدة في المحتوى الحالي، وnew يحتوي على التعديل المطلوب مع الحفاظ على بقية الملف.',
+      'لا تنشئ ملفًا بديلًا باسم مختلف ولا تنسخ الصفحة إلى مسار جديد. إذا كان الملف الموجود يحقق المطلوب بالفعل، اذكر ذلك بوضوح في summary ولا تنشئ نسخة أو مسارًا بديلًا؛ ويجب أن تحتوي changes على تعديل حقيقي آمن فقط.',
+      'المسارات والمحتوى الحالي:',
+      ...existingFileContexts.map(file => `===== EXISTING FILE: ${file.path} ====\n${file.excerpt}`)
+    ].join('\n\n');
+
+    plan = parseGeneratedChanges(await generateText(correctionPrompt));
+    const repeatedCollisions = plan.changes
+      .filter(change => typeof change?.create === 'string' && snapshot.allPaths.has(String(change?.path || '')))
+      .map(change => String(change?.path || '').slice(0, 160));
+    if (repeatedCollisions.length) {
+      throw new Error(`The AI still proposed creating existing files after one corrective retry: ${repeatedCollisions.join(', ')}`);
+    }
+  }
+
   if (!plan.changes.length) throw new Error(`The AI could not produce a safe code change: ${String(plan.summary || 'no changes proposed').slice(0, 300)}`);
 
   const prepared = [];
