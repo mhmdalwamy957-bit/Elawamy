@@ -1,0 +1,142 @@
+name: ElaWamy Deploy Approved Main Updates
+
+on:
+  workflow_run:
+    workflows: ["ElaWamy AI Team CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  issues: write
+
+concurrency:
+  group: elawamy-approved-main-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Route signed AI Team updates away from the general deploy path
+        id: route
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            const sha = String(run.head_sha || '');
+            if (run.event !== 'push' || run.head_branch !== 'main' || !/^[a-f0-9]{40}$/i.test(sha)) {
+              throw new Error('Only successful CI runs for exact commits pushed to main can deploy.');
+            }
+            const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({ owner: context.repo.owner, repo: context.repo.repo, commit_sha: sha });
+            const mergedAiTeamPr = (prs || []).find(pr => {
+              if (!pr.merged_at) return false;
+              const labels = (pr.labels || []).map(item => String(item.name || ''));
+              return labels.includes('ai-team-secure-publish') || String(pr.head?.ref || '').startsWith('ai-team/task-');
+            });
+            if (mergedAiTeamPr) {
+              core.setOutput('skip', 'true');
+              core.notice('This commit belongs to the signed AI Team flow. Its dedicated workflow handles deployment.');
+              return;
+            }
+            core.setOutput('skip', 'false');
+            const associated = (prs || []).find(pr => Boolean(pr.merged_at));
+            core.setOutput('pr_number', associated ? String(associated.number) : '');
+            core.notice('General deployment is allowed for this successful main commit.');
+
+      - name: Preflight both production deployment credentials
+        if: steps.route.outputs.skip != 'true'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          set -eu
+          test -n "$VERCEL_TOKEN" || { echo 'Missing VERCEL_TOKEN'; exit 1; }
+          test -n "$FIREBASE_SERVICE_ACCOUNT" || { echo 'Missing FIREBASE_SERVICE_ACCOUNT'; exit 1; }
+
+      - name: Checkout the exact main commit tested by CI
+        if: steps.route.outputs.skip != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        if: steps.route.outputs.skip != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+
+      - name: Install dependencies and run release checks
+        if: steps.route.outputs.skip != 'true'
+        run: |
+          npm ci
+          npm ci --prefix server
+          npm run check
+          npm run test:ai-team
+          npm run test:barber
+          node --check server/server.js
+          node --check server/ai-team-github.js
+
+      - name: Deploy backend to Vercel
+        if: steps.route.outputs.skip != 'true'
+        working-directory: server
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -eu
+          npx --yes vercel@latest link --yes --project elawamy-file-server --scope elawamymohammed2-9828 --token "$VERCEL_TOKEN"
+          npx --yes vercel@latest --prod --yes --token "$VERCEL_TOKEN"
+
+      - name: Deploy Firebase Hosting
+        if: steps.route.outputs.skip != 'true'
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-service-account.json
+        run: |
+          set -eu
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          npx --yes firebase-tools@latest deploy --only hosting --project elawamy-8d7e9
+
+      - name: Verify frontend, admin preview, creator page and backend
+        if: steps.route.outputs.skip != 'true'
+        shell: bash
+        run: |
+          set -eu
+          for attempt in $(seq 1 10); do
+            HOME_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://elawamy-8d7e9.web.app/ || true)"
+            CREATOR_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://elawamy-8d7e9.web.app/creator.html || true)"
+            ADMIN_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://elawamy-8d7e9.web.app/ai-team-admin.html || true)"
+            ADMIN_JS_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://elawamy-8d7e9.web.app/js/ai-team-admin.js || true)"
+            API_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://elawamy-file-server.vercel.app/health || true)"
+            if [ "$HOME_CODE" = 200 ] && [ "$CREATOR_CODE" = 200 ] && [ "$ADMIN_CODE" = 200 ] && [ "$ADMIN_JS_CODE" = 200 ] && [ "$API_CODE" = 200 ]; then echo 'All production checks passed.'; exit 0; fi
+            echo "Attempt $attempt/10: home=$HOME_CODE creator=$CREATOR_CODE admin=$ADMIN_CODE admin_js=$ADMIN_JS_CODE api=$API_CODE"
+            sleep 15
+          done
+          exit 1
+
+      - name: Report deploy status on the merged PR
+        if: always() && steps.route.outputs.skip != 'true' && steps.route.outputs.pr_number != ''
+        uses: actions/github-script@v7
+        env:
+          JOB_STATUS: ${{ job.status }}
+          PR_NUMBER: ${{ steps.route.outputs.pr_number }}
+        with:
+          script: |
+            const prNumber = Number(process.env.PR_NUMBER || 0);
+            if (!Number.isSafeInteger(prNumber) || prNumber < 1) return;
+            const success = process.env.JOB_STATUS === 'success';
+            const body = success
+              ? 'تم نشر التحديث إلى Vercel وFirebase بعد نجاح CI وفحوص الصحة.'
+              : 'تعذر إكمال النشر أو فحوص الصحة. لم يتم إجراء إصلاح تلقائي؛ راجع سجل GitHub Actions واطلب إصلاحًا من فريق العوامي عند الحاجة.';
+            try { await github.rest.issues.createComment({ owner: context.repo.owner, repo: context.repo.repo, issue_number: prNumber, body }); }
+            catch (error) { core.warning(String(error.message || error)); }

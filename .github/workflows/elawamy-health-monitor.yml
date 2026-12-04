@@ -2,7 +2,7 @@ name: ElaWamy Production Monitor
 
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -16,24 +16,31 @@ concurrency:
 jobs:
   check-production:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
       - name: Check Firebase Hosting and Vercel health
         id: probe
         shell: bash
         run: |
           FRONTEND_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://elawamy-8d7e9.web.app/ || true)"
+          CREATOR_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://elawamy-8d7e9.web.app/creator.html || true)"
+          ADMIN_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://elawamy-8d7e9.web.app/ai-team-admin.html || true)"
+          ADMIN_JS_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://elawamy-8d7e9.web.app/js/ai-team-admin.js || true)"
           BACKEND_CODE="$(curl -sS -o "$RUNNER_TEMP/backend-health.json" -w '%{http_code}' --max-time 20 https://elawamy-file-server.vercel.app/health || true)"
           BACKEND_BODY="$(tr '\r\n' '  ' < "$RUNNER_TEMP/backend-health.json" 2>/dev/null | cut -c1-300 || true)"
           HEALTHY=true
-          if [ "$FRONTEND_CODE" != "200" ] || [ "$BACKEND_CODE" != "200" ] || ! printf '%s' "$BACKEND_BODY" | grep -q '"ok":true'; then HEALTHY=false; fi
+          if [ "$FRONTEND_CODE" != "200" ] || [ "$CREATOR_CODE" != "200" ] || [ "$ADMIN_CODE" != "200" ] || [ "$ADMIN_JS_CODE" != "200" ] || [ "$BACKEND_CODE" != "200" ] || ! printf '%s' "$BACKEND_BODY" | grep -q '"ok":true'; then HEALTHY=false; fi
           {
             echo "healthy=$HEALTHY"
             echo 'details<<EOF'
-            echo "Frontend HTTP: $FRONTEND_CODE"
+            echo "Homepage HTTP: $FRONTEND_CODE"
+            echo "Creator page HTTP: $CREATOR_CODE"
+            echo "AI Team admin page HTTP: $ADMIN_CODE"
+            echo "AI Team admin JavaScript HTTP: $ADMIN_JS_CODE"
             echo "Backend HTTP: $BACKEND_CODE"
             echo "Backend response: ${BACKEND_BODY:0:300}"
             echo "Checked at UTC: $(date -u '+%Y-%m-%d %H:%M:%S')"
+            echo 'No automatic repair was attempted; admin approval is required for any code change.'
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
       - name: Notify repository owner about outage or recovery
@@ -57,7 +64,7 @@ jobs:
                 repo,
                 title,
                 assignees: [owner],
-                body: '@mhmdalwamy957-bit\n\nAutomated monitoring detected a production availability failure. No code or production data was changed.\n\n' + details
+                body: '@mhmdalwamy957-bit\n\nAutomated monitoring detected a production availability failure. No code or production data was changed. The administrator must approve any proposed repair.\n\n' + details
               });
             } else if (!healthy && incident) {
               await github.rest.issues.update({ owner, repo, issue_number: incident.number, body: '@mhmdalwamy957-bit\n\nProduction is still failing. Latest probe:\n\n' + details });

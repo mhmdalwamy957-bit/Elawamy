@@ -1355,6 +1355,11 @@ service cloud.firestore {
       allow read, create, update, delete: if false;
     }
 
+    // Administrator account access audit is server-only and written by the backend.
+    match /adminUserAccessLogs/{logId} {
+      allow read, create, update, delete: if false;
+    }
+
     // AI team task reports and admin decisions are server-only.
     match /aiTeamTasks/{taskId} {
       allow read, create, update, delete: if false;

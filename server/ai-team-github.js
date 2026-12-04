@@ -138,11 +138,13 @@ function extractRelevantExcerpt(path, content, tokens, maxChars) {
   return chosen.map(item => `// lines ${item.start + 1}-${item.start + item.text.split('\n').length}\n${item.text}`).join('\n\n').slice(0, maxChars);
 }
 
-function redactSecrets(content) {
+export function redactSecrets(content) {
   return String(content || '')
     .replace(/(AIza[0-9A-Za-z_-]{20,})/g, '[REDACTED_API_KEY]')
     .replace(/(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, '[REDACTED_GITHUB_TOKEN]')
     .replace(/(sk-or-v1-[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,})/g, '[REDACTED_PROVIDER_KEY]')
+    .replace(/(FIREBASE_SERVICE_ACCOUNT\s*[:=]\s*)\{[\s\S]*?\}/gi, '$1[REDACTED_ENV_SECRET]')
+    .replace(/((?:GEMINI_API_KEY|OPENROUTER_API_KEY|VERCEL_TOKEN|SUPABASE_SERVICE_ROLE_KEY|FIREBASE_SERVICE_ACCOUNT)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[REDACTED_ENV_SECRET]')
     .replace(/(-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/g, '[REDACTED_PRIVATE_KEY]');
 }
 
@@ -533,7 +535,7 @@ export async function closeElaWamyGitHubSupersededDraftPullRequest({ pullRequest
   }
   let pr = await githubRequest('/repos/' + repository + '/pulls/' + number);
   if (pr.state !== 'open') return normalizePullRequest(pr, repository);
-  if (pr.merged || pr.draft !== true ||
+  if (pr.merged ||
       String(pr.head?.repo?.full_name || '').toLowerCase() !== repository.toLowerCase() ||
       String(pr.head?.ref || '') !== branch ||
       String(pr.head?.sha || '').toLowerCase() !== sha) {
@@ -552,6 +554,29 @@ export async function getElaWamyGitHubPullRequest({ pullRequestNumber }) {
   if (!Number.isSafeInteger(number) || number < 1) throw new Error('Invalid AI Team pull request number');
   const pr = await githubRequest(`/repos/${repository}/pulls/${number}`);
   return normalizePullRequest(pr, repository);
+}
+
+
+export async function getElaWamyGitHubPullRequestFiles({ pullRequestNumber, expectedHeadSha }) {
+  const { repository } = getConfig();
+  const number = Number(pullRequestNumber);
+  const expectedSha = String(expectedHeadSha || '').toLowerCase();
+  if (!Number.isSafeInteger(number) || number < 1 || !/^[a-f0-9]{40}$/.test(expectedSha)) throw new Error('Invalid pull request preview identity');
+  const pr = await githubRequest('/repos/' + repository + '/pulls/' + number);
+  if (pr.state !== 'open' || pr.merged || String(pr.head?.repo?.full_name || '').toLowerCase() !== repository.toLowerCase()) throw new Error('The AI Team pull request is no longer open in the expected repository');
+  const headSha = String(pr.head?.sha || '').toLowerCase();
+  if (headSha !== expectedSha) throw new Error('The pull request changed since the task was saved; refresh the task before previewing.');
+  const allFiles = await githubRequest('/repos/' + repository + '/pulls/' + number + '/files?per_page=100');
+  const files = (Array.isArray(allFiles) ? allFiles : []).slice(0, 40).map(file => ({
+    path: String(file?.filename || '').slice(0, 220),
+    status: String(file?.status || '').slice(0, 40),
+    additions: Math.max(0, Number(file?.additions || 0)),
+    deletions: Math.max(0, Number(file?.deletions || 0)),
+    changes: Math.max(0, Number(file?.changes || 0)),
+    patch: typeof file?.patch === 'string' ? file.patch.slice(0, 9000) : '',
+    patchTruncated: typeof file?.patch === 'string' && file.patch.length > 9000
+  }));
+  return { repository, number, headSha, totalFiles: Array.isArray(allFiles) ? allFiles.length : 0, truncated: Array.isArray(allFiles) && (allFiles.length >= 100 || allFiles.length > files.length), files };
 }
 
 export async function prepareElaWamyGitHubPullRequestForFinalReview({ pullRequestNumber, expectedHeadSha, expectedBaseSha }) {
