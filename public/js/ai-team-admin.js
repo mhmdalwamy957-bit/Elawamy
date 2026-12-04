@@ -34,6 +34,9 @@ async function apiRequest(path, options = {}) {
 
 function statusLabel(status) {
   if (status === 'pending_review') return ['بانتظار قرارك', 'pending'];
+  if (status === 'revising') return ['الفريق ينفذ تعديلك', 'pending'];
+  if (status === 'revision_failed') return ['تعذر تنفيذ التعديل', 'rejected'];
+  if (status === 'ai_review_changes_required') return ['المراجعة اكتشفت ملاحظات — يلزم تعديل', 'rejected'];
   if (status === 'preparing_pr') return ['الفريق يجهز فرعًا وطلب مراجعة', 'approved'];
   if (status === 'draft_pr_created') return ['تم إنشاء Pull Request مسودة', 'approved'];
   if (status === 'preparing_final_review') return ['جارٍ تجهيز المراجعة النهائية', 'approved'];
@@ -74,6 +77,30 @@ function makeTaskCard(task) {
   report.className = 'team-report';
   report.textContent = task.report || 'لا يوجد تقرير.';
   card.append(title, meta, chip);
+  if (task.aiReviewStatus) {
+    const reviewSummary = document.createElement('p');
+    reviewSummary.className = 'team-meta';
+    reviewSummary.textContent = 'مراجعة المساعدين: ' + (task.aiReviewStatus === 'passed' ? 'نجحت المجموعات الثماني على نسخة الكود نفسها' : task.aiReviewStatus === 'changes_required' ? 'توجد ملاحظات أو مراجعات غير محسومة' : 'لم تكتمل بعد');
+    card.appendChild(reviewSummary);
+  }
+  if (Array.isArray(task.aiReviewReports) && task.aiReviewReports.length) {
+    const reviews = document.createElement('details');
+    reviews.className = 'team-review-details';
+    const summary = document.createElement('summary'); summary.textContent = 'تقارير مراجعة المجموعات الثماني (80 تخصصًا)';
+    reviews.appendChild(summary);
+    for (const item of task.aiReviewReports) {
+      const block = document.createElement('section'); block.className = 'team-review-item';
+      const heading = document.createElement('strong'); heading.textContent = (item.groupName || item.groupId || 'مجموعة') + ' — ' + (item.verdict || 'UNSURE');
+      const text = document.createElement('p'); text.textContent = item.summary || 'لا يوجد ملخص.';
+      block.append(heading, text);
+      for (const finding of (Array.isArray(item.findings) ? item.findings : [])) {
+        const line = document.createElement('p'); line.textContent = '[' + (finding.severity || 'info') + '] ' + (finding.path || '') + ': ' + (finding.issue || '') + ' — ' + (finding.recommendation || '');
+        block.appendChild(line);
+      }
+      reviews.appendChild(block);
+    }
+    card.appendChild(reviews);
+  }
   if (task.repository) {
     const repoMeta = document.createElement('p');
     repoMeta.className = 'team-meta';
@@ -100,6 +127,14 @@ function makeTaskCard(task) {
     prLink.rel = 'noopener noreferrer';
     prLink.textContent = `فتح Pull Request${task.pullRequestNumber ? ` #${task.pullRequestNumber}` : ''}`;
     card.appendChild(prLink);
+    const previewBox = document.createElement('details');
+    previewBox.className = 'team-preview';
+    const previewSummary = document.createElement('summary'); previewSummary.textContent = 'معاينة الكود بأسلوب Acode — الملفات والفروق';
+    const previewBody = document.createElement('div'); previewBody.className = 'team-preview-body';
+    previewBody.textContent = 'اضغط لعرض فرق الكود المحفوظ في Pull Request.';
+    previewBox.append(previewSummary, previewBody);
+    previewBox.addEventListener('toggle', () => { if (previewBox.open && previewBody.dataset.loaded !== 'true') loadTaskPreview(task.id, previewBody); });
+    card.appendChild(previewBox);
     const tests = document.createElement('p');
     tests.className = 'team-meta';
     tests.textContent = task.testsStatus === 'passed' ? 'الاختبارات نجحت' : 'حالة الاختبارات: لم تُشغّل بواسطة خادم العوامي؛ راجع خطة الاختبارات داخل Pull Request.';
@@ -116,6 +151,13 @@ function makeTaskCard(task) {
     failure.className = 'team-meta';
     failure.textContent = `سبب التعذر: ${task.implementationError}`;
     card.appendChild(failure);
+  }
+  if (['pending_review','draft_pr_created','ai_review_changes_required','final_review_checks_failed','final_review_preparation_failed','awaiting_final_approval','revision_failed'].includes(task.status)) {
+    const revise = document.createElement('button'); revise.type = 'button'; revise.className = 'team-button secondary';
+    revise.textContent = 'اطلب تعديلًا من فريق العوامي';
+    revise.addEventListener('click', () => requestTaskRevision(task.id));
+    const revisionRow = document.createElement('div'); revisionRow.className = 'team-card-actions'; revisionRow.appendChild(revise);
+    card.appendChild(revisionRow);
   }
   if (task.status === 'pending_review' || task.status === 'implementation_failed') {
     const actions = document.createElement('div');
@@ -175,6 +217,37 @@ function makeTaskCard(task) {
   return card;
 }
 
+
+async function loadTaskPreview(taskId, container) {
+  container.textContent = 'جارٍ تحميل فروق الكود من GitHub…';
+  try {
+    const data = await apiRequest('/api/ai/team/tasks/' + encodeURIComponent(taskId) + '/preview');
+    container.replaceChildren();
+    const info = document.createElement('p'); info.className = 'team-meta';
+    info.textContent = 'PR #' + data.pullRequestNumber + ' · ' + data.totalFiles + ' ملف · SHA ' + data.headSha + (data.truncated ? ' · المعاينة تعرض أول 40 ملفًا' : '');
+    container.appendChild(info);
+    for (const file of data.files || []) {
+      const section = document.createElement('section'); section.className = 'team-code-file';
+      const heading = document.createElement('h4'); heading.textContent = file.path + ' · ' + file.status + ' · +' + file.additions + ' / -' + file.deletions;
+      const pre = document.createElement('pre'); pre.className = 'team-code';
+      pre.textContent = file.patch || 'لم يوفر GitHub نص فرق لهذا الملف (قد يكون ملفًا ثنائيًا أو تغييرًا كبيرًا). افتح Pull Request لفحصه.';
+      section.append(heading, pre); container.appendChild(section);
+    }
+    container.dataset.loaded = 'true';
+  } catch (error) { container.textContent = error.message || 'تعذر تحميل المعاينة.'; }
+}
+
+async function requestTaskRevision(taskId) {
+  const note = window.prompt('اكتب بالضبط ما تريد من فريق العوامي تعديله. لن يحدث دمج أو نشر.');
+  if (!note || note.trim().length < 4) return;
+  try {
+    newResult.className = 'team-status'; newResult.textContent = 'تم إرسال طلب التعديل إلى الفريق…';
+    const result = await apiRequest('/api/ai/team/tasks/' + encodeURIComponent(taskId) + '/revise', { method: 'POST', body: JSON.stringify({ note: note.trim() }) });
+    newResult.textContent = result.message || 'استلم الفريق تعليمات التعديل.';
+    await loadTasks();
+  } catch (error) { window.alert(error.message || 'تعذر إرسال طلب التعديل.'); await loadTasks(); }
+}
+
 async function loadTasks() {
   tasksList.textContent = 'جارٍ تحميل التقارير…';
   try {
@@ -195,10 +268,12 @@ async function prepareFinalReview(taskId) {
   try {
     const result=await apiRequest(`/api/ai/team/tasks/${encodeURIComponent(taskId)}/final-review`,{method:'POST',body:JSON.stringify({})});
     newResult.className='team-status';
-    const reviewMessage=result.ciStatus==='passed'
-      ? `نجحت فحوص CI على main. راجع PR #${result.pullRequestNumber} ونسخة الكود ${result.headSha}، ثم استخدم الموافقة النهائية عند الاستعداد.`
-      : result.ciStatus==='failed' ? ('فشلت فحوص CI (' + (result.failedCheck || 'فحص غير معروف') + '). لن يُسمح بالنشر.')
-      : ('تم تجهيز PR على main. فحوص CI لم تكتمل بعد؛ حدّث حالة الفحوص لاحقًا. النسخة: ' + result.headSha);
+    const reviewMessage=result.status==='ai_review_changes_required'
+      ? ('أوقفت مراجعة التخصصات الثمانين الموافقة النهائية. راجع تقارير المجموعات واطلب التعديل من الفريق. ' + (result.aiReviewSummary || ''))
+      : result.ciStatus==='passed'
+        ? ('نجحت مراجعة التخصصات الثمانين وفحوص CI على main. راجع PR #' + result.pullRequestNumber + ' ونسخة الكود ' + result.headSha + '، ثم استخدم الموافقة النهائية عند الاستعداد.')
+        : result.ciStatus==='failed' ? ('فشلت فحوص CI (' + (result.failedCheck || 'فحص غير معروف') + '). لن يُسمح بالنشر.')
+        : ('تم تجهيز PR على main. فحوص CI لم تكتمل بعد؛ حدّث حالة الفحوص لاحقًا. النسخة: ' + result.headSha);
     newResult.textContent=result.recoveredFromConflict
       ? 'اكتشف الفريق تعارضًا في PR #' + result.supersededPullRequestNumber + '، وأعاد تنفيذ التغيير فوق أحدث main في PR مسودة جديد #' + result.pullRequestNumber + '.\n' + reviewMessage
       : reviewMessage;
@@ -263,7 +338,7 @@ form.addEventListener('submit', async event => {
     const data = await apiRequest('/api/ai/team/tasks', {
       method: 'POST', body: JSON.stringify({ task })
     });
-    newResult.textContent = `تم إنشاء التقرير وهو الآن بانتظار قرار الأدمن.\nالمستودع: ${data.repository?.name || 'غير معروف'}\nالملفات المقروءة: ${data.repository?.reviewedFiles || 0} من أصل ${data.repository?.totalFiles || 0}\nالمجموعات: 8 · الأدوار: 40\nالمراجع: ${data.reviewer || 'غير متاح'}\n\n${data.report || ''}`;
+    newResult.textContent = `تم إنشاء التقرير وهو الآن بانتظار قرار الأدمن.\nالمستودع: ${data.repository?.name || 'غير معروف'}\nالملفات المقروءة: ${data.repository?.reviewedFiles || 0} من أصل ${data.repository?.totalFiles || 0}\nالمجموعات: 8 · التخصصات: 80 (ثماني مراجعات مستقلة عند فحص الكود)\nالمراجع: ${data.reviewer || 'غير متاح'}\n\n${data.report || ''}`;
     taskInput.value = '';
     await loadTasks();
   } catch (error) {

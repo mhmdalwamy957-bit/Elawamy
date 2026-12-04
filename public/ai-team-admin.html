@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/css/style.css">
   <style>
     :root{color-scheme:light}body{background:#f3f6fa;color:#142b40}.team-shell{max-width:1050px;margin:28px auto;padding:0 16px 48px}.team-head,.team-panel,.team-card{background:#fff;border:1px solid #dce5ee;border-radius:16px;padding:18px;margin-bottom:16px;box-shadow:0 5px 18px #102b4609}.team-head h1{margin:0 0 8px}.team-muted{color:#637487;line-height:1.7}.team-roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-top:12px}.team-role{background:#f4f7fb;border-radius:10px;padding:10px;font-size:14px}.team-form{display:grid;gap:12px}.team-form textarea{width:100%;min-height:125px;padding:12px;border:1px solid #cbd6e2;border-radius:10px;font:inherit;resize:vertical}.team-button{border:0;border-radius:10px;padding:11px 17px;font:inherit;font-weight:700;cursor:pointer;background:#153a5b;color:#fff}.team-button:disabled{opacity:.55;cursor:wait}.team-button.secondary{background:#e8eef4;color:#203c55}.team-button.reject{background:#8b2934}.team-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.team-status{padding:10px 12px;border-radius:10px;background:#eef3f7;color:#31475a;white-space:pre-wrap}.team-report{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85;background:#f8fafc;border:1px solid #e7edf3;border-radius:10px;padding:14px;margin-top:10px;font-size:14px}.team-card h3{margin:0 0 8px}.team-meta{font-size:13px;color:#718195}.team-hidden{display:none!important}.team-chip{display:inline-block;border-radius:20px;background:#eaf0f6;padding:4px 9px;font-size:12px;margin-inline-start:6px}.team-chip.pending{background:#fff0ce;color:#765415}.team-chip.approved{background:#dff4e7;color:#1d6841}.team-chip.rejected{background:#f8e3e5;color:#85333c}.team-card-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}@media(max-width:600px){.team-shell{margin-top:14px;padding:0 10px 30px}.team-head,.team-panel,.team-card{padding:14px}}
+    .team-preview{margin:14px 0;border:1px solid #26394d;border-radius:12px;background:#101c2a;color:#e5eef8;overflow:hidden}.team-preview>summary{cursor:pointer;padding:12px 14px;font-weight:700;background:#18283a}.team-preview-body{padding:12px}.team-code-file{margin:12px 0}.team-code-file h4{font-size:13px;color:#d8e5f3;overflow-wrap:anywhere}.team-code{direction:ltr;text-align:left;white-space:pre;overflow:auto;max-height:520px;padding:14px;border-radius:9px;background:#0b1420;color:#dbeafe;font:12px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;tab-size:2}.team-review-details{margin-top:14px;padding:12px;background:#f4f7fb;border:1px solid #dce5ee;border-radius:10px}.team-review-details>summary{cursor:pointer;font-weight:700}.team-review-item{padding:10px 0;border-bottom:1px solid #dce5ee}.team-review-item:last-child{border-bottom:0}.team-review-item p{white-space:pre-wrap;line-height:1.65;font-size:13px}
   </style>
 </head>
 <body>
@@ -17,18 +18,18 @@
     <section class="team-head">
       <p class="team-muted">لوحة الأدمن — فريق العوامي الذكي</p>
       <h1>فريق تطوير الموقع والتطبيق</h1>
-      <p class="team-muted">الفريق يقرأ أحدث نسخة من المستودع ويحمّل الملفات الأكثر ارتباطًا بكل مهمة، ثم يراجعها عبر 8 مجموعات تضم 40 دورًا تخصصيًا. ينشئ التغيير في فرع مستقل وPull Request مسودة مبنيًا على أحدث main. وإذا ظهر تعارض، يعيد الفريق تنفيذ المطلوب على النسخة الأحدث وينشئ طلبًا بديلًا، مع إغلاق الطلب المتعارض بعد نجاح البديل. لا يحدث دمج أو نشر إلا بموافقتك النهائية المنفصلة.</p>
+      <p class="team-muted">الفريق يقرأ أحدث نسخة من المستودع ويحمّل الملفات الأكثر ارتباطًا بكل مهمة، ثم يراجعها عبر 8 مجموعات تضم 80 تخصصًا (10 تخصصات في كل مجموعة). قبل الموافقة النهائية، تشغّل اللوحة 8 مراجعات مستقلة على فروق الكود نفسها؛ لا يسمح بالدمج إذا تعذر إكمال مراجعة أو ظهرت ملاحظات. ينشئ التغيير في فرع مستقل وPull Request مسودة مبنيًا على أحدث main. وإذا ظهر تعارض، يعيد الفريق تنفيذ المطلوب على النسخة الأحدث وينشئ طلبًا بديلًا، مع إغلاق الطلب المتعارض بعد نجاح البديل. لا يحدث دمج أو نشر إلا بموافقتك النهائية المنفصلة.</p>
       <div id="teamAuthStatus" class="team-status" role="status">جارٍ التحقق من صلاحية الأدمن…</div>
       <div id="teamGithubStatus" class="team-status" role="status">جارٍ التحقق من اتصال GitHub…</div>
-      <div class="team-roles" aria-label="المجموعات الأربعون للفريق">
-        <div class="team-role"><strong>المعمارية وتحليل المنتج</strong><br><span>مهندس الحلول • محلل المنتج • محلل العمليات • مصمم تدفق البيانات • باحث تجربة المستخدم</span></div>
-        <div class="team-role"><strong>تطوير واجهات الموقع</strong><br><span>مهندس الواجهات • HTML وCSS • JavaScript • الوصول • أداء الويب</span></div>
-        <div class="team-role"><strong>تطوير تطبيق الهاتف</strong><br><span>Expo • Android • iOS • PWA • تجربة الهاتف</span></div>
-        <div class="team-role"><strong>الخادم وواجهات API</strong><br><span>Node.js • عقود API • التكاملات • المهام الخلفية • موثوقية الخادم</span></div>
-        <div class="team-role"><strong>Firebase والبيانات</strong><br><span>المصادقة • Firestore • قواعد البيانات • الفهارس • التخزين</span></div>
-        <div class="team-role"><strong>الأمان والخصوصية</strong><br><span>تحليل التهديدات • الأسرار • التحقق • الخصوصية • منع الإساءة</span></div>
-        <div class="team-role"><strong>الجودة والاختبارات</strong><br><span>استراتيجية الاختبار • الوحدات • التكامل • E2E • الانحدار</span></div>
-        <div class="team-role"><strong>التشغيل والإصدار</strong><br><span>Vercel • Firebase Hosting • CI/CD • المراقبة • التراجع</span></div>
+      <div class="team-roles" aria-label="المجموعات والتخصصات الثمانون للفريق">
+        <div class="team-role"><strong>المعمارية وتحليل المنتج</strong><br><span>مهندس الحلول • محلل المنتج • محلل العمليات • مصمم تدفق البيانات • باحث تجربة المستخدم • مدقق المتطلبات • خبير تدفق العمل • مدقق قواعد العمل • مراجع اتساق المحتوى • محلل مخاطر المنتج</span></div>
+        <div class="team-role"><strong>تطوير واجهات الموقع</strong><br><span>مهندس الواجهات • HTML وCSS • JavaScript • الوصول • أداء الويب • أمان الواجهة • توافق المتصفحات • التصميم المتجاوب • حالة الواجهة • أصول الويب</span></div>
+        <div class="team-role"><strong>تطوير تطبيق الهاتف</strong><br><span>Expo • Android • iOS • PWA • تجربة الهاتف • أداء الهاتف • صلاحيات الهاتف • تنوع الأجهزة • العمل دون اتصال • إصدار الهاتف</span></div>
+        <div class="team-role"><strong>الخادم وواجهات API</strong><br><span>Node.js • عقود API • التكاملات • المهام الخلفية • موثوقية الخادم • أمان API • التزامن • حدود الطلبات • عقود الأخطاء • توافق الخادم</span></div>
+        <div class="team-role"><strong>Firebase والبيانات</strong><br><span>المصادقة • Firestore • قواعد البيانات • الفهارس • التخزين • صلاحيات Firebase • تكلفة Firestore • الاحتفاظ بالبيانات • صلاحيات التخزين • ترحيل البيانات</span></div>
+        <div class="team-role"><strong>الأمان والخصوصية</strong><br><span>تحليل التهديدات • الأسرار • التحقق • الخصوصية • منع الإساءة • أمان الاعتماديات • أمان الجلسات • CORS وCSRF • سجلات التدقيق • حدود الصلاحيات</span></div>
+        <div class="team-role"><strong>الجودة والاختبارات</strong><br><span>استراتيجية الاختبار • الوحدات • التكامل • E2E • الانحدار • التحليل الساكن • الحالات الحدية • بيانات الاختبار • اختبار الوصول • معايير القبول</span></div>
+        <div class="team-role"><strong>التشغيل والإصدار</strong><br><span>Vercel • Firebase Hosting • CI/CD • المراقبة • التراجع • التحقق من النشر • التنبيهات • إدارة الحوادث • تحديث الكاش • التوافر</span></div>
       </div>
     </section>
     <section class="team-panel">
@@ -38,11 +39,12 @@
         <textarea id="teamTaskInput" maxlength="5000" placeholder="مثال: راجع طريقة تسجيل الدخول الموحد بين الموقع وتطبيق Android واقترح خطة آمنة…" required disabled></textarea>
         <div class="team-row"><button id="teamRunButton" class="team-button" type="submit" disabled>شغّل فريق التطوير</button><button id="teamRefreshButton" class="team-button secondary" type="button" disabled>تحديث المهام</button></div>
       </form>
-      <p class="team-muted">لا تضع كلمات مرور أو مفاتيح API أو بيانات عملاء في وصف المهمة. يظل Gemini هو المنسق، وقد يستخدم OpenRouter المجاني للمراجعة الثانية عند توفره. إنشاء المسودة لا يعني الدمج أو النشر. يظل الفريق ممنوعًا من تعديل main مباشرة أو تعديل ملفات الأسرار والحماية وسير العمل. افحص تغييرات PR ونتيجة CI؛ الموافقة النهائية وحدها تطلق مسار الدمج والنشر.</p>
+      <p class="team-muted">لا تضع كلمات مرور أو مفاتيح API أو بيانات عملاء في وصف المهمة. يظل Gemini هو المنسق، وقد يستخدم OpenRouter المجاني للمراجعة الثانية عند توفره. تظهر فروق الكود داخل معاينة داكنة شبيهة بمحرر Acode. يمكنك طلب تعديل محدد من الفريق وإعادة المراجعة. إنشاء المسودة لا يعني الدمج أو النشر. يمكنه اقتراح تغييرات ملفات الخادم المسموح بها عبر Pull Request فقط؛ لا يحصل على shell أو أسرار الإنتاج. ويظل ممنوعًا من تعديل main مباشرة أو ملفات الأسرار والحماية وسير العمل. افحص تغييرات PR ونتيجة CI؛ الموافقة النهائية وحدها تطلق مسار الدمج والنشر.</p>
       <div id="teamNewResult" class="team-hidden"></div>
     </section>
     <section class="team-panel">
       <h2>تقارير الفريق وقرارات الأدمن</h2>
+      <p class="team-muted">مراقبة الإنتاج تعمل في GitHub Actions كل 15 دقيقة وتفتح تنبيهًا مسندًا للأدمن عند تعطل الواجهة أو الخادم. المراقبة لا تغيّر الكود ولا تصلح الإنتاج تلقائيًا؛ يمكنك إرسال مهمة إصلاح للفريق، ثم تبقى موافقة الأدمن مطلوبة قبل الدمج والنشر.</p>
       <div id="teamTasksList" class="team-muted">سيتم عرض التقارير هنا بعد التحقق من صلاحية حسابك.</div>
     </section>
   </main>
