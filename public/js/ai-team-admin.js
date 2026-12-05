@@ -9,8 +9,36 @@ const runButton = document.getElementById('teamRunButton');
 const refreshButton = document.getElementById('teamRefreshButton');
 const tasksList = document.getElementById('teamTasksList');
 const newResult = document.getElementById('teamNewResult');
+const providerStatus = document.getElementById('teamProviderStatus');
+const notifyEnableButton = document.getElementById('teamNotifyEnable');
+const notificationStatus = document.getElementById('teamNotificationStatus');
+const notificationFeed = document.getElementById('teamNotificationFeed');
+const userSearchInput = document.getElementById('teamUserSearch');
+const userSearchButton = document.getElementById('teamUserSearchButton');
+const accountsStatus = document.getElementById('teamAccountsStatus');
+const accountsList = document.getElementById('teamAccountsList');
+const accountDetails = document.getElementById('teamAccountDetails');
 let currentUser = null;
 let busy = false;
+let canRunTeam = false;
+let notificationBaselineReady = false;
+let pollingStarted = false;
+let observedTaskStatuses = new Map();
+let teamNotificationHistory = [];
+let cachedAdminUsers = null;
+
+const USER_FEATURES = [
+  ['buying', 'الشراء'], ['barberBooking', 'حجوزات الحلاق'], ['payments', 'الدفع'],
+  ['cancelOrder', 'إلغاء الطلب'], ['selling', 'البيع'], ['createService', 'إنشاء خدمة'],
+  ['editService', 'تعديل خدمة'], ['serviceStatus', 'حالة الخدمة'], ['portfolio', 'معرض الأعمال'],
+  ['orderActions', 'إجراءات الطلبات'], ['chat', 'المحادثة'], ['orderChat', 'محادثة الطلبات'],
+  ['customOffers', 'العروض الخاصة'], ['reviews', 'التقييمات'], ['files', 'الملفات'],
+  ['wallet', 'المحفظة'], ['paymentProfile', 'بيانات الدفع'], ['withdraw', 'السحب'],
+  ['affiliate', 'التسويق بالعمولة'], ['community', 'المجتمع'], ['support', 'الدعم'],
+  ['disputes', 'النزاعات'], ['favorites', 'المفضلة'], ['favoriteGroups', 'مجموعات المفضلة'],
+  ['follow', 'المتابعة'], ['serviceRequests', 'طلبات الخدمات'], ['notifications', 'الإشعارات'],
+  ['profileEdit', 'تعديل الملف الشخصي'], ['verification', 'التوثيق']
+];
 
 async function apiRequest(path, options = {}) {
   if (!currentUser) throw new Error('سجّل الدخول بحساب الأدمن أولًا.');
@@ -30,6 +58,150 @@ async function apiRequest(path, options = {}) {
     throw new Error(data.message || data.error || 'تعذر تنفيذ الطلب.');
   }
   return data;
+}
+
+
+function addTeamNotification(title, body) {
+  const item = { title: String(title || 'تحديث من فريق العوامي'), body: String(body || ''), time: new Date() };
+  teamNotificationHistory.unshift(item);
+  teamNotificationHistory = teamNotificationHistory.slice(0, 15);
+  if (notificationFeed) {
+    notificationFeed.replaceChildren();
+    for (const entry of teamNotificationHistory) {
+      const block = document.createElement('div');
+      block.className = 'team-notification';
+      const heading = document.createElement('strong'); heading.textContent = entry.title;
+      const message = document.createElement('p'); message.textContent = entry.body;
+      const time = document.createElement('small'); time.className = 'team-meta'; time.textContent = entry.time.toLocaleTimeString('ar-EG');
+      block.append(heading, message, time);
+      notificationFeed.appendChild(block);
+    }
+  }
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try { new Notification(item.title, { body: item.body, tag: 'elawamy-ai-team' }); } catch {}
+  }
+}
+
+function trackTeamNotifications(tasks) {
+  const next = new Map();
+  const list = Array.isArray(tasks) ? tasks : [];
+  if (!notificationBaselineReady) {
+    for (const task of list) next.set(String(task.id), String(task.status || ''));
+    observedTaskStatuses = next;
+    notificationBaselineReady = true;
+    return;
+  }
+  for (const task of list) {
+    const id = String(task.id || '');
+    const status = String(task.status || '');
+    const previous = observedTaskStatuses.get(id);
+    next.set(id, status);
+    if (!previous) addTeamNotification('مهمة جديدة في فريق العوامي', String(task.task || 'تمت إضافة مهمة جديدة.').slice(0, 180));
+    else if (previous !== status) {
+      const [label] = statusLabel(status);
+      addTeamNotification('تغيّرت حالة مهمة', String(task.task || 'مهمة فريق العوامي').slice(0, 100) + ' — ' + label);
+    }
+  }
+  observedTaskStatuses = next;
+}
+
+async function loadAdminUsers() {
+  accountsStatus.textContent = 'جارٍ تحميل قائمة الحسابات من Firebase…';
+  accountsList.replaceChildren();
+  try {
+    if (!Array.isArray(cachedAdminUsers)) {
+      const data = await apiRequest('/api/admin/users');
+      cachedAdminUsers = Array.isArray(data.users) ? data.users : [];
+    }
+    const query = String(userSearchInput?.value || '').trim().toLowerCase();
+    const matches = cachedAdminUsers.filter(user => !query || [user.email, user.displayName, user.uid].some(value => String(value || '').toLowerCase().includes(query))).slice(0, 60);
+    accountsStatus.textContent = 'عدد الحسابات المطابقة: ' + matches.length + ' من ' + cachedAdminUsers.length + (matches.length === 60 ? ' — اعرض بحثًا أدق' : '');
+    if (!matches.length) { accountsList.textContent = 'لا توجد حسابات مطابقة.'; return; }
+    for (const user of matches) {
+      const row = document.createElement('div'); row.className = 'team-account-row';
+      const details = document.createElement('div');
+      const name = document.createElement('strong'); name.textContent = user.displayName || user.email || user.uid;
+      const meta = document.createElement('p'); meta.className = 'team-meta';
+      meta.textContent = [user.email, user.uid, user.disabled ? 'موقوف' : 'نشط', user.isAdmin ? 'أدمن محمي' : 'مستخدم'].filter(Boolean).join(' · ');
+      details.append(name, meta);
+      const open = document.createElement('button'); open.type = 'button'; open.className = 'team-button secondary'; open.textContent = 'عرض الحساب';
+      open.addEventListener('click', () => loadAdminUserDetails(user.uid));
+      row.append(details, open); accountsList.appendChild(row);
+    }
+  } catch (error) {
+    accountsStatus.textContent = error.message || 'تعذر تحميل الحسابات.';
+  }
+}
+
+async function loadAdminUserDetails(userId) {
+  accountDetails.textContent = 'جارٍ تحميل ملخص الحساب…';
+  try {
+    const data = await apiRequest('/api/admin/users/' + encodeURIComponent(userId));
+    renderAdminUserDetails(data);
+  } catch (error) {
+    accountDetails.textContent = error.message || 'تعذر تحميل الحساب.';
+  }
+}
+
+function renderAdminUserDetails(data) {
+  accountDetails.replaceChildren();
+  const auth = data.auth || {};
+  const card = document.createElement('section'); card.className = 'team-card';
+  const title = document.createElement('h3'); title.textContent = auth.displayName || auth.email || auth.uid || data.userId;
+  const summary = document.createElement('p'); summary.className = 'team-meta';
+  summary.textContent = [auth.email, auth.phoneNumber, auth.disabled ? 'الحساب موقوف' : 'الحساب نشط', auth.emailVerified ? 'البريد موثّق' : 'البريد غير موثّق'].filter(Boolean).join(' · ');
+  const uid = document.createElement('p'); uid.className = 'team-meta'; uid.textContent = 'UID: ' + String(auth.uid || data.userId || '');
+  const metrics = document.createElement('div'); metrics.className = 'team-account-metrics';
+  for (const [name, value] of Object.entries(data.counts || {}).slice(0, 16)) {
+    const metric = document.createElement('div'); metric.className = 'team-account-metric';
+    metric.textContent = name + ': ' + Number(value || 0); metrics.appendChild(metric);
+  }
+  card.append(title, summary, uid, metrics);
+  if (auth.customClaims?.admin === true) {
+    const protectedNote = document.createElement('p'); protectedNote.className = 'team-status';
+    protectedNote.textContent = 'هذا حساب أدمن. يمكن عرض ملخصه، لكن تغيير حسابات الأدمن أو إيقافها غير مسموح من لوحة إدارة المستخدمين.';
+    card.appendChild(protectedNote);
+  } else {
+    const statusTitle = document.createElement('h4'); statusTitle.textContent = 'حالة الحساب';
+    const statusSelect = document.createElement('select'); statusSelect.setAttribute('aria-label', 'حالة حساب المستخدم');
+    for (const [value, label] of [['active', 'نشط'], ['blocked', 'إيقاف الحساب']]) {
+      const option = document.createElement('option'); option.value = value; option.textContent = label; statusSelect.appendChild(option);
+    }
+    statusSelect.value = auth.disabled ? 'blocked' : 'active';
+    const statusSave = document.createElement('button'); statusSave.type = 'button'; statusSave.className = 'team-button'; statusSave.textContent = 'حفظ حالة الحساب';
+    statusSave.addEventListener('click', async () => {
+      const status = statusSelect.value;
+      if (status === 'blocked' && !window.confirm('هل تريد إيقاف هذا الحساب وإبطال جلساته الحالية؟')) return;
+      try {
+        await apiRequest('/api/admin/users/status', { method: 'POST', body: JSON.stringify({ userId: auth.uid, status }) });
+        addTeamNotification('تم تحديث حساب مستخدم', (auth.email || auth.uid) + ' — ' + (status === 'blocked' ? 'موقوف' : 'نشط'));
+        cachedAdminUsers = null; await loadAdminUsers(); await loadAdminUserDetails(auth.uid);
+      } catch (error) { window.alert(error.message || 'تعذر تحديث حالة الحساب.'); }
+    });
+    card.append(statusTitle, statusSelect, statusSave);
+
+    const controlsTitle = document.createElement('h4'); controlsTitle.textContent = 'التحكم في ميزات الحساب';
+    const reason = document.createElement('input'); reason.type = 'text'; reason.maxLength = 500; reason.placeholder = 'سبب إداري مختصر (اختياري)'; reason.setAttribute('aria-label', 'سبب تعديل الميزات'); reason.value = data.controls?.reason || '';
+    const features = document.createElement('div'); features.className = 'team-account-features';
+    const disabled = new Set(Array.isArray(data.controls?.disabledFeatures) ? data.controls.disabledFeatures : []);
+    for (const [permission, labelText] of USER_FEATURES) {
+      const label = document.createElement('label'); label.className = 'team-account-feature';
+      const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = disabled.has(permission); checkbox.dataset.feature = permission;
+      const text = document.createElement('span'); text.textContent = 'إيقاف ' + labelText;
+      label.append(checkbox, text); features.appendChild(label);
+    }
+    const saveControls = document.createElement('button'); saveControls.type = 'button'; saveControls.className = 'team-button'; saveControls.textContent = 'حفظ صلاحيات الميزات';
+    saveControls.addEventListener('click', async () => {
+      const disabledFeatures = [...features.querySelectorAll('input[data-feature]:checked')].map(input => input.dataset.feature);
+      try {
+        await apiRequest('/api/admin/users/controls', { method: 'POST', body: JSON.stringify({ userId: auth.uid, disabledFeatures, reason: reason.value.trim() }) });
+        addTeamNotification('تم تحديث ميزات حساب', auth.email || auth.uid);
+        await loadAdminUserDetails(auth.uid);
+      } catch (error) { window.alert(error.message || 'تعذر حفظ صلاحيات الميزات.'); }
+    });
+    card.append(controlsTitle, reason, features, saveControls);
+  }
+  accountDetails.appendChild(card);
 }
 
 function statusLabel(status) {
@@ -64,6 +236,7 @@ function statusLabel(status) {
 function makeTaskCard(task) {
   const card = document.createElement('article');
   card.className = 'team-card';
+  card.dataset.taskId = String(task.id || '');
   const title = document.createElement('h3');
   title.textContent = task.task || 'مهمة بدون عنوان';
   const meta = document.createElement('p');
@@ -237,21 +410,41 @@ async function loadTaskPreview(taskId, container) {
   } catch (error) { container.textContent = error.message || 'تعذر تحميل المعاينة.'; }
 }
 
-async function requestTaskRevision(taskId) {
-  const note = window.prompt('اكتب بالضبط ما تريد من فريق العوامي تعديله. لن يحدث دمج أو نشر.');
-  if (!note || note.trim().length < 4) return;
-  try {
-    newResult.className = 'team-status'; newResult.textContent = 'تم إرسال طلب التعديل إلى الفريق…';
-    const result = await apiRequest('/api/ai/team/tasks/' + encodeURIComponent(taskId) + '/revise', { method: 'POST', body: JSON.stringify({ note: note.trim() }) });
-    newResult.textContent = result.message || 'استلم الفريق تعليمات التعديل.';
-    await loadTasks();
-  } catch (error) { window.alert(error.message || 'تعذر إرسال طلب التعديل.'); await loadTasks(); }
+function requestTaskRevision(taskId) {
+  const card = tasksList.querySelector('[data-task-id="' + String(taskId).replace(/[^A-Za-z0-9_-]/g, '') + '"]');
+  if (!card) return;
+  const existing = card.querySelector('.team-revision-editor');
+  if (existing) { existing.remove(); return; }
+  const editor = document.createElement('div'); editor.className = 'team-revision-editor';
+  const label = document.createElement('label'); label.textContent = 'اكتب التعديل المطلوب من الفريق';
+  const textarea = document.createElement('textarea'); textarea.maxLength = 2000; textarea.placeholder = 'اكتب ما تريد تغييره في الكود أو الواجهة…';
+  const actions = document.createElement('div'); actions.className = 'team-card-actions';
+  const send = document.createElement('button'); send.type = 'button'; send.className = 'team-button'; send.textContent = 'إرسال التعديل للفريق';
+  const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'team-button secondary'; cancel.textContent = 'إلغاء';
+  cancel.addEventListener('click', () => editor.remove());
+  send.addEventListener('click', async () => {
+    const note = textarea.value.trim();
+    if (note.length < 4) { window.alert('اكتب تعديلًا واضحًا من 4 أحرف على الأقل.'); return; }
+    send.disabled = true; send.textContent = 'جارٍ إرسال التعديل…';
+    try {
+      newResult.className = 'team-status'; newResult.textContent = 'تم إرسال طلب التعديل إلى فريق العوامي…';
+      const result = await apiRequest('/api/ai/team/tasks/' + encodeURIComponent(taskId) + '/revise', { method: 'POST', body: JSON.stringify({ note }) });
+      newResult.textContent = result.message || 'استلم الفريق تعليمات التعديل.';
+      addTeamNotification('طلب تعديل جديد', 'تم إرسال تعليمات تعديل إلى فريق العوامي.');
+      await loadTasks();
+    } catch (error) {
+      window.alert(error.message || 'تعذر إرسال طلب التعديل.');
+      send.disabled = false; send.textContent = 'إرسال التعديل للفريق';
+    }
+  });
+  actions.append(send, cancel); editor.append(label, textarea, actions); card.appendChild(editor); textarea.focus();
 }
 
 async function loadTasks() {
   tasksList.textContent = 'جارٍ تحميل التقارير…';
   try {
     const data = await apiRequest('/api/ai/team/tasks');
+    trackTeamNotifications(data.tasks);
     tasksList.replaceChildren();
     if (!Array.isArray(data.tasks) || data.tasks.length === 0) {
       tasksList.textContent = 'لا توجد مهام حتى الآن. اكتب أول مهمة للفريق.';
@@ -262,6 +455,16 @@ async function loadTasks() {
     tasksList.textContent = error.message || 'تعذر تحميل التقارير.';
   }
 }
+
+async function saveSelectedUserStatus(userId, status) {
+  try {
+    await apiRequest('/api/admin/users/status', { method: 'POST', body: JSON.stringify({ userId, status }) });
+    cachedAdminUsers = null;
+    await loadAdminUsers();
+    await loadAdminUserDetails(userId);
+  } catch (error) { window.alert(error.message || 'تعذر تحديث حالة الحساب.'); }
+}
+
 
 async function prepareFinalReview(taskId) {
   if(!window.confirm('سيتم توجيه نفس Pull Request إلى main مع إبقائه مسودة حتى تكتمل فحوص CI؛ لن يحدث دمج أو نشر بهذه الخطوة.')) return;
@@ -333,25 +536,46 @@ form.addEventListener('submit', async event => {
   refreshButton.disabled = true;
   runButton.textContent = 'الفريق يراجع المهمة…';
   newResult.className = 'team-status';
-  newResult.textContent = 'يجهز Gemini تقرير التخصصات، ثم يحاول مراجع ثانٍ تدقيقه.';
+  newResult.textContent = 'يجهز Gemini تقريره، ثم يراجع OpenRouter التقرير والملفات بصورة مستقلة، ويحسم Gemini الاختلافات.';
   try {
     const data = await apiRequest('/api/ai/team/tasks', {
       method: 'POST', body: JSON.stringify({ task })
     });
-    newResult.textContent = `تم إنشاء التقرير وهو الآن بانتظار قرار الأدمن.\nالمستودع: ${data.repository?.name || 'غير معروف'}\nالملفات المقروءة: ${data.repository?.reviewedFiles || 0} من أصل ${data.repository?.totalFiles || 0}\nالمجموعات: 8 · التخصصات: 80 (ثماني مراجعات مستقلة عند فحص الكود)\nالمراجع: ${data.reviewer || 'غير متاح'}\n\n${data.report || ''}`;
+    newResult.textContent = `تم إنشاء التقرير وهو الآن بانتظار قرار الأدمن.\nالمستودع: ${data.repository?.name || 'غير معروف'}\nالملفات المقروءة: ${data.repository?.reviewedFiles || 0} من أصل ${data.repository?.totalFiles || 0}\nالمجموعات: 8 · التخصصات: 80\nالمراجعة: Gemini + OpenRouter مع حسم اختلافات Gemini\nالمراجع الأول: ${data.reviewer || 'غير متاح'}\n\n${data.report || ''}`;
     taskInput.value = '';
     await loadTasks();
   } catch (error) {
     newResult.textContent = error.message || 'تعذر تشغيل الفريق.';
   } finally {
     busy = false;
-    runButton.disabled = false;
+    runButton.disabled = !canRunTeam;
+    taskInput.disabled = !canRunTeam;
     refreshButton.disabled = false;
     runButton.textContent = 'شغّل فريق التطوير';
   }
 });
 
 refreshButton.addEventListener('click', loadTasks);
+notifyEnableButton?.addEventListener('click', async () => {
+  if (!('Notification' in window)) { notificationStatus.textContent = 'هذا المتصفح لا يدعم إشعارات النظام؛ ستظل التنبيهات ظاهرة داخل اللوحة.'; return; }
+  try {
+    const permission = await Notification.requestPermission();
+    notificationStatus.textContent = permission === 'granted' ? 'تم تفعيل إشعارات المتصفح أثناء تشغيل اللوحة.' : 'لم يتم منح إذن الإشعارات. ستظل التنبيهات داخل اللوحة.';
+  } catch { notificationStatus.textContent = 'تعذر طلب إذن الإشعارات في هذا المتصفح.'; }
+});
+userSearchButton?.addEventListener('click', loadAdminUsers);
+userSearchInput?.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); loadAdminUsers(); } });
+
+function startTeamPolling() {
+  if (pollingStarted) return;
+  pollingStarted = true;
+  window.setInterval(() => {
+    if (currentUser && document.visibilityState === 'visible') loadTasks();
+  }, 30_000);
+  document.addEventListener('visibilitychange', () => {
+    if (currentUser && document.visibilityState === 'visible') loadTasks();
+  });
+}
 
 onAuthStateChanged(auth, async user => {
   if (!user) {
@@ -366,15 +590,22 @@ onAuthStateChanged(auth, async user => {
     authStatus.textContent = `تم التحقق من صلاحية الأدمن: ${user.email || 'الحساب الحالي'}`;
     try {
       const github = await apiRequest('/api/ai/team/github/status');
-      githubStatus.textContent = `GitHub متصل: ${github.repository} · الفرع الأساسي المعزول: ${github.baseBranch} · ${github.totalFiles} ملفًا في المستودع`;
-      taskInput.disabled = false;
-      runButton.disabled = false;
+      githubStatus.textContent = `GitHub متصل: ${github.repository} · الفرع الأساسي: ${github.baseBranch} · ${github.totalFiles} ملفًا في المستودع`;
+      const providers = github.aiProviders || {};
+      canRunTeam = providers.dualReviewReady === true;
+      providerStatus.textContent = `Gemini: ${providers.geminiConfigured ? 'جاهز' : 'غير مضبوط'} · OpenRouter: ${providers.openRouterConfigured ? 'جاهز' : 'غير مضبوط'} · النموذج: ${providers.openRouterModel || 'openrouter/free'} · المراجعة المتبادلة: ${canRunTeam ? 'جاهزة' : 'متوقفة حتى ضبط المفتاحين والنموذج المجاني'}`;
+      taskInput.disabled = !canRunTeam;
+      runButton.disabled = !canRunTeam;
+      if (!canRunTeam) newResult.textContent = 'أضف OPENROUTER_API_KEY في Vercel Production واضبط GEMINI_API_KEY؛ لا يسمح النظام بتشغيل مراجعة Gemini وحدها.';
     } catch (githubError) {
       githubStatus.textContent = githubError.message || 'تعذر الاتصال بمستودع GitHub. راجع GITHUB_TOKEN وصلاحيات المستودع.';
+      canRunTeam = false;
       taskInput.disabled = true;
       runButton.disabled = true;
+      if (providerStatus) providerStatus.textContent = 'تعذر قراءة حالة مزودي الذكاء الاصطناعي؛ لا يمكن تشغيل مراجعة أحادية.';
     }
     refreshButton.disabled = false;
+    startTeamPolling();
     await loadTasks();
   } catch (error) {
     authStatus.textContent = error.message || 'لا تملك صلاحية الوصول إلى هذه اللوحة.';
