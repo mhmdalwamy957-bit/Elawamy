@@ -16,7 +16,7 @@ const FORBIDDEN_PATH = /(^|\/)(?:\.env(?:\..*)?|\.git|\.vercel|\.firebase|node_m
 const PRIVATE_CONTENT_PATHS = new Set(['firebase-config.generated.json', '.firebaserc']);
 const PROTECTED_PATHS = new Set([
   '.firebaserc', 'firebase.json', 'firebase-config.generated.json',
-  'firestore.rules', 'firestore.indexes.json', 'server/vercel.json',
+  'firestore.indexes.json', 'server/vercel.json',
   'server/.vercelignore', 'package-lock.json', 'server/package-lock.json'
 ]);
 const ALLOWED_ROOT_FILES = new Set(['package.json', 'README.md', 'README-AI-TEAM-AR.md', 'CHANGELOG-AR.md']);
@@ -250,10 +250,57 @@ export async function getElaWamyGitHubRepositorySnapshot({ task = '', includeCon
 function validateChangePath(path) {
   if (typeof path !== 'string' || path.length > 220 || path.startsWith('/') || path.includes('..') || path.includes('\\')) return false;
   if (FORBIDDEN_PATH.test(path) || PROTECTED_PATHS.has(path)) return false;
+  if (path === 'firestore.rules') return isSafeTextPath(path, 600_000);
   if (path.startsWith('server/') || path.startsWith('public/') || path.startsWith('scripts/')) return isSafeTextPath(path, 600_000);
   // Workflow files can gain access to repository secrets after merge, so they are never AI-writable.
   if (path.startsWith('.github/')) return false;
   return ALLOWED_ROOT_FILES.has(path);
+}
+
+function validateFirestoreRulesProposal(original, proposed) {
+  const before = String(original || '');
+  const after = String(proposed || '');
+  if (!/rules_version\s*=\s*'2'\s*;/.test(after) || !/service\s+cloud\.firestore\s*\{/.test(after)) {
+    throw new Error('Firestore rules must retain rules_version 2 and the cloud.firestore service declaration');
+  }
+  const isBalanced = source => {
+    const stack = [];
+    let quote = '';
+    let escaped = false;
+    let lineComment = false;
+    let blockComment = false;
+    for (let i = 0; i < source.length; i++) {
+      const ch = source[i], next = source[i + 1];
+      if (lineComment) { if (ch === '\n') lineComment = false; continue; }
+      if (blockComment) { if (ch === '*' && next === '/') { blockComment = false; i++; } continue; }
+      if (quote) {
+        if (escaped) { escaped = false; continue; }
+        if (ch === '\\') { escaped = true; continue; }
+        if (ch === quote) quote = '';
+        continue;
+      }
+      if (ch === '/' && next === '/') { lineComment = true; i++; continue; }
+      if (ch === '/' && next === '*') { blockComment = true; i++; continue; }
+      if (ch === "'" || ch === '"') { quote = ch; continue; }
+      if (ch === '{' || ch === '(' || ch === '[') stack.push(ch);
+      if (ch === '}' || ch === ')' || ch === ']') {
+        const expected = ch === '}' ? '{' : ch === ')' ? '(' : '[';
+        if (stack.pop() !== expected) return false;
+      }
+    }
+    return !quote && !blockComment && stack.length === 0;
+  };
+  if (!isBalanced(after)) throw new Error('Firestore rules contain unbalanced braces, brackets, parentheses, or strings');
+  const count = (source, pattern) => (source.match(pattern) || []).length;
+  const unconditionalGrant = /\ballow\s+(?:(?:read|write|create|update|delete)\s*,?\s*)+:\s*if\s+true\s*;/gi;
+  if (count(after, unconditionalGrant) > count(before, unconditionalGrant)) {
+    throw new Error('Firestore rules proposal added a new unconditional allow-if-true grant');
+  }
+  const recursiveMatch = /\bmatch\s*\/\s*\{[^}]+=\*\*\}/gi;
+  if (count(after, recursiveMatch) > count(before, recursiveMatch)) {
+    throw new Error('Firestore rules proposal introduced a new recursive wildcard match');
+  }
+  return after;
 }
 
 function parseGeneratedChanges(text) {
@@ -350,7 +397,8 @@ export async function createElaWamyGitHubDraftPullRequest({ taskId, task, report
     'اكتب JSON صالحًا فقط دون Markdown بالشكل التالي:',
     '{"summary":"...","test_plan":["..."],"changes":[{"path":"existing/file.js","summary":"...","replace":[{"old":"exact unique source text","new":"replacement text"}]},{"path":"new/file.js","summary":"...","create":"complete new file content"}]}',
     'لملف موجود استخدم replace مع مقطع old حرفي ومميز موجود مرة واحدة في النص الأصلي، ولا تكتب الملف كاملًا. لإنشاء ملف جديد استخدم create فقط. لا تحذف أي ملف.',
-    'الحدود: 5 ملفات كحد أقصى، 12 استبدالًا لكل ملف، 12 ألف حرف لكل old، 18 ألف حرف لكل new، 30 ألف حرف للملف الجديد، و75 ألف حرف إجماليًا. لا تعدّل إعدادات النشر أو Firebase أو قواعد Firestore أو ملفات الأسرار أو lockfiles.',
+    'الحدود: 5 ملفات كحد أقصى، 12 استبدالًا لكل ملف، 12 ألف حرف لكل old، 18 ألف حرف لكل new، 30 ألف حرف للملف الجديد، و75 ألف حرف إجماليًا. لا تعدّل إعدادات النشر أو Firebase أو ملفات الأسرار أو lockfiles.',
+    'ملف firestore.rules موجود في سياق النموذج ويمكن إصلاحه عند طلب الأدمن ذلك صراحةً. لا تغيّره في المهام العادية. عند تغييره يجب أن يكون هو الملف الوحيد في الخطة، ويجب استخدام replace على النص الأصلي فقط، ولا تستخدم create. حافظ على أقل صلاحية ممكنة، وعزل بيانات كل مستخدم، وصلاحيات الأدمن المحددة، ومنع الوصول غير المصرح به. لا تضف سماحًا عامًا للقراءة أو الكتابة.',
     'إذا لم تستطع تنفيذ المهمة اعتمادًا على الملفات المرفقة، أعد changes كمصفوفة فارغة مع سبب واضح في summary.',
     `المهمة المعتمدة من الأدمن:\n${String(task || '').slice(0, 5000)}`,
     `تقرير المراجعة المعتمد:\n${String(report || '').slice(0, 10_000)}`,
@@ -360,6 +408,22 @@ export async function createElaWamyGitHubDraftPullRequest({ taskId, task, report
   ].join('\n\n');
 
   let plan = await generatePlanWithRecovery(generateText, generationPrompt);
+  const explicitlyRequestsFirestoreRules = /firestore(?:\.rules|[\s_-]*rules?)|قواعد\s*(?:فايرستور|firestore)|صلاحيات\s*(?:فايرستور|firestore|قاعدة البيانات)/i.test(String(task || ''));
+  const getFirestorePlanError = candidate => {
+    const ruleChanges = candidate.changes.filter(change => String(change?.path || '') === 'firestore.rules');
+    if (!ruleChanges.length) return '';
+    if (!explicitlyRequestsFirestoreRules) return 'firestore.rules may only be changed when the admin explicitly requests a Firestore rules task';
+    if (candidate.changes.length !== 1) return 'firestore.rules must be the only file in a security-rules change';
+    if (typeof ruleChanges[0]?.create === 'string' || !Array.isArray(ruleChanges[0]?.replace)) return 'firestore.rules must be edited using exact replacements; creating or replacing the whole file is not allowed';
+    return '';
+  };
+  const firstFirestorePlanError = getFirestorePlanError(plan);
+  if (firstFirestorePlanError) {
+    const firestoreCorrectionPrompt = [generationPrompt, 'تصحيح أمني إلزامي: ' + firstFirestorePlanError, 'إذا لم تكن المهمة تطلب إصلاح قواعد Firestore صراحةً، احذف firestore.rules تمامًا. إذا كانت تطلب القواعد صراحةً، اجعل firestore.rules الملف الوحيد، واستخدم replace فقط مع مقاطع أصلية حرفية ومميزة. لا توسّع صلاحيات القراءة أو الكتابة.'].join('\n\n');
+    plan = await generatePlanWithRecovery(generateText, firestoreCorrectionPrompt);
+    const remainingFirestorePlanError = getFirestorePlanError(plan);
+    if (remainingFirestorePlanError) throw new Error('The AI could not produce an isolated and explicitly requested Firestore rules change: ' + remainingFirestorePlanError);
+  }
   const existingCreateChanges = plan.changes.filter(change =>
     typeof change?.create === 'string' && snapshot.allPaths.has(String(change?.path || ''))
   );
@@ -442,6 +506,10 @@ export async function createElaWamyGitHubDraftPullRequest({ taskId, task, report
       if (typeof original !== 'string') throw new Error(`The file was not included in the reviewed source context: ${path}`);
       content = applyTextReplacements(original, change.replace);
     }
+    if (path === 'firestore.rules') {
+      if (!explicitlyRequestsFirestoreRules || plan.changes.length !== 1 || typeof change.create === 'string' || !Array.isArray(change.replace)) throw new Error('Firestore rules changes require an explicit admin task and a single-file exact-replacement plan');
+      content = validateFirestoreRulesProposal(original, content);
+    }
     const bytes = Buffer.byteLength(content, 'utf8');
     if (bytes > 600_000) throw new Error(`Proposed file is too large: ${path}`);
     totalBytes += bytes;
@@ -480,6 +548,7 @@ export async function createElaWamyGitHubDraftPullRequest({ taskId, task, report
     '',
     '## الملفات المتغيرة',
     prepared.map(file => `- \`${file.path}\` — ${file.summary || 'تعديل مقترح'}`).join('\n'),
+    ...(prepared.some(file => file.path === 'firestore.rules') ? ['', '## مراجعة قواعد Firestore', '- هذا PR مخصص لقواعد Firestore فقط.', '- يجب أن تنجح اختبارات Firestore Emulator قبل المراجعة النهائية.', '- راجع عزل بيانات المستخدمين وصلاحيات الأدمن ومنع الوصول غير المصرح به يدويًا قبل الموافقة النهائية.'] : []),
     '',
     '## خطة الاختبارات',
     testPlan.length ? testPlan.map(item => `- ${item}`).join('\n') : '- لم يحدد الفريق اختبارات إضافية.',

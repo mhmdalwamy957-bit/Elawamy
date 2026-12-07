@@ -1,0 +1,67 @@
+'use strict';
+
+const fs = require('node:fs');
+
+(async () => {
+  const [{ initializeTestEnvironment, assertFails, assertSucceeds }, firestore] = await Promise.all([
+    import('@firebase/rules-unit-testing'),
+    import('firebase/firestore')
+  ]);
+  const { doc, getDoc, setDoc, updateDoc, Timestamp } = firestore;
+  const rules = fs.readFileSync('firestore.rules', 'utf8');
+  const env = await initializeTestEnvironment({
+    projectId: 'demo-elawamy-firestore-rules',
+    firestore: { rules }
+  });
+
+  try {
+    const alice = env.authenticatedContext('alice').firestore();
+    const bob = env.authenticatedContext('bob').firestore();
+    const admin = env.authenticatedContext('admin-user', { admin: true }).firestore();
+    const anonymous = env.unauthenticatedContext().firestore();
+
+    await env.withSecurityRulesDisabled(async context => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'privateUserDetails/alice'), {
+        fullName: 'محمد أحمد علي محمود', birthDate: '1990-01-01',
+        preferredPaymentMethod: 'instapay', updatedAt: Timestamp.now()
+      });
+      await setDoc(doc(db, 'userControls/alice'), {
+        disabledFeatures: [], reason: '', updatedBy: 'admin-user', updatedAt: Timestamp.now()
+      });
+      await setDoc(doc(db, 'aiTeamTasks/task-private'), { owner: 'alice' });
+      await setDoc(doc(db, 'barberBookings/booking-private'), { owner: 'alice' });
+      await setDoc(doc(db, 'services/public-approved'), { ownerId: 'seller-1', status: 'approved' });
+    });
+
+    await assertSucceeds(getDoc(doc(alice, 'privateUserDetails/alice')));
+    await assertFails(getDoc(doc(bob, 'privateUserDetails/alice')));
+    await assertFails(getDoc(doc(anonymous, 'privateUserDetails/alice')));
+    await assertFails(setDoc(doc(alice, 'privateUserDetails/bob'), {
+      fullName: 'محمد أحمد علي محمود', birthDate: '1990-01-01',
+      preferredPaymentMethod: 'instapay', updatedAt: Timestamp.now()
+    }));
+
+    await assertFails(getDoc(doc(alice, 'userControls/alice')));
+    await assertSucceeds(getDoc(doc(admin, 'userControls/alice')));
+    await assertFails(updateDoc(doc(alice, 'userControls/alice'), { reason: 'unauthorized' }));
+    await assertSucceeds(updateDoc(doc(admin, 'userControls/alice'), {
+      disabledFeatures: ['selling'], reason: 'reviewed', updatedBy: 'admin-user', updatedAt: Timestamp.now()
+    }));
+
+    await assertFails(getDoc(doc(alice, 'aiTeamTasks/task-private')));
+    await assertFails(getDoc(doc(admin, 'aiTeamTasks/task-private')));
+    await assertFails(setDoc(doc(admin, 'aiTeamTasks/client-write'), { unsafe: true }));
+    await assertFails(getDoc(doc(alice, 'barberBookings/booking-private')));
+    await assertFails(getDoc(doc(admin, 'barberBookings/booking-private')));
+    await assertFails(setDoc(doc(admin, 'barberBookings/client-write'), { unsafe: true }));
+
+    await assertSucceeds(getDoc(doc(anonymous, 'services/public-approved')));
+    console.log('Firestore Emulator tests passed: private user isolation, admin-only controls, server-only AI/barber records, and approved public service reads.');
+  } finally {
+    await env.cleanup();
+  }
+})().catch(error => {
+  console.error('Firestore rules emulator tests failed:', error);
+  process.exitCode = 1;
+});
