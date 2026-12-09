@@ -352,7 +352,7 @@ const assert = require('node:assert/strict');
       test_plan: [],
       changes: [{ path: 'firestore.rules', summary: 'Unsafe change', replace: [{ old: "rules_version = '2';", new: "rules_version = '3';" }] }]
     })
-  }), /blocked or duplicate file path/);
+  }), /explicitly requests a Firestore rules task/);
   assert.equal(calls.filter(call => call.path.endsWith('/git/refs') && call.method === 'POST').length, beforeUnsafeRefs, 'unsafe changes must not create a branch');
   assert.equal(calls.filter(call => call.path.endsWith('/pulls') && call.method === 'POST').length, beforeUnsafePulls, 'unsafe changes must not create a pull request');
 
