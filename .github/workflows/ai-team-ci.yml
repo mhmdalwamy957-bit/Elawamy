@@ -58,3 +58,20 @@ jobs:
         run: |
           node --check server/server.js
           node --check server/ai-team-github.js
+
+      - name: Setup Node.js 24 for Firestore rules tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Setup Java 21 for Firestore Emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Firestore rules test dependencies
+        run: npm install --no-save --package-lock=false firebase@13.4.0 @firebase/rules-unit-testing@6.0.0
+
+      - name: Test Firestore rules in Emulator
+        run: npx --yes firebase-tools@15.38.1 emulators:exec --only firestore --project demo-elawamy-firestore-rules "node scripts/test-firestore-rules.cjs"
