@@ -21,7 +21,7 @@
     <section class="team-head">
       <p class="team-muted">لوحة الأدمن — فريق العوامي الذكي</p>
       <h1>فريق تطوير الموقع والتطبيق</h1>
-      <p class="team-muted">الفريق يقرأ أحدث نسخة من المستودع ويحمّل الملفات الأكثر ارتباطًا بكل مهمة، ثم يراجعها عبر 8 مجموعات تضم 80 تخصصًا (10 تخصصات في كل مجموعة). قبل الموافقة النهائية، تشغّل اللوحة 8 مراجعات مستقلة على فروق الكود نفسها؛ لا يسمح بالدمج إذا تعذر إكمال مراجعة أو ظهرت ملاحظات. ينشئ التغيير في فرع مستقل وPull Request مسودة مبنيًا على أحدث main. وإذا ظهر تعارض، يعيد الفريق تنفيذ المطلوب على النسخة الأحدث وينشئ طلبًا بديلًا، مع إغلاق الطلب المتعارض بعد نجاح البديل. لا يحدث دمج أو نشر إلا بموافقتك النهائية المنفصلة.</p>
+      <p class="team-muted">الفريق يراجع المستودع تلقائيًا مرة يوميًا ويقترح عليك تحسينًا واحدًا محددًا إذا وجد دليلًا واضحًا. يعرض المشكلة والفائدة والملفات والخطوات ومعايير القبول والاختبارات. لا يغيّر أي ملف ولا يفتح Pull Request قبل ضغطك على «أيوه، نفّذ». زر «لا، ارفض» يقفل الاقتراح ولا ينفّذ شيئًا. الموافقة الأولى تنشئ فرعًا وPull Request مسودة فقط، وبعد مراجعة الكود والاختبارات تظل موافقتك النهائية مطلوبة للدمج والنشر.</p>
       <div id="teamAuthStatus" class="team-status" role="status">جارٍ التحقق من صلاحية الأدمن…</div>
       <div id="teamGithubStatus" class="team-status" role="status">جارٍ التحقق من اتصال GitHub…</div>
       <div id="teamProviderStatus" class="team-status" role="status">جارٍ التحقق من Gemini وOpenRouter…</div>
@@ -41,15 +41,15 @@
       <form id="teamTaskForm" class="team-form">
         <label for="teamTaskInput">اشرح المطلوب من الفريق</label>
         <textarea id="teamTaskInput" maxlength="5000" placeholder="مثال: راجع طريقة تسجيل الدخول الموحد بين الموقع وتطبيق Android واقترح خطة آمنة…" required disabled></textarea>
-        <div class="team-row"><button id="teamRunButton" class="team-button" type="submit" disabled>شغّل فريق التطوير</button><button id="teamRefreshButton" class="team-button secondary" type="button" disabled>تحديث المهام</button></div>
+        <div class="team-row"><button id="teamRunButton" class="team-button" type="submit" disabled>شغّل فريق التطوير</button><button id="teamRefreshButton" class="team-button secondary" type="button" disabled>تحديث يدوي مرة واحدة</button></div>
       </form>
-      <p class="team-muted">لا تضع كلمات مرور أو مفاتيح API أو بيانات عملاء في وصف المهمة. ينسق Gemini العمل، ويراجع OpenRouter نفس التغيير بصورة مستقلة، ثم يحسم Gemini الاختلافات. لا تعمل مهام الفريق إذا لم يكن المزودان جاهزين. تظهر فروق الكود في معاينة مناسبة للموبايل بأسلوب Acode، ويمكنك طلب تعديل داخل بطاقة المهمة. يعمل الفريق على ملفات المشروع المسموح بها عبر فرع وPull Request فقط؛ لا يحصل على shell أو أسرار الإنتاج أو صلاحية دمج ونشر مباشرة. الموافقة النهائية تظل لك.</p>
+      <p class="team-muted">لا تضع أسرارًا أو بيانات عملاء في وصف المهمة. يستخدم الفريق Gemini وOpenRouter ويأخذ التخصصات الثمانين في الاعتبار. ستظهر لك خطة واضحة قبل أي تنفيذ. بعد موافقتك ينشئ Pull Request مسودة على فرع مستقل فقط؛ لا يوجد دمج أو نشر تلقائي.</p>
       <div id="teamNewResult" class="team-hidden"></div>
     </section>
     <section class="team-panel" id="teamNotificationsPanel">
       <h2>تنبيهات فريق العوامي</h2>
-      <p class="team-muted">تظهر هنا تغيّرات حالة المهام أثناء فتح اللوحة. يمكنك تفعيل إشعارات المتصفح؛ التنبيهات الخلفية بعد إغلاق الصفحة تحتاج إعداد Push منفصلًا.</p>
-      <div class="team-row"><button id="teamNotifyEnable" class="team-button secondary" type="button">تفعيل إشعارات المتصفح</button></div>
+      <p class="team-muted">فعّل إشعارات الهاتف مرة واحدة من هذا الجهاز. بعدها تصلك اقتراحات الفريق ونتائج التنفيذ كإشعارات نظام حتى عند إغلاق صفحة الموقع، ما دام المتصفح وإعدادات النظام يسمحان بالتنبيه.</p>
+      <div class="team-row"><button id="teamNotifyEnable" class="team-button secondary" type="button">تفعيل إشعارات الهاتف وإرسال تجربة</button></div>
       <div id="teamNotificationStatus" class="team-status" role="status">الإشعارات داخل اللوحة جاهزة بعد تسجيل دخول الأدمن.</div>
       <div id="teamNotificationFeed" aria-live="polite" aria-relevant="additions"></div>
     </section>
@@ -67,7 +67,7 @@
     <section class="team-panel">
       <h2>تقارير الفريق وقرارات الأدمن</h2>
       <p class="team-muted">مراقبة الإنتاج تعمل في GitHub Actions كل 15 دقيقة وتفتح تنبيهًا مسندًا للأدمن عند تعطل الواجهة أو الخادم. المراقبة لا تغيّر الكود ولا تصلح الإنتاج تلقائيًا؛ يمكنك إرسال مهمة إصلاح للفريق، ثم تبقى موافقة الأدمن مطلوبة قبل الدمج والنشر.</p>
-      <div id="teamTasksList" class="team-muted">سيتم عرض التقارير هنا بعد التحقق من صلاحية حسابك.</div>
+      <p id="teamTasksLastUpdated" class="team-meta">سيتم تحميل المهام والاقتراحات مرة واحدة عند فتح اللوحة.</p><div id="teamTasksList" class="team-muted">سيتم عرض التقارير هنا بعد التحقق من صلاحية حسابك.</div>
     </section>
   </main>
   <script type="module" src="/js/ai-team-admin.js"></script>

@@ -1,0 +1,69 @@
+name: ElaWamy AI Team Proactive Suggestions
+
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: elawamy-ai-team-proactive-suggestions
+  cancel-in-progress: false
+
+jobs:
+  propose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Generate one safe proposal that requires admin approval
+        env:
+          AI_TEAM_PUBLISH_HMAC_SECRET: ${{ secrets.AI_TEAM_PUBLISH_HMAC_SECRET }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { createHash, createHmac, randomUUID } from 'node:crypto';
+
+          const secret = process.env.AI_TEAM_PUBLISH_HMAC_SECRET || '';
+          if (Buffer.byteLength(secret, 'utf8') < 32) {
+            throw new Error('AI_TEAM_PUBLISH_HMAC_SECRET is missing or too short.');
+          }
+
+          const timestamp = String(Math.floor(Date.now() / 1000));
+          const nonce = randomUUID();
+          const body = { source: 'github_actions', requestedAt: timestamp };
+          const bodyText = JSON.stringify(body);
+          const bodyHash = createHash('sha256').update(bodyText, 'utf8').digest('hex');
+          const canonical = [
+            'elawamy-ai-team-proposal-v1',
+            'POST',
+            '/api/ai/team/proposals/generate',
+            timestamp,
+            nonce,
+            bodyHash
+          ].join('\n');
+          const signature = createHmac('sha256', secret).update(canonical, 'utf8').digest('hex');
+
+          const response = await fetch('https://elawamy-file-server.vercel.app/api/ai/team/proposals/generate', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-elawamy-proposal-timestamp': timestamp,
+              'x-elawamy-proposal-nonce': nonce,
+              'x-elawamy-proposal-signature': signature
+            },
+            body: bodyText,
+            signal: AbortSignal.timeout(110_000)
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            throw new Error('Proactive proposal endpoint returned HTTP ' + response.status + ': ' + JSON.stringify(data).slice(0, 700));
+          }
+          console.log(JSON.stringify({
+            created: data.created === true,
+            skipped: data.skipped === true,
+            title: String(data.title || ''),
+            reason: String(data.reason || '')
+          }));
+          NODE

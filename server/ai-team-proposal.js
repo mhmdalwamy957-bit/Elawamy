@@ -1,0 +1,170 @@
+import crypto from 'node:crypto';
+
+const PROPOSAL_PATH = '/api/ai/team/proposals/generate';
+const MAX_CLOCK_SKEW_SECONDS = 5 * 60;
+const BLOCKED_PATH = /(^|\/)(?:\.env(?:\..*)?|\.github|\.git|\.vercel|\.firebase|node_modules|secrets?|credentials?)(?:\/|$)|(^|\/)(?:firestore\.rules|firebase\.json|firebase-config\.generated\.json|package\.json|package-lock\.json|vercel\.json|server\/(?:server\.js|finance\.js|xpay\.js|order-service\.js|ai-team-github\.js|ai-team-publish-result\.js|ai-team-proposal\.js)|public\/js\/firebase\.js|public\/firebase-messaging-sw\.js)$/i;
+
+function canonicalProposalRequest({ timestamp, nonce, body, method = 'POST', path = PROPOSAL_PATH }) {
+  const bodyText = JSON.stringify(body && typeof body === 'object' ? body : {});
+  const bodyHash = crypto.createHash('sha256').update(bodyText, 'utf8').digest('hex');
+  return ['elawamy-ai-team-proposal-v1', String(method).toUpperCase(), path, String(timestamp), String(nonce), bodyHash].join('\n');
+}
+
+export function createElaWamyProposalSignature({ secret, timestamp, nonce, body }) {
+  return crypto.createHmac('sha256', String(secret || ''))
+    .update(canonicalProposalRequest({ timestamp, nonce, body }), 'utf8')
+    .digest('hex');
+}
+
+export function verifyElaWamyProposalRequest({ secret, timestamp, nonce, signature, body, now = Date.now() }) {
+  const secretValue = String(secret || '');
+  const timestampValue = String(timestamp || '');
+  const nonceValue = String(nonce || '');
+  const signatureValue = String(signature || '').toLowerCase();
+  if (Buffer.byteLength(secretValue, 'utf8') < 32) return false;
+  if (!/^\d{10}$/.test(timestampValue)) return false;
+  if (!/^[a-f0-9-]{36}$/i.test(nonceValue)) return false;
+  if (!/^[a-f0-9]{64}$/.test(signatureValue)) return false;
+  const timestampSeconds = Number(timestampValue);
+  if (!Number.isSafeInteger(timestampSeconds) || Math.abs(Math.floor(now / 1000) - timestampSeconds) > MAX_CLOCK_SKEW_SECONDS) return false;
+  const expected = Buffer.from(createElaWamyProposalSignature({
+    secret: secretValue, timestamp: timestampValue, nonce: nonceValue, body
+  }), 'hex');
+  const received = Buffer.from(signatureValue, 'hex');
+  return expected.length === received.length && crypto.timingSafeEqual(expected, received);
+}
+
+function cleanText(value, maxLength) {
+  return String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, maxLength);
+}
+
+function parseJsonObject(raw) {
+  const source = String(raw || '').trim()
+    .replace(/^\x60\x60\x60(?:json)?\s*/i, '')
+    .replace(/\s*\x60\x60\x60$/, '');
+  try { return JSON.parse(source); }
+  catch {
+    const start = source.indexOf('{');
+    const end = source.lastIndexOf('}');
+    if (start < 0 || end <= start) throw new Error('AI_TEAM_PROPOSAL_INVALID_JSON');
+    return JSON.parse(source.slice(start, end + 1));
+  }
+}
+
+function cleanStringArray(value, maxItems, maxLength) {
+  return [...new Set((Array.isArray(value) ? value : [])
+    .map(item => cleanText(item, maxLength))
+    .filter(Boolean))].slice(0, maxItems);
+}
+
+export function parseElaWamyProactiveProposal(raw, reviewedPaths = []) {
+  const parsed = parseJsonObject(raw);
+  if (parsed.recommendationAvailable === false) {
+    return {
+      recommendationAvailable: false,
+      reason: cleanText(parsed.reason || 'لم يجد الفريق تحسينًا محددًا وآمنًا يستحق اقتراحه الآن.', 500)
+    };
+  }
+
+  const title = cleanText(parsed.title, 140);
+  const problem = cleanText(parsed.problem, 1_000);
+  const benefit = cleanText(parsed.benefit, 900);
+  const riskLevel = String(parsed.riskLevel || '').toLowerCase();
+  const reviewed = new Set((Array.isArray(reviewedPaths) ? reviewedPaths : []).map(path => String(path)));
+  const files = cleanStringArray(parsed.files, 6, 220).filter(path =>
+    reviewed.has(path) &&
+    !BLOCKED_PATH.test(path) &&
+    /^[A-Za-z0-9_.\/-]+$/.test(path) &&
+    !path.startsWith('/') &&
+    !path.includes('..')
+  );
+  const evidence = (Array.isArray(parsed.evidence) ? parsed.evidence : []).slice(0, 6)
+    .map(item => ({
+      path: cleanText(item?.path, 220),
+      detail: cleanText(item?.detail, 500)
+    }))
+    .filter(item => reviewed.has(item.path) && !BLOCKED_PATH.test(item.path) && item.detail);
+
+  const steps = cleanStringArray(parsed.steps, 6, 380);
+  const acceptanceCriteria = cleanStringArray(parsed.acceptanceCriteria, 6, 300);
+  const testPlan = cleanStringArray(parsed.testPlan, 6, 300);
+
+  if (title.length < 8 || problem.length < 30 || benefit.length < 20) throw new Error('AI_TEAM_PROPOSAL_INCOMPLETE');
+  if (!['low', 'medium'].includes(riskLevel)) throw new Error('AI_TEAM_PROPOSAL_RISK_TOO_HIGH');
+  if (files.length < 1 || evidence.length < 1) throw new Error('AI_TEAM_PROPOSAL_NO_VERIFIED_FILES');
+  if (steps.length < 2 || acceptanceCriteria.length < 2 || testPlan.length < 1) throw new Error('AI_TEAM_PROPOSAL_PLAN_INCOMPLETE');
+
+  return {
+    recommendationAvailable: true,
+    title,
+    problem,
+    benefit,
+    riskLevel,
+    files,
+    evidence,
+    steps,
+    acceptanceCriteria,
+    testPlan
+  };
+}
+
+export function buildElaWamyProactiveProposalTask(proposal) {
+  return [
+    'مقترح تلقائي من فريق العوامي: ' + proposal.title,
+    '',
+    'المشكلة التي رصدها الفريق:',
+    proposal.problem,
+    '',
+    'الفائدة المتوقعة:',
+    proposal.benefit,
+    '',
+    'خطة التنفيذ بعد موافقة الأدمن فقط:',
+    ...proposal.steps.map((step, index) => (index + 1) + '. ' + step),
+    '',
+    'الملفات التي راجعها الفريق ويرى أنها مرتبطة:',
+    ...proposal.files.map(path => '- ' + path),
+    '',
+    'لا يبدأ أي تعديل برمجي قبل موافقة الأدمن على هذا المقترح.'
+  ].join('\n');
+}
+
+export function buildElaWamyProactiveProposalReport(proposal, repository) {
+  return [
+    '# اقتراح استباقي من فريق العوامي',
+    '',
+    '## ملخص ما يقترحه الفريق',
+    proposal.title,
+    '',
+    '## المشكلة والدليل',
+    proposal.problem,
+    ...proposal.evidence.map(item => '- ' + item.path + ': ' + item.detail),
+    '',
+    '## الفائدة المتوقعة',
+    proposal.benefit,
+    '',
+    '## ماذا سينفذ الفريق بالضبط بعد موافقتك؟',
+    ...proposal.steps.map((step, index) => (index + 1) + '. ' + step),
+    '',
+    '## الملفات التي استند إليها الاقتراح',
+    ...proposal.files.map(path => '- ' + path),
+    '',
+    '## معايير القبول',
+    ...proposal.acceptanceCriteria.map(item => '- ' + item),
+    '',
+    '## خطة الاختبار',
+    ...proposal.testPlan.map(item => '- ' + item),
+    '',
+    '## المخاطر',
+    'مستوى المخاطر المقترح: ' + (proposal.riskLevel === 'low' ? 'منخفض' : 'متوسط'),
+    'لن تُعدّل قواعد Firestore أو الأسرار أو إعدادات النشر أو بيانات الإنتاج ضمن الاقتراح التلقائي.',
+    '',
+    '## حالة التنفيذ',
+    'لم يتم تعديل أي ملف ولم يُنشأ Pull Request بعد. الموافقة الأولى تنشئ فرعًا وPull Request مسودة فقط؛ الدمج والنشر يحتاجان موافقة نهائية منفصلة.',
+    '',
+    '## مصدر المراجعة',
+    'المستودع: ' + repository.repository,
+    'الفرع: ' + repository.baseBranch,
+    'نسخة المصدر: ' + repository.headSha,
+    'ملفات تمت مراجعتها: ' + repository.reviewedFiles + ' من أصل ' + repository.totalFiles
+  ].join('\n').slice(0, 22_000);
+}

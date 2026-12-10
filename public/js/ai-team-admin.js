@@ -1,4 +1,4 @@
-import { auth, onAuthStateChanged, getIdToken } from './firebase.js';
+import { app, auth, onAuthStateChanged, getIdToken } from './firebase.js';
 
 const API_BASE = 'https://elawamy-file-server.vercel.app';
 const authStatus = document.getElementById('teamAuthStatus');
@@ -18,11 +18,17 @@ const userSearchButton = document.getElementById('teamUserSearchButton');
 const accountsStatus = document.getElementById('teamAccountsStatus');
 const accountsList = document.getElementById('teamAccountsList');
 const accountDetails = document.getElementById('teamAccountDetails');
+const tasksLastUpdated = document.getElementById('teamTasksLastUpdated');
 let currentUser = null;
 let busy = false;
 let canRunTeam = false;
 let notificationBaselineReady = false;
-let pollingStarted = false;
+let tasksLoaded = false;
+let tasksLoadInProgress = false;
+let initializedAdminUid = '';
+let foregroundMessageUnsubscribe = null;
+let messagingInstance = null;
+let fcmVapidKey = '';
 let observedTaskStatuses = new Map();
 let teamNotificationHistory = [];
 let cachedAdminUsers = null;
@@ -61,7 +67,7 @@ async function apiRequest(path, options = {}) {
 }
 
 
-function addTeamNotification(title, body) {
+function addTeamNotification(title, body, { showSystem = true } = {}) {
   const item = { title: String(title || 'تحديث من فريق العوامي'), body: String(body || ''), time: new Date() };
   teamNotificationHistory.unshift(item);
   teamNotificationHistory = teamNotificationHistory.slice(0, 15);
@@ -77,8 +83,14 @@ function addTeamNotification(title, body) {
       notificationFeed.appendChild(block);
     }
   }
-  if ('Notification' in window && Notification.permission === 'granted') {
-    try { new Notification(item.title, { body: item.body, tag: 'elawamy-ai-team' }); } catch {}
+  if (showSystem && 'Notification' in window && Notification.permission === 'granted') {
+    try {
+      const notice = new Notification(item.title, { body: item.body, tag: 'elawamy-ai-team' });
+      notice.onclick = () => {
+        window.focus();
+        window.location.href = '/ai-team-admin';
+      };
+    } catch {}
   }
 }
 
@@ -96,7 +108,7 @@ function trackTeamNotifications(tasks) {
     const status = String(task.status || '');
     const previous = observedTaskStatuses.get(id);
     next.set(id, status);
-    if (!previous) addTeamNotification('مهمة جديدة في فريق العوامي', String(task.task || 'تمت إضافة مهمة جديدة.').slice(0, 180));
+    if (!previous) addTeamNotification(task.source === 'scheduled_proposal' ? 'اقتراح جديد من فريق العوامي' : 'مهمة جديدة في فريق العوامي', String(task.proposal?.title || task.task || 'تمت إضافة مهمة جديدة.').slice(0, 180));
     else if (previous !== status) {
       const [label] = statusLabel(status);
       addTeamNotification('تغيّرت حالة مهمة', String(task.task || 'مهمة فريق العوامي').slice(0, 100) + ' — ' + label);
@@ -233,16 +245,67 @@ function statusLabel(status) {
   return [status || 'غير معروف', ''];
 }
 
+function appendProposalPlan(card, proposal) {
+  const panel = document.createElement('section');
+  panel.className = 'team-proposal-plan';
+  const heading = document.createElement('h4');
+  heading.textContent = 'الخطة التي يقترح الفريق تنفيذها بعد موافقتك';
+  panel.appendChild(heading);
+
+  const addLine = (label, value) => {
+    const block = document.createElement('div');
+    block.className = 'team-proposal-field';
+    const title = document.createElement('strong');
+    title.textContent = label;
+    const text = document.createElement('p');
+    text.textContent = String(value || 'غير متاح');
+    block.append(title, text);
+    panel.appendChild(block);
+  };
+  addLine('المشكلة التي رصدها الفريق', proposal.problem);
+  addLine('الفائدة المتوقعة', proposal.benefit);
+  addLine('مستوى المخاطر المقترح', proposal.riskLevel === 'low' ? 'منخفض' : 'متوسط');
+
+  const addList = (label, items) => {
+    if (!Array.isArray(items) || !items.length) return;
+    const block = document.createElement('div');
+    block.className = 'team-proposal-field';
+    const title = document.createElement('strong');
+    title.textContent = label;
+    const list = document.createElement('ol');
+    for (const item of items) {
+      const li = document.createElement('li');
+      li.textContent = typeof item === 'string' ? item : String(item?.path || '') + ': ' + String(item?.detail || '');
+      list.appendChild(li);
+    }
+    block.append(title, list);
+    panel.appendChild(block);
+  };
+  addList('خطوات التنفيذ بالتحديد', proposal.steps);
+  addList('الملفات التي راجعها الفريق', proposal.files);
+  addList('الأدلة من الكود', proposal.evidence);
+  addList('شروط قبول التحديث', proposal.acceptanceCriteria);
+  addList('الاختبارات المطلوبة', proposal.testPlan);
+  const note = document.createElement('p');
+  note.className = 'team-status';
+  note.textContent = 'لم يتم تعديل أي ملف حتى الآن. زر الموافقة سينشئ فرعًا وPull Request مسودة فقط؛ الدمج والنشر يحتاجان موافقتك النهائية المنفصلة.';
+  panel.appendChild(note);
+  card.appendChild(panel);
+}
+
 function makeTaskCard(task) {
   const card = document.createElement('article');
   card.className = 'team-card';
   card.dataset.taskId = String(task.id || '');
+  card.dataset.source = String(task.source || 'admin_request');
+  const isProactiveProposal = task.source === 'scheduled_proposal';
   const title = document.createElement('h3');
-  title.textContent = task.task || 'مهمة بدون عنوان';
+  title.textContent = task.proposal?.title || task.task || 'مهمة بدون عنوان';
   const meta = document.createElement('p');
   meta.className = 'team-meta';
-  const [label, stateClass] = statusLabel(task.status);
-  meta.textContent = `${new Date(task.createdAt || Date.now()).toLocaleString('ar-EG')} · ${task.reviewer || 'لا توجد مراجعة ثانية'}`;
+  let [label, stateClass] = statusLabel(task.status);
+  if (isProactiveProposal && task.status === 'pending_review') label = 'اقتراح تلقائي — بانتظار قرارك';
+  meta.textContent = `${isProactiveProposal ? 'اقتراح استباقي من الفريق' : 'مهمة أدمن'} · ${new Date(task.createdAt || Date.now()).toLocaleString('ar-EG')} · ${task.reviewer || 'لا توجد مراجعة ثانية'}`;
   const chip = document.createElement('span');
   chip.className = `team-chip ${stateClass}`;
   chip.textContent = label;
@@ -250,6 +313,7 @@ function makeTaskCard(task) {
   report.className = 'team-report';
   report.textContent = task.report || 'لا يوجد تقرير.';
   card.append(title, meta, chip);
+  if (isProactiveProposal && task.proposal) appendProposalPlan(card, task.proposal);
   if (task.aiReviewStatus) {
     const reviewSummary = document.createElement('p');
     reviewSummary.className = 'team-meta';
@@ -337,10 +401,10 @@ function makeTaskCard(task) {
     actions.className = 'team-card-actions';
     if (task.status === 'pending_review') {
       const approve = document.createElement('button');
-      approve.type = 'button'; approve.className = 'team-button'; approve.textContent = 'موافقة وإنشاء Pull Request مسودة';
+      approve.type = 'button'; approve.className = 'team-button'; approve.textContent = isProactiveProposal ? 'أيوه، نفّذ الخطة' : 'موافقة وإنشاء Pull Request مسودة';
       approve.addEventListener('click', () => decideTask(task.id, 'approve'));
       const reject = document.createElement('button');
-      reject.type = 'button'; reject.className = 'team-button reject'; reject.textContent = 'رفض المقترح';
+      reject.type = 'button'; reject.className = 'team-button reject'; reject.textContent = isProactiveProposal ? 'لا، ارفض ولا تنفذ' : 'رفض المقترح';
       reject.addEventListener('click', () => decideTask(task.id, 'reject'));
       actions.append(approve, reject);
     } else {
@@ -440,19 +504,53 @@ function requestTaskRevision(taskId) {
   actions.append(send, cancel); editor.append(label, textarea, actions); card.appendChild(editor); textarea.focus();
 }
 
-async function loadTasks() {
-  tasksList.textContent = 'جارٍ تحميل التقارير…';
+function renderTaskCards(tasks) {
+  const list = Array.isArray(tasks) ? tasks : [];
+  const existing = new Map(
+    [...tasksList.querySelectorAll('[data-task-id]')].map(card => [card.dataset.taskId, card])
+  );
+  if (!tasksLoaded) tasksList.textContent = '';
+  if (list.length && !tasksList.querySelector('[data-task-id]')) tasksList.textContent = '';
+
+  list.forEach((task, index) => {
+    const id = String(task.id || '');
+    if (!id) return;
+    const fingerprint = JSON.stringify(task);
+    let card = existing.get(id);
+    if (!card || card.dataset.fingerprint !== fingerprint) {
+      const previousCard = card;
+      card = makeTaskCard(task);
+      card.dataset.fingerprint = fingerprint;
+      if (previousCard) previousCard.replaceWith(card);
+    }
+    const position = tasksList.children[index] || null;
+    if (position !== card) tasksList.insertBefore(card, position);
+    existing.delete(id);
+  });
+
+  for (const staleCard of existing.values()) staleCard.remove();
+
+  if (!list.length) {
+    if (tasksList.querySelector('[data-task-id]')) tasksList.querySelectorAll('[data-task-id]').forEach(card => card.remove());
+    tasksList.textContent = 'لا توجد مهام أو اقتراحات حتى الآن.';
+  }
+  tasksLoaded = true;
+  if (tasksLastUpdated) tasksLastUpdated.textContent = 'آخر تحديث: ' + new Date().toLocaleTimeString('ar-EG');
+}
+
+async function loadTasks({ silent = false } = {}) {
+  if (tasksLoadInProgress) return;
+  tasksLoadInProgress = true;
+  if (!tasksLoaded && !silent) tasksList.textContent = 'جارٍ تحميل التقارير والاقتراحات…';
   try {
     const data = await apiRequest('/api/ai/team/tasks');
     trackTeamNotifications(data.tasks);
-    tasksList.replaceChildren();
-    if (!Array.isArray(data.tasks) || data.tasks.length === 0) {
-      tasksList.textContent = 'لا توجد مهام حتى الآن. اكتب أول مهمة للفريق.';
-      return;
-    }
-    for (const task of data.tasks) tasksList.appendChild(makeTaskCard(task));
+    renderTaskCards(data.tasks);
   } catch (error) {
-    tasksList.textContent = error.message || 'تعذر تحميل التقارير.';
+    if (!tasksLoaded) tasksList.textContent = error.message || 'تعذر تحميل التقارير.';
+    else if (tasksLastUpdated) tasksLastUpdated.textContent = 'تعذر التحديث: ' + (error.message || 'خطأ اتصال');
+  } finally {
+    tasksLoadInProgress = false;
   }
 }
 
@@ -506,7 +604,12 @@ SHA: ${sha}
 async function decideTask(taskId, action) {
   let note = '';
   if (action === 'reject') {
-    note = window.prompt('اكتب سبب رفض المقترح (4 أحرف على الأقل):') || '';
+    const card = tasksList.querySelector('[data-task-id="' + String(taskId).replace(/[^A-Za-z0-9_-]/g, '') + '"]');
+    const isProactive = card?.dataset.source === 'scheduled_proposal';
+    note = window.prompt(
+      isProactive ? 'سبب الرفض (اختياري، اترك السبب الافتراضي لو لا تريد التنفيذ):' : 'اكتب سبب رفض المقترح (4 أحرف على الأقل):',
+      isProactive ? 'رفض الأدمن للمقترح؛ لا تنفذ.' : ''
+    ) || '';
     if (note.trim().length < 4) return;
   } else if (action === 'approve' && !window.confirm('هل توافق على إنشاء التغيير البرمجي ورفعه في فرع مستقل وفتح Pull Request مسودة؟ لن يتم الدمج إلى main ولن يتم النشر. الاختبارات لن تُشغّل داخل خادم الإنتاج.')) {
     return;
@@ -555,48 +658,93 @@ form.addEventListener('submit', async event => {
   }
 });
 
-refreshButton.addEventListener('click', loadTasks);
+refreshButton.addEventListener('click', () => loadTasks());
 notifyEnableButton?.addEventListener('click', async () => {
-  if (!('Notification' in window)) { notificationStatus.textContent = 'هذا المتصفح لا يدعم إشعارات النظام؛ ستظل التنبيهات ظاهرة داخل اللوحة.'; return; }
   try {
-    const permission = await Notification.requestPermission();
-    notificationStatus.textContent = permission === 'granted' ? 'تم تفعيل إشعارات المتصفح أثناء تشغيل اللوحة.' : 'لم يتم منح إذن الإشعارات. ستظل التنبيهات داخل اللوحة.';
-  } catch { notificationStatus.textContent = 'تعذر طلب إذن الإشعارات في هذا المتصفح.'; }
+    await enableTeamPushNotifications({ askPermission: true, sendTest: true });
+  } catch (error) {
+    notificationStatus.textContent = error.message || 'تعذر تفعيل إشعارات الهاتف.';
+  }
 });
 userSearchButton?.addEventListener('click', loadAdminUsers);
-userSearchInput?.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); loadAdminUsers(); } });
+userSearchInput?.addEventListener('keydown', event => {
+  if (event.key === 'Enter') { event.preventDefault(); loadAdminUsers(); }
+});
 
-function startTeamPolling() {
-  if (pollingStarted) return;
-  pollingStarted = true;
-  window.setInterval(() => {
-    if (currentUser && document.visibilityState === 'visible') loadTasks();
-  }, 30_000);
-  document.addEventListener('visibilitychange', () => {
-    if (currentUser && document.visibilityState === 'visible') loadTasks();
+async function enableTeamPushNotifications({ askPermission = false, sendTest = false } = {}) {
+  if (!('Notification' in window) || !('serviceWorker' in navigator) || !window.isSecureContext) {
+    throw new Error('هذا المتصفح أو الاتصال لا يدعم إشعارات الهاتف الآمنة. افتح الموقع عبر HTTPS في Chrome.');
+  }
+  if (askPermission && Notification.permission !== 'granted') {
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') throw new Error('لم تسمح بإشعارات الهاتف. يمكنك تفعيلها من إعدادات الموقع في المتصفح.');
+  }
+  if (Notification.permission !== 'granted') return false;
+
+  const messagingSdk = await import('https://www.gstatic.com/firebasejs/12.1.0/firebase-messaging.js');
+  if (!(await messagingSdk.isSupported())) {
+    throw new Error('خدمات Push غير مدعومة على هذا المتصفح أو الجهاز.');
+  }
+  const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' });
+  await navigator.serviceWorker.ready;
+  messagingInstance = messagingSdk.getMessaging(app);
+
+  const tokenOptions = { serviceWorkerRegistration: registration };
+  if (fcmVapidKey) tokenOptions.vapidKey = fcmVapidKey;
+  const token = await messagingSdk.getToken(messagingInstance, tokenOptions);
+  if (!token) throw new Error('لم يرجع Firebase رمز إشعار لهذا الجهاز.');
+  await apiRequest('/api/ai/team/notifications/register', {
+    method: 'POST',
+    body: JSON.stringify({ token })
   });
+
+  if (!foregroundMessageUnsubscribe) {
+    foregroundMessageUnsubscribe = messagingSdk.onMessage(messagingInstance, payload => {
+      const data = payload.data || payload.notification || {};
+      addTeamNotification(data.title || 'تحديث من فريق العوامي', data.body || 'وصل تحديث جديد للفريق.');
+      loadTasks({ silent: true });
+    });
+  }
+
+  if (sendTest) {
+    await apiRequest('/api/ai/team/notifications/test', { method: 'POST', body: JSON.stringify({}) });
+    notificationStatus.textContent = 'تم ربط هذا الجهاز وإرسال إشعار تجريبي. ستصل تنبيهات الفريق خارج الموقع عند الموافقة على إشعارات النظام.';
+  } else {
+    notificationStatus.textContent = 'تم تجديد اشتراك إشعارات هذا الجهاز.';
+  }
+  notifyEnableButton.textContent = 'تجديد ربط إشعارات الهاتف';
+  return true;
 }
 
 onAuthStateChanged(auth, async user => {
   if (!user) {
+    currentUser = null;
+    initializedAdminUid = '';
     authStatus.textContent = 'يجب تسجيل الدخول بحساب الأدمن.';
     window.location.replace('/login?redirect=%2Fai-team-admin.html');
     return;
   }
+  if (initializedAdminUid === user.uid) return;
+  initializedAdminUid = user.uid;
   currentUser = user;
   try {
-    // A protected API call is the authority for admin access; hiding buttons is not security.
-    await apiRequest('/api/ai/team/tasks');
-    authStatus.textContent = `تم التحقق من صلاحية الأدمن: ${user.email || 'الحساب الحالي'}`;
+    // This one read both verifies admin access and populates the first screen.
+    const initialTasks = await apiRequest('/api/ai/team/tasks');
+    authStatus.textContent = 'تم التحقق من صلاحية الأدمن: ' + (user.email || 'الحساب الحالي');
     try {
       const github = await apiRequest('/api/ai/team/github/status');
-      githubStatus.textContent = `GitHub متصل: ${github.repository} · الفرع الأساسي: ${github.baseBranch} · ${github.totalFiles} ملفًا في المستودع`;
+      githubStatus.textContent = 'GitHub متصل: ' + github.repository + ' · الفرع الأساسي: ' + github.baseBranch + ' · ' + github.totalFiles + ' ملفًا في المستودع';
       const providers = github.aiProviders || {};
       canRunTeam = providers.dualReviewReady === true;
-      providerStatus.textContent = `Gemini: ${providers.geminiConfigured ? 'جاهز' : 'غير مضبوط'} · OpenRouter: ${providers.openRouterConfigured ? 'جاهز' : 'غير مضبوط'} · النموذج: ${providers.openRouterModel || 'openrouter/free'} · المراجعة المتبادلة: ${canRunTeam ? 'جاهزة' : 'متوقفة حتى ضبط المفتاحين والنموذج المجاني'}`;
+      fcmVapidKey = String(github.fcmVapidKey || '');
+      providerStatus.textContent = 'Gemini: ' + (providers.geminiConfigured ? 'جاهز' : 'غير مضبوط') +
+        ' · OpenRouter: ' + (providers.openRouterConfigured ? 'جاهز' : 'غير مضبوط') +
+        ' · النموذج: ' + (providers.openRouterModel || 'openrouter/free') +
+        ' · المراجعة المتبادلة: ' + (canRunTeam ? 'جاهزة' : 'متوقفة حتى ضبط المفتاحين والنموذج المجاني');
       taskInput.disabled = !canRunTeam;
       runButton.disabled = !canRunTeam;
       if (!canRunTeam) newResult.textContent = 'أضف OPENROUTER_API_KEY في Vercel Production واضبط GEMINI_API_KEY؛ لا يسمح النظام بتشغيل مراجعة Gemini وحدها.';
+      if (!fcmVapidKey) notificationStatus.textContent = 'إشعارات النظام تحتاج مفتاح Web Push العام من Firebase Cloud Messaging. جرّب التفعيل؛ إذا رفض Chrome الاشتراك، يلزم إعداد VAPID في Firebase.';
     } catch (githubError) {
       githubStatus.textContent = githubError.message || 'تعذر الاتصال بمستودع GitHub. راجع GITHUB_TOKEN وصلاحيات المستودع.';
       canRunTeam = false;
@@ -604,9 +752,17 @@ onAuthStateChanged(auth, async user => {
       runButton.disabled = true;
       if (providerStatus) providerStatus.textContent = 'تعذر قراءة حالة مزودي الذكاء الاصطناعي؛ لا يمكن تشغيل مراجعة أحادية.';
     }
+
     refreshButton.disabled = false;
-    startTeamPolling();
-    await loadTasks();
+    trackTeamNotifications(initialTasks.tasks);
+    renderTaskCards(initialTasks.tasks);
+
+    // Reuse an existing system permission without showing a second prompt.
+    if ('Notification' in window && Notification.permission === 'granted') {
+      enableTeamPushNotifications({ askPermission: false, sendTest: false }).catch(error => {
+        notificationStatus.textContent = error.message || 'تعذر تجديد اشتراك إشعارات الهاتف.';
+      });
+    }
   } catch (error) {
     authStatus.textContent = error.message || 'لا تملك صلاحية الوصول إلى هذه اللوحة.';
     taskInput.disabled = true;
