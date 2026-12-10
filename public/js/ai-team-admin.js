@@ -19,6 +19,15 @@ const accountsStatus = document.getElementById('teamAccountsStatus');
 const accountsList = document.getElementById('teamAccountsList');
 const accountDetails = document.getElementById('teamAccountDetails');
 const tasksLastUpdated = document.getElementById('teamTasksLastUpdated');
+const proposalFrequencySelect = document.getElementById('teamProposalFrequency');
+const settingsSaveButton = document.getElementById('teamSettingsSave');
+const settingsStatus = document.getElementById('teamSettingsStatus');
+const notificationPreferenceInputs = {
+  proposals: document.getElementById('teamNotifyProposals'),
+  taskUpdates: document.getElementById('teamNotifyTaskUpdates'),
+  deploymentUpdates: document.getElementById('teamNotifyDeploymentUpdates')
+};
+let notificationPreferences = { proposals: true, taskUpdates: true, deploymentUpdates: true };
 let currentUser = null;
 let busy = false;
 let canRunTeam = false;
@@ -67,7 +76,7 @@ async function apiRequest(path, options = {}) {
 }
 
 
-function addTeamNotification(title, body, { showSystem = true } = {}) {
+function addTeamNotification(title, body, { showSystem = true, category = 'taskUpdates' } = {}) {
   const item = { title: String(title || 'تحديث من فريق العوامي'), body: String(body || ''), time: new Date() };
   teamNotificationHistory.unshift(item);
   teamNotificationHistory = teamNotificationHistory.slice(0, 15);
@@ -83,7 +92,7 @@ function addTeamNotification(title, body, { showSystem = true } = {}) {
       notificationFeed.appendChild(block);
     }
   }
-  if (showSystem && 'Notification' in window && Notification.permission === 'granted') {
+  if (showSystem && notificationPreferences[category] !== false && 'Notification' in window && Notification.permission === 'granted') {
     try {
       const notice = new Notification(item.title, { body: item.body, tag: 'elawamy-ai-team' });
       notice.onclick = () => {
@@ -108,10 +117,21 @@ function trackTeamNotifications(tasks) {
     const status = String(task.status || '');
     const previous = observedTaskStatuses.get(id);
     next.set(id, status);
-    if (!previous) addTeamNotification(task.source === 'scheduled_proposal' ? 'اقتراح جديد من فريق العوامي' : 'مهمة جديدة في فريق العوامي', String(task.proposal?.title || task.task || 'تمت إضافة مهمة جديدة.').slice(0, 180));
-    else if (previous !== status) {
+    if (!previous) {
+      const category = task.source === 'scheduled_proposal' ? 'proposals' : 'taskUpdates';
+      addTeamNotification(
+        task.source === 'scheduled_proposal' ? 'اقتراح جديد من فريق العوامي' : 'مهمة جديدة في فريق العوامي',
+        String(task.proposal?.title || task.task || 'تمت إضافة مهمة جديدة.').slice(0, 180),
+        { category }
+      );
+    } else if (previous !== status) {
       const [label] = statusLabel(status);
-      addTeamNotification('تغيّرت حالة مهمة', String(task.task || 'مهمة فريق العوامي').slice(0, 100) + ' — ' + label);
+      const category = /^publish_|deployed/i.test(status) ? 'deploymentUpdates' : 'taskUpdates';
+      addTeamNotification(
+        'تغيّرت حالة مهمة',
+        String(task.task || 'مهمة فريق العوامي').slice(0, 100) + ' — ' + label,
+        { category }
+      );
     }
   }
   observedTaskStatuses = next;
@@ -659,6 +679,22 @@ form.addEventListener('submit', async event => {
 });
 
 refreshButton.addEventListener('click', () => loadTasks());
+settingsSaveButton?.addEventListener('click', async () => {
+  settingsSaveButton.disabled = true;
+  settingsStatus.textContent = 'جارٍ حفظ عدد المرات واختيارات الإشعارات…';
+  try {
+    const saved = await apiRequest('/api/ai/team/settings', {
+      method: 'POST',
+      body: JSON.stringify(readAiTeamSettingsForm())
+    });
+    applyAiTeamSettings(saved);
+    settingsStatus.textContent = 'تم حفظ إعداداتك. سيعمل الفريق وفق العدد وأنواع الإشعارات التي اخترتها.';
+  } catch (error) {
+    settingsStatus.textContent = error.message || 'تعذر حفظ الإعدادات.';
+  } finally {
+    settingsSaveButton.disabled = false;
+  }
+});
 notifyEnableButton?.addEventListener('click', async () => {
   try {
     await enableTeamPushNotifications({ askPermission: true, sendTest: true });
@@ -670,6 +706,30 @@ userSearchButton?.addEventListener('click', loadAdminUsers);
 userSearchInput?.addEventListener('keydown', event => {
   if (event.key === 'Enter') { event.preventDefault(); loadAdminUsers(); }
 });
+
+
+function applyAiTeamSettings(settings = {}) {
+  const frequency = Number(settings.frequencyPerDay || 1);
+  if (proposalFrequencySelect) proposalFrequencySelect.value = String([1, 2, 3, 4].includes(frequency) ? frequency : 1);
+  const incoming = settings.notifications || {};
+  notificationPreferences = {
+    proposals: typeof incoming.proposals === 'boolean' ? incoming.proposals : true,
+    taskUpdates: typeof incoming.taskUpdates === 'boolean' ? incoming.taskUpdates : true,
+    deploymentUpdates: typeof incoming.deploymentUpdates === 'boolean' ? incoming.deploymentUpdates : true
+  };
+  for (const [key, input] of Object.entries(notificationPreferenceInputs)) {
+    if (input) input.checked = notificationPreferences[key];
+  }
+}
+
+function readAiTeamSettingsForm() {
+  return {
+    frequencyPerDay: Number(proposalFrequencySelect?.value || 1),
+    notifications: Object.fromEntries(Object.entries(notificationPreferenceInputs).map(([key, input]) => [
+      key, Boolean(input?.checked)
+    ]))
+  };
+}
 
 async function enableTeamPushNotifications({ askPermission = false, sendTest = false } = {}) {
   if (!('Notification' in window) || !('serviceWorker' in navigator) || !window.isSecureContext) {
@@ -701,7 +761,11 @@ async function enableTeamPushNotifications({ askPermission = false, sendTest = f
   if (!foregroundMessageUnsubscribe) {
     foregroundMessageUnsubscribe = messagingSdk.onMessage(messagingInstance, payload => {
       const data = payload.data || payload.notification || {};
-      addTeamNotification(data.title || 'تحديث من فريق العوامي', data.body || 'وصل تحديث جديد للفريق.');
+      addTeamNotification(
+        data.title || 'تحديث من فريق العوامي',
+        data.body || 'وصل تحديث جديد للفريق.',
+        { category: String(data.category || 'taskUpdates') }
+      );
       loadTasks({ silent: true });
     });
   }
@@ -730,6 +794,13 @@ onAuthStateChanged(auth, async user => {
   try {
     // This one read both verifies admin access and populates the first screen.
     const initialTasks = await apiRequest('/api/ai/team/tasks');
+    try {
+      const savedSettings = await apiRequest('/api/ai/team/settings');
+      applyAiTeamSettings(savedSettings);
+      settingsStatus.textContent = 'تم تحميل إعداداتك المحفوظة.';
+    } catch (settingsError) {
+      settingsStatus.textContent = settingsError.message || 'تعذر تحميل إعدادات الأدمن.';
+    }
     authStatus.textContent = 'تم التحقق من صلاحية الأدمن: ' + (user.email || 'الحساب الحالي');
     try {
       const github = await apiRequest('/api/ai/team/github/status');
