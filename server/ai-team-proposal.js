@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 
 const PROPOSAL_PATH = '/api/ai/team/proposals/generate';
 const MAX_CLOCK_SKEW_SECONDS = 5 * 60;
-const BLOCKED_PATH = /(^|\/)(?:\.env(?:\..*)?|\.git|\.vercel|\.firebase|node_modules|secrets?|credentials?)(?:\/|$)|(^|\/)(?:firestore\.rules|firebase\.json|firebase-config\.generated\.json|package\.json|package-lock\.json|vercel\.json)$/i;
+const BLOCKED_PATH = /(^|\/)(?:\.env(?:\..*)?|\.github|\.git|\.vercel|\.firebase|node_modules|secrets?|credentials?)(?:\/|$)|(^|\/)(?:firestore\.rules|firebase\.json|firebase-config\.generated\.json|package\.json|package-lock\.json|vercel\.json|server\/(?:server\.js|finance\.js|xpay\.js|order-service\.js|ai-team-github\.js|ai-team-publish-result\.js|ai-team-proposal\.js)|public\/js\/firebase\.js|public\/firebase-messaging-sw\.js)$/i;
 
 function canonicalProposalRequest({ timestamp, nonce, body, method = 'POST', path = PROPOSAL_PATH }) {
   const bodyText = JSON.stringify(body && typeof body === 'object' ? body : {});

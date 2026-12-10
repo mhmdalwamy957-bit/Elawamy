@@ -371,6 +371,27 @@ const assert = require('node:assert/strict');
   assert.equal(calls.filter(call => call.path.endsWith('/git/refs') && call.method === 'POST').length, refsBeforeWorkflow, 'AI must never create or change GitHub Actions workflows');
   assert.equal(calls.filter(call => call.path.endsWith('/pulls') && call.method === 'POST').length, pullsBeforeWorkflow, 'blocked workflows must not create a pull request');
 
+  const refsBeforeApprovedScope = calls.filter(call => call.path.endsWith('/git/refs') && call.method === 'POST').length;
+  const pullsBeforeApprovedScope = calls.filter(call => call.path.endsWith('/pulls') && call.method === 'POST').length;
+  await assert.rejects(() => createElaWamyGitHubDraftPullRequest({
+    taskId: 'approved-proposal-scope',
+    task: 'change public/js/example.js for this approved proactive proposal',
+    report: 'The admin approved only public/creator.html.',
+    allowedPaths: ['public/creator.html'],
+    generateText: async () => JSON.stringify({
+      summary: 'Change a file outside the approved scope',
+      test_plan: ['Run the UI tests'],
+      changes: [{
+        path: 'public/js/example.js',
+        summary: 'Unapproved path',
+        replace: [{ old: 'const flag = false;', new: 'const flag = true;' }]
+      }]
+    })
+  }), /outside the admin-approved proactive proposal scope/);
+  assert.equal(calls.filter(call => call.path.endsWith('/git/refs') && call.method === 'POST').length, refsBeforeApprovedScope, 'an out-of-scope proposal must not create a branch');
+  assert.equal(calls.filter(call => call.path.endsWith('/pulls') && call.method === 'POST').length, pullsBeforeApprovedScope, 'an out-of-scope proposal must not create a pull request');
+
+
 
   // فحص ناجح على SHA نفسه يُقبل حتى لو بدأ قبل طلب المراجعة النهائية.
   const checkSha = 'a'.repeat(40);

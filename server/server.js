@@ -5395,6 +5395,7 @@ app.post(
 
       const implementation = await createElaWamyGitHubDraftPullRequest({
         taskId,
+        allowedPaths: taskData?.source === 'scheduled_proposal' && Array.isArray(taskData?.proposal?.files) ? taskData.proposal.files : null,
         task: String(taskData?.task || ''),
         report: String(taskData?.report || ''),
         generateText: prompt => requestElaWamyGeminiText({

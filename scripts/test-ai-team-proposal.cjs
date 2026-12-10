@@ -38,8 +38,27 @@ const proposal = parseElaWamyProactiveProposal(JSON.stringify({
   testPlan: ['اختبار بناء البطاقات وتحديثها.', 'تشغيل فحوص CI الحالية.']
 }), reviewedPaths);
 assert.equal(proposal.files.includes('.env'), false);
-assert.deepEqual(proposal.files, ['public/js/ai-team-admin.js']);
+assert.deepEqual(proposal.files, ['public/js/ai-team-admin.js', 'public/js/app.js']);
 assert.equal(proposal.steps.length, 3);
+
+const filteredProposal = parseElaWamyProactiveProposal(JSON.stringify({
+  recommendationAvailable: true,
+  title: 'تحسين إعدادات عرض لوحة الأدمن',
+  problem: 'يوجد قصور ظاهر في عرض لوحة الأدمن يحتاج إلى تحسين محدود في ترتيب العناصر.',
+  benefit: 'يساعد ذلك الأدمن على قراءة المعلومات بسرعة أكبر ويقلل الالتباس.',
+  riskLevel: 'low',
+  files: ['public/js/ai-team-admin.js', 'server/server.js', 'server/finance.js', '.github/workflows/ai-team-ci.yml', 'public/firebase-messaging-sw.js'],
+  evidence: [
+    { path: 'public/js/ai-team-admin.js', detail: 'عرض عناصر اللوحة.' },
+    { path: 'server/server.js', detail: 'المسار العام للخادم.' },
+    { path: 'server/finance.js', detail: 'عمليات مالية.' }
+  ],
+  steps: ['تعديل واجهة العرض.', 'فحص العرض على الهاتف.'],
+  acceptanceCriteria: ['تحسن وضوح الواجهة.', 'تظل عناصر التحكم الحالية متاحة.'],
+  testPlan: ['تشغيل فحوص الواجهة.']
+}), reviewedPaths);
+assert.deepEqual(filteredProposal.files, ['public/js/ai-team-admin.js']);
+assert.deepEqual(filteredProposal.evidence.map(item => item.path), ['public/js/ai-team-admin.js']);
 const task = buildElaWamyProactiveProposalTask(proposal);
 const report = buildElaWamyProactiveProposalReport(proposal, {
   repository: 'owner/Elawamy', baseBranch: 'main', headSha: 'a'.repeat(40),
