@@ -28,6 +28,13 @@ import {
   buildElaWamyProactiveProposalReport
 } from './ai-team-proposal.js';
 import {
+  normalizeElaWamyAiTeamSettings,
+  validateElaWamyAiTeamSettings,
+  getElaWamyEnabledProposalSlots,
+  getElaWamyCairoDateKey,
+  isElaWamyAiTeamNotificationEnabled
+} from './ai-team-settings.js';
+import {
   classifyElaWamyDispatchFailure,
   getElaWamyPublishResultState,
   verifyElaWamyPublishResultSignature
@@ -4651,7 +4658,7 @@ app.get(
 
 
 
-async function sendElaWamyAiTeamPush({ title, body, url = 'https://elawamy-8d7e9.web.app/ai-team-admin', tag = 'elawamy-ai-team', recipientUid = '' } = {}) {
+async function sendElaWamyAiTeamPush({ title, body, url = 'https://elawamy-8d7e9.web.app/ai-team-admin', tag = 'elawamy-ai-team', recipientUid = '', category = 'taskUpdates' } = {}) {
   try {
     const db = admin.firestore();
     const snapshot = await db.collection('aiTeamPushTokens').limit(400).get();
@@ -4673,13 +4680,29 @@ async function sendElaWamyAiTeamPush({ title, body, url = 'https://elawamy-8d7e9
     tokenDocs = tokenDocs.filter(doc => activeAdminUids.has(String(doc.data()?.uid || '')));
     if (!tokenDocs.length) return { sent: 0, failed: 0 };
 
+    const preferenceEntries = await Promise.all([...activeAdminUids].map(async uid => {
+      try {
+        const settingsSnap = await db.collection('aiTeamAdminSettings').doc(uid).get();
+        return [uid, settingsSnap.exists ? settingsSnap.data() : {}];
+      } catch {
+        return [uid, { notifications: { proposals: false, taskUpdates: false, deploymentUpdates: false } }];
+      }
+    }));
+    const preferencesByUid = new Map(preferenceEntries);
+    tokenDocs = tokenDocs.filter(doc => isElaWamyAiTeamNotificationEnabled(
+      preferencesByUid.get(String(doc.data()?.uid || '')),
+      category
+    ));
+    if (!tokenDocs.length) return { sent: 0, failed: 0 };
+
     const tokens = tokenDocs.map(doc => doc.data().token);
     const message = {
       data: {
         title: String(title || 'فريق العوامي').slice(0, 100),
         body: String(body || 'يوجد تحديث جديد من فريق العوامي.').slice(0, 240),
         url: String(url || '/ai-team-admin').slice(0, 300),
-        tag: String(tag || 'elawamy-ai-team').slice(0, 100)
+        tag: String(tag || 'elawamy-ai-team').slice(0, 100),
+        category: String(category || 'taskUpdates').slice(0, 40)
       },
       webpush: { headers: { Urgency: 'high' } }
     };
@@ -4735,6 +4758,68 @@ app.get(
   }
 );
 
+
+app.get(
+  '/api/ai/team/settings',
+  requireFirebaseUser,
+  rateLimit({ name: 'ai-team-settings-read', maxRequests: 30, windowMs: 60_000 }),
+  async (req, res) => {
+    if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
+    try {
+      const db = admin.firestore();
+      const [schedulerSnap, adminSettingsSnap] = await Promise.all([
+        db.collection('aiTeamSettings').doc('scheduler').get(),
+        db.collection('aiTeamAdminSettings').doc(req.user.uid).get()
+      ]);
+      const scheduler = schedulerSnap.exists ? schedulerSnap.data() || {} : {};
+      const personal = adminSettingsSnap.exists ? adminSettingsSnap.data() || {} : {};
+      return res.json({
+        ok: true,
+        ...normalizeElaWamyAiTeamSettings({
+          frequencyPerDay: scheduler.frequencyPerDay,
+          notifications: personal.notifications
+        })
+      });
+    } catch (error) {
+      console.error('ELAWAMY AI TEAM SETTINGS READ ERROR:', error?.message || error);
+      return res.status(503).json({ error: 'AI_TEAM_SETTINGS_UNAVAILABLE' });
+    }
+  }
+);
+
+app.post(
+  '/api/ai/team/settings',
+  requireFirebaseUser,
+  rateLimit({ name: 'ai-team-settings-save', maxRequests: 10, windowMs: 60_000 }),
+  async (req, res) => {
+    if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
+    let settings;
+    try {
+      settings = validateElaWamyAiTeamSettings(req.body || {});
+    } catch (error) {
+      return res.status(400).json({ error: error?.message || 'AI_TEAM_SETTINGS_INVALID' });
+    }
+    try {
+      const db = admin.firestore();
+      const batch = db.batch();
+      const updatedAt = admin.firestore.FieldValue.serverTimestamp();
+      batch.set(db.collection('aiTeamSettings').doc('scheduler'), {
+        frequencyPerDay: settings.frequencyPerDay,
+        updatedBy: req.user.uid,
+        updatedAt
+      }, { merge: true });
+      batch.set(db.collection('aiTeamAdminSettings').doc(req.user.uid), {
+        notifications: settings.notifications,
+        updatedAt
+      }, { merge: true });
+      await batch.commit();
+      return res.json({ ok: true, ...settings });
+    } catch (error) {
+      console.error('ELAWAMY AI TEAM SETTINGS SAVE ERROR:', error?.message || error);
+      return res.status(503).json({ error: 'AI_TEAM_SETTINGS_SAVE_FAILED' });
+    }
+  }
+);
 
 app.post(
   '/api/ai/team/notifications/register',
@@ -4793,7 +4878,8 @@ app.post(
       title: 'إشعارات فريق العوامي تعمل',
       body: 'تم ربط هذا الجهاز. ستصلك اقتراحات الفريق وتحديثات التنفيذ حتى عند إغلاق الصفحة.',
       recipientUid: req.user.uid,
-      tag: 'elawamy-ai-team-test'
+      tag: 'elawamy-ai-team-test',
+      category: 'test'
     });
     if (!result.sent) return res.status(503).json({ error: 'AI_TEAM_PUSH_TEST_FAILED', message: 'لم يتم إرسال إشعار تجريبي. تأكد من إذن المتصفح ودعم Firebase Cloud Messaging.' });
     return res.json({ ok: true, sent: result.sent });
@@ -4815,9 +4901,19 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
   }
 
   const db = admin.firestore();
-  const dayKey = new Date().toISOString().slice(0, 10);
-  const runRef = db.collection('aiTeamProposalRuns').doc(dayKey);
+  let runRef = null;
   try {
+    const schedulerSnap = await db.collection('aiTeamSettings').doc('scheduler').get();
+    const schedulerSettings = normalizeElaWamyAiTeamSettings(schedulerSnap.exists ? schedulerSnap.data() : {});
+    const slot = Number(body.slot);
+    if (!Number.isInteger(slot) || slot < 0 || slot > 3) {
+      return res.status(400).json({ error: 'INVALID_AI_TEAM_PROPOSAL_SLOT' });
+    }
+    if (!getElaWamyEnabledProposalSlots(schedulerSettings.frequencyPerDay).includes(slot)) {
+      return res.json({ ok: true, created: false, skipped: true, reason: 'slot_not_enabled', frequencyPerDay: schedulerSettings.frequencyPerDay });
+    }
+    const dayKey = getElaWamyCairoDateKey();
+    runRef = db.collection('aiTeamProposalRuns').doc(dayKey + '__slot-' + slot);
     let reserved = false;
     let existingRunStatus = '';
     await db.runTransaction(async tx => {
@@ -4827,7 +4923,7 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       if (runSnap.exists && existingRunStatus !== 'failed') return;
       reserved = true;
       tx.set(runRef, {
-        status: 'generating', nonce, source: 'github_actions',
+        status: 'generating', nonce, source: 'github_actions', slot, dayKey,
         startedAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
       }, { merge: true });
@@ -4950,13 +5046,14 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     await sendElaWamyAiTeamPush({
       title: 'اقتراح جديد من فريق العوامي',
       body: proposal.title + ' — راجع الخطة ووافق أو ارفض.',
-      tag: 'elawamy-proposal-' + taskRef.id
+      tag: 'elawamy-proposal-' + taskRef.id,
+      category: 'proposals'
     });
     return res.status(201).json({ ok: true, created: true, taskId: taskRef.id, title: proposal.title });
   } catch (error) {
     console.error('ELAWAMY AI TEAM PROACTIVE PROPOSAL ERROR:', error?.message || error);
     try {
-      await runRef.set({
+      if (runRef) await runRef.set({
         status: 'failed',
         error: String(error?.message || 'Proposal generation failed').slice(0, 240),
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
@@ -5383,7 +5480,8 @@ app.post(
         await sendElaWamyAiTeamPush({
           title: 'تم رفض اقتراح فريق العوامي',
           body: 'تم تسجيل رفض المقترح. لم يتم إنشاء فرع أو Pull Request ولم يُنفّذ أي تعديل.',
-          tag: 'elawamy-rejected-' + taskId
+          tag: 'elawamy-rejected-' + taskId,
+          category: 'taskUpdates'
         });
         return res.json({ ok: true, taskId, status: 'rejected', decision: 'reject' });
       }
@@ -5437,7 +5535,8 @@ app.post(
         title: 'فريق العوامي جهّز نسخة التنفيذ',
         body: 'تم تجهيز Pull Request مسودة للمهمة #' + taskId + '. راجع الكود والخطة قبل الموافقة النهائية.',
         recipientUid: req.user.uid,
-        tag: 'elawamy-pr-' + taskId
+        tag: 'elawamy-pr-' + taskId,
+        category: 'taskUpdates'
       });
       return res.json({
         ok: true,
@@ -6015,7 +6114,8 @@ app.post('/api/ai/team/publish-result', async (req, res) => {
       await sendElaWamyAiTeamPush({
         title: 'تحديث نهائي من فريق العوامي',
         body: pushBody,
-        tag: 'elawamy-publish-' + taskId
+        tag: 'elawamy-publish-' + taskId,
+        category: 'deploymentUpdates'
       });
     }
     return res.status(200).json({ ok: true, duplicate, result });

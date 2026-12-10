@@ -1360,6 +1360,15 @@ service cloud.firestore {
       allow read, create, update, delete: if false;
     }
 
+    // AI Team scheduler and per-admin push preferences are server-only.
+    match /aiTeamSettings/{settingsId} {
+      allow read, create, update, delete: if false;
+    }
+
+    match /aiTeamAdminSettings/{userId} {
+      allow read, create, update, delete: if false;
+    }
+
     // AI team task reports and admin decisions are server-only.
     match /aiTeamTasks/{taskId} {
       allow read, create, update, delete: if false;

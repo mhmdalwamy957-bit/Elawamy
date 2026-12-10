@@ -3,7 +3,9 @@ name: ElaWamy AI Team Proactive Suggestions
 on:
   schedule:
     - cron: '17 7 * * *'
-  workflow_dispatch:
+    - cron: '17 11 * * *'
+    - cron: '17 15 * * *'
+    - cron: '17 19 * * *'
 
 permissions:
   contents: read
@@ -20,6 +22,7 @@ jobs:
       - name: Generate one safe proposal that requires admin approval
         env:
           AI_TEAM_PUBLISH_HMAC_SECRET: ${{ secrets.AI_TEAM_PUBLISH_HMAC_SECRET }}
+          GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
@@ -32,7 +35,15 @@ jobs:
 
           const timestamp = String(Math.floor(Date.now() / 1000));
           const nonce = randomUUID();
-          const body = { source: 'github_actions', requestedAt: timestamp };
+          const scheduleSlots = new Map([
+            ['17 7 * * *', '0'],
+            ['17 11 * * *', '1'],
+            ['17 15 * * *', '2'],
+            ['17 19 * * *', '3']
+          ]);
+          const slot = scheduleSlots.get(process.env.GITHUB_EVENT_SCHEDULE || '');
+          if (slot === undefined) throw new Error('Unexpected or missing scheduled slot.');
+          const body = { source: 'github_actions', requestedAt: timestamp, slot };
           const bodyText = JSON.stringify(body);
           const bodyHash = createHash('sha256').update(bodyText, 'utf8').digest('hex');
           const canonical = [

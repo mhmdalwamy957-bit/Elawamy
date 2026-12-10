@@ -21,7 +21,7 @@
     <section class="team-head">
       <p class="team-muted">لوحة الأدمن — فريق العوامي الذكي</p>
       <h1>فريق تطوير الموقع والتطبيق</h1>
-      <p class="team-muted">الفريق يراجع المستودع تلقائيًا مرة يوميًا ويقترح عليك تحسينًا واحدًا محددًا إذا وجد دليلًا واضحًا. يعرض المشكلة والفائدة والملفات والخطوات ومعايير القبول والاختبارات. لا يغيّر أي ملف ولا يفتح Pull Request قبل ضغطك على «أيوه، نفّذ». زر «لا، ارفض» يقفل الاقتراح ولا ينفّذ شيئًا. الموافقة الأولى تنشئ فرعًا وPull Request مسودة فقط، وبعد مراجعة الكود والاختبارات تظل موافقتك النهائية مطلوبة للدمج والنشر.</p>
+      <p class="team-muted">أنت تحدد عدد مرات المراجعة والاقتراحات اليومية من إعدادات الأدمن. يعرض الفريق المشكلة والفائدة والملفات والخطوات ومعايير القبول والاختبارات. لا يغيّر أي ملف ولا يفتح Pull Request قبل ضغطك على «أيوه، نفّذ». زر «لا، ارفض» يقفل الاقتراح ولا ينفّذ شيئًا. الموافقة الأولى تنشئ فرعًا وPull Request مسودة فقط، وبعد مراجعة الكود والاختبارات تظل موافقتك النهائية مطلوبة للدمج والنشر.</p>
       <div id="teamAuthStatus" class="team-status" role="status">جارٍ التحقق من صلاحية الأدمن…</div>
       <div id="teamGithubStatus" class="team-status" role="status">جارٍ التحقق من اتصال GitHub…</div>
       <div id="teamProviderStatus" class="team-status" role="status">جارٍ التحقق من Gemini وOpenRouter…</div>
@@ -46,9 +46,32 @@
       <p class="team-muted">لا تضع أسرارًا أو بيانات عملاء في وصف المهمة. يستخدم الفريق Gemini وOpenRouter ويأخذ التخصصات الثمانين في الاعتبار. ستظهر لك خطة واضحة قبل أي تنفيذ. بعد موافقتك ينشئ Pull Request مسودة على فرع مستقل فقط؛ لا يوجد دمج أو نشر تلقائي.</p>
       <div id="teamNewResult" class="team-hidden"></div>
     </section>
+    <section class="team-panel" id="teamProactiveSettingsPanel">
+      <h2>إعدادات الاقتراحات والإشعارات</h2>
+      <p class="team-muted">اختر عدد مرات مراجعة الفريق يوميًا. مواعيد الفحص الافتراضية بتوقيت القاهرة: 9:17 صباحًا و1:17 ظهرًا و5:17 مساءً و9:17 مساءً؛ ويستخدم النظام منها العدد الذي تختاره. إذا كان هناك اقتراح سابق ينتظر قرارك، يتوقف إنشاء اقتراحات جديدة حتى تقرر.</p>
+      <div class="team-form">
+        <label for="teamProposalFrequency">كم مرة يقترح فريق العوامي في اليوم؟</label>
+        <select id="teamProposalFrequency">
+          <option value="1">مرة واحدة يوميًا</option>
+          <option value="2">مرتين يوميًا</option>
+          <option value="3">3 مرات يوميًا</option>
+          <option value="4">4 مرات يوميًا</option>
+        </select>
+        <h3>اختر الإشعارات التي تصلك</h3>
+        <div class="team-account-features">
+          <label class="team-account-feature"><input id="teamNotifyProposals" type="checkbox" checked> اقتراح جديد يحتاج موافقتي</label>
+          <label class="team-account-feature"><input id="teamNotifyTaskUpdates" type="checkbox" checked> تحديثات المهام وتجهيز Pull Request</label>
+          <label class="team-account-feature"><input id="teamNotifyDeploymentUpdates" type="checkbox" checked> نتائج المراجعة النهائية والنشر</label>
+        </div>
+        <div class="team-row">
+          <button id="teamSettingsSave" class="team-button" type="button">حفظ اختياراتي</button>
+        </div>
+        <div id="teamSettingsStatus" class="team-status" role="status">جارٍ تحميل إعدادات الأدمن…</div>
+      </div>
+    </section>
     <section class="team-panel" id="teamNotificationsPanel">
       <h2>تنبيهات فريق العوامي</h2>
-      <p class="team-muted">فعّل إشعارات الهاتف مرة واحدة من هذا الجهاز. بعدها تصلك اقتراحات الفريق ونتائج التنفيذ كإشعارات نظام حتى عند إغلاق صفحة الموقع، ما دام المتصفح وإعدادات النظام يسمحان بالتنبيه.</p>
+      <p class="team-muted">بعد حفظ اختياراتك، فعّل إشعارات الهاتف مرة واحدة من هذا الجهاز. ستصلك الأنواع التي اخترتها كإشعارات نظام حتى عند إغلاق صفحة الموقع، ما دام المتصفح وإعدادات النظام يسمحان بالتنبيه.</p>
       <div class="team-row"><button id="teamNotifyEnable" class="team-button secondary" type="button">تفعيل إشعارات الهاتف وإرسال تجربة</button></div>
       <div id="teamNotificationStatus" class="team-status" role="status">الإشعارات داخل اللوحة جاهزة بعد تسجيل دخول الأدمن.</div>
       <div id="teamNotificationFeed" aria-live="polite" aria-relevant="additions"></div>
