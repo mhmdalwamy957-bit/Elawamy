@@ -22,11 +22,11 @@ jobs:
         id: probe
         shell: bash
         run: |
-          FRONTEND_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://elawamy-8d7e9.web.app/ || true)"
-          CREATOR_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://elawamy-8d7e9.web.app/creator.html || true)"
-          ADMIN_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://elawamy-8d7e9.web.app/ai-team-admin.html || true)"
-          ADMIN_JS_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://elawamy-8d7e9.web.app/js/ai-team-admin.js || true)"
-          BACKEND_CODE="$(curl -sS -o "$RUNNER_TEMP/backend-health.json" -w '%{http_code}' --max-time 20 https://elawamy-file-server.vercel.app/health || true)"
+          FRONTEND_CODE="$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 20 https://elawamy-8d7e9.web.app/ || true)"
+          CREATOR_CODE="$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 20 https://elawamy-8d7e9.web.app/creator.html || true)"
+          ADMIN_CODE="$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 20 https://elawamy-8d7e9.web.app/ai-team-admin.html || true)"
+          ADMIN_JS_CODE="$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 20 https://elawamy-8d7e9.web.app/js/ai-team-admin.js || true)"
+          BACKEND_CODE="$(curl -sSL -o "$RUNNER_TEMP/backend-health.json" -w '%{http_code}' --max-time 20 https://elawamy-file-server.vercel.app/health || true)"
           BACKEND_BODY="$(tr '\r\n' '  ' < "$RUNNER_TEMP/backend-health.json" 2>/dev/null | cut -c1-300 || true)"
           HEALTHY=true
           if [ "$FRONTEND_CODE" != "200" ] || [ "$CREATOR_CODE" != "200" ] || [ "$ADMIN_CODE" != "200" ] || [ "$ADMIN_JS_CODE" != "200" ] || [ "$BACKEND_CODE" != "200" ] || ! printf '%s' "$BACKEND_BODY" | grep -q '"ok":true'; then HEALTHY=false; fi

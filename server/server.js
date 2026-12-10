@@ -22,6 +22,12 @@ import {
   dispatchElaWamyGitHubPublish
 } from './ai-team-github.js';
 import {
+  verifyElaWamyProposalRequest,
+  parseElaWamyProactiveProposal,
+  buildElaWamyProactiveProposalTask,
+  buildElaWamyProactiveProposalReport
+} from './ai-team-proposal.js';
+import {
   classifyElaWamyDispatchFailure,
   getElaWamyPublishResultState,
   verifyElaWamyPublishResultSignature
@@ -4644,6 +4650,60 @@ app.get(
 );
 
 
+
+async function sendElaWamyAiTeamPush({ title, body, url = 'https://elawamy-8d7e9.web.app/ai-team-admin', tag = 'elawamy-ai-team', recipientUid = '' } = {}) {
+  try {
+    const db = admin.firestore();
+    const snapshot = await db.collection('aiTeamPushTokens').limit(400).get();
+    let tokenDocs = snapshot.docs.filter(doc => {
+      const data = doc.data() || {};
+      return data.enabled === true && typeof data.token === 'string' && data.token.length >= 100 &&
+        (!recipientUid || String(data.uid || '') === String(recipientUid));
+    });
+    if (!tokenDocs.length) return { sent: 0, failed: 0 };
+
+    const uniqueUids = [...new Set(tokenDocs.map(doc => String(doc.data()?.uid || '')).filter(Boolean))];
+    const activeAdminUids = new Set();
+    await Promise.all(uniqueUids.map(async uid => {
+      try {
+        const user = await admin.auth().getUser(uid);
+        if (user.customClaims?.admin === true) activeAdminUids.add(uid);
+      } catch {}
+    }));
+    tokenDocs = tokenDocs.filter(doc => activeAdminUids.has(String(doc.data()?.uid || '')));
+    if (!tokenDocs.length) return { sent: 0, failed: 0 };
+
+    const tokens = tokenDocs.map(doc => doc.data().token);
+    const message = {
+      data: {
+        title: String(title || 'فريق العوامي').slice(0, 100),
+        body: String(body || 'يوجد تحديث جديد من فريق العوامي.').slice(0, 240),
+        url: String(url || '/ai-team-admin').slice(0, 300),
+        tag: String(tag || 'elawamy-ai-team').slice(0, 100)
+      },
+      webpush: { headers: { Urgency: 'high' } }
+    };
+    const result = await admin.messaging().sendEachForMulticast({ ...message, tokens });
+    const stale = [];
+    result.responses.forEach((item, index) => {
+      const code = String(item.error?.code || '');
+      if (!item.success && (
+        code === 'messaging/registration-token-not-registered' ||
+        code === 'messaging/invalid-registration-token'
+      )) stale.push(tokenDocs[index].ref);
+    });
+    if (stale.length) {
+      const batch = db.batch();
+      stale.forEach(ref => batch.delete(ref));
+      await batch.commit();
+    }
+    return { sent: result.successCount, failed: result.failureCount };
+  } catch (error) {
+    console.warn('ELAWAMY AI TEAM PUSH ERROR:', error?.message || error);
+    return { sent: 0, failed: 1 };
+  }
+}
+
 // Admin-only AI team. Repository content is read through the server-side GitHub token.
 app.get(
   '/api/ai/team/github/status',
@@ -4661,7 +4721,8 @@ app.get(
         openRouterModel,
         dualReviewReady: Boolean(process.env.GEMINI_API_KEY && process.env.OPENROUTER_API_KEY && openRouterModelAllowed)
       };
-      return res.json({ ok: true, ...status, aiProviders });
+      const fcmVapidKey = String(process.env.FCM_VAPID_KEY || '').trim();
+      return res.json({ ok: true, ...status, aiProviders, fcmVapidKey });
     } catch (error) {
       console.error('ELAWAMY AI TEAM GITHUB STATUS ERROR:', error?.message || error);
       const message = /GITHUB_TOKEN is not configured/.test(String(error?.message || ''))
@@ -4673,6 +4734,237 @@ app.get(
     }
   }
 );
+
+
+app.post(
+  '/api/ai/team/notifications/register',
+  requireFirebaseUser,
+  rateLimit({ name: 'ai-team-push-register', maxRequests: 8, windowMs: 60_000 }),
+  async (req, res) => {
+    if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (token.length < 100 || token.length > 4096 || /\s/.test(token)) {
+      return res.status(400).json({ error: 'INVALID_FCM_TOKEN', message: 'تعذر قراءة رمز إشعارات الهاتف من المتصفح.' });
+    }
+    try {
+      const tokenId = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+      await admin.firestore().collection('aiTeamPushTokens').doc(tokenId).set({
+        uid: req.user.uid, token, enabled: true,
+        userAgent: String(req.get('user-agent') || '').slice(0, 220),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        createdAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      return res.json({ ok: true, enabled: true });
+    } catch (error) {
+      console.error('ELAWAMY AI TEAM PUSH REGISTER ERROR:', error?.message || error);
+      return res.status(503).json({ error: 'AI_TEAM_PUSH_REGISTER_FAILED', message: 'تعذر حفظ اشتراك إشعارات الهاتف.' });
+    }
+  }
+);
+
+app.post(
+  '/api/ai/team/notifications/unregister',
+  requireFirebaseUser,
+  rateLimit({ name: 'ai-team-push-unregister', maxRequests: 8, windowMs: 60_000 }),
+  async (req, res) => {
+    if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (token.length < 100 || token.length > 4096) return res.status(400).json({ error: 'INVALID_FCM_TOKEN' });
+    try {
+      const tokenId = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+      const tokenRef = admin.firestore().collection('aiTeamPushTokens').doc(tokenId);
+      const snap = await tokenRef.get();
+      if (snap.exists && String(snap.data()?.uid || '') === req.user.uid) await tokenRef.delete();
+      return res.json({ ok: true, enabled: false });
+    } catch (error) {
+      console.error('ELAWAMY AI TEAM PUSH UNREGISTER ERROR:', error?.message || error);
+      return res.status(503).json({ error: 'AI_TEAM_PUSH_UNREGISTER_FAILED' });
+    }
+  }
+);
+
+app.post(
+  '/api/ai/team/notifications/test',
+  requireFirebaseUser,
+  rateLimit({ name: 'ai-team-push-test', maxRequests: 3, windowMs: 60_000 }),
+  async (req, res) => {
+    if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
+    const result = await sendElaWamyAiTeamPush({
+      title: 'إشعارات فريق العوامي تعمل',
+      body: 'تم ربط هذا الجهاز. ستصلك اقتراحات الفريق وتحديثات التنفيذ حتى عند إغلاق الصفحة.',
+      recipientUid: req.user.uid,
+      tag: 'elawamy-ai-team-test'
+    });
+    if (!result.sent) return res.status(503).json({ error: 'AI_TEAM_PUSH_TEST_FAILED', message: 'لم يتم إرسال إشعار تجريبي. تأكد من إذن المتصفح ودعم Firebase Cloud Messaging.' });
+    return res.json({ ok: true, sent: result.sent });
+  }
+);
+
+// A signed GitHub Actions schedule creates a proposal card only. No code is changed here.
+app.post('/api/ai/team/proposals/generate', async (req, res) => {
+  const secret = String(process.env.AI_TEAM_PUBLISH_HMAC_SECRET || '');
+  const timestamp = String(req.get('x-elawamy-proposal-timestamp') || '');
+  const nonce = String(req.get('x-elawamy-proposal-nonce') || '');
+  const signature = String(req.get('x-elawamy-proposal-signature') || '');
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  if (!verifyElaWamyProposalRequest({ secret, timestamp, nonce, signature, body })) {
+    return res.status(401).json({ error: 'INVALID_AI_TEAM_PROPOSAL_SIGNATURE' });
+  }
+  if (body.source !== 'github_actions' || String(body.requestedAt || '') !== timestamp) {
+    return res.status(400).json({ error: 'INVALID_AI_TEAM_PROPOSAL_REQUEST' });
+  }
+
+  const db = admin.firestore();
+  const dayKey = new Date().toISOString().slice(0, 10);
+  const runRef = db.collection('aiTeamProposalRuns').doc(dayKey);
+  try {
+    let reserved = false;
+    let existingRunStatus = '';
+    await db.runTransaction(async tx => {
+      const runSnap = await tx.get(runRef);
+      const run = runSnap.exists ? (runSnap.data() || {}) : {};
+      existingRunStatus = String(run.status || '');
+      if (runSnap.exists && existingRunStatus !== 'failed') return;
+      reserved = true;
+      tx.set(runRef, {
+        status: 'generating', nonce, source: 'github_actions',
+        startedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+    });
+    if (!reserved) return res.json({ ok: true, created: false, skipped: true, reason: existingRunStatus || 'already_processed_today' });
+
+    const recentTasks = await db.collection('aiTeamTasks').orderBy('createdAt', 'desc').limit(50).get();
+    const activeStatuses = new Set([
+      'pending_review','preparing_pr','draft_pr_created','revising','preparing_final_review',
+      'final_review_checks_pending','awaiting_final_review','awaiting_final_approval',
+      'publish_dispatching','publish_dispatched','publish_result_unknown','publish_deployment_failed','publish_verification_failed'
+    ]);
+    const activeProposal = recentTasks.docs.find(doc => {
+      const data = doc.data() || {};
+      return data.source === 'scheduled_proposal' && activeStatuses.has(String(data.status || ''));
+    });
+    if (activeProposal) {
+      await runRef.set({
+        status: 'skipped_pending_proposal', taskId: activeProposal.id,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      return res.json({ ok: true, created: false, skipped: true, reason: 'an_unresolved_proposal_exists', taskId: activeProposal.id });
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    const openRouterKey = process.env.OPENROUTER_API_KEY;
+    if (!apiKey || !openRouterKey) throw new Error('DUAL_AI_PROVIDERS_NOT_CONFIGURED');
+    const openRouterModel = String(process.env.OPENROUTER_REVIEW_MODEL || 'openrouter/free').trim();
+    if (openRouterModel !== 'openrouter/free' && !openRouterModel.endsWith(':free')) throw new Error('INVALID_FREE_OPENROUTER_MODEL');
+    const model = String(process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+    if (!/^[a-zA-Z0-9._-]{3,100}$/.test(model)) throw new Error('INVALID_GEMINI_MODEL');
+
+    const scanTask = 'مراجعة استباقية دورية للمستودع: حدد تحسينًا واحدًا صغيرًا وآمنًا يستند إلى عيب أو قصور ظاهر في الملفات، ولا تقترح ميزات عامة أو إعادة تصميم واسعة.';
+    const repository = await getElaWamyGitHubRepositorySnapshot({
+      task: scanTask, includeContents: true, maxFiles: 16, maxTotalChars: 72_000
+    });
+    const groupBriefs = ELAWAMY_AI_TEAM_GROUPS.map((group, index) => [
+      (index + 1) + '. ' + group.name,
+      ...group.roles.map(([id, name, focus]) => ' - ' + name + ': ' + focus)
+    ].join('\n')).join('\n');
+    const prompt = [
+      'أنت المنسق الرئيسي لفريق العوامي. نفّذ مراجعة دورية واقترح تحسينًا واحدًا فقط إذا وجدت دليلًا واضحًا من الكود.',
+      'الأدلة المتاحة مقتصرة على مقتطفات المستودع والمسارات المذكورة أدناه. لا تدّعِ اختبارًا أو تشغيلًا أو تعديلًا لم يحدث.',
+      'خذ مراجعات المجموعات الثماني والتخصصات الثمانين في الاعتبار، ثم اختر أفضل اقتراح واحد للموافقة البشرية.',
+      'يجب أن يكون الاقتراح صغيرًا ومحددًا وقابلًا للتراجع وذا فائدة واضحة للموقع أو التطبيق.',
+      'لا تقترح تعديل firestore.rules أو قواعد Firebase أو إعدادات النشر أو GitHub Actions أو الأسرار أو الدفع أو البيانات المالية أو ملفات lock أو التبعيات. لا تقترح تغيير بيانات الإنتاج.',
+      'لا تخترع عيبًا ولا تكرر اقتراحًا عامًا. إذا لم تجد تحسينًا واضحًا وآمنًا، أعد recommendationAvailable=false مع السبب.',
+      'أعد JSON صالحًا فقط بالهيكل: {"recommendationAvailable":true,"title":"عنوان محدد","problem":"وصف المشكلة ودليلها","benefit":"الفائدة للمستخدم","riskLevel":"low|medium","files":["مسارات موجودة تمت قراءتها فقط"],"evidence":[{"path":"مسار تمت قراءته","detail":"دليل ظاهر من الملف"}],"steps":["خطوة تنفيذ دقيقة"],"acceptanceCriteria":["شرط قبول يمكن اختباره"],"testPlan":["اختبار مطلوب"]}.',
+      'إذا لم يوجد اقتراح: {"recommendationAvailable":false,"reason":"سبب موجز"}.',
+      'المجموعات والتخصصات:\n' + groupBriefs,
+      'المستودع: ' + repository.repository,
+      'الفرع الأساسي: ' + repository.baseBranch,
+      'Commit: ' + repository.headSha,
+      'الملفات التي قُرئت: ' + repository.reviewedFiles + ' من أصل ' + repository.totalFiles,
+      'المسارات المقروءة: ' + repository.reviewedPaths.join(', '),
+      'محتوى الملفات:\n' + repository.contextText
+    ].join('\n\n');
+
+    const initialProposal = await requestElaWamyGeminiText({
+      apiKey, model, systemInstruction: ELAWAMY_AI_DEVELOPMENT_SYSTEM,
+      prompt, maxOutputTokens: 2200, maxTextChars: 18_000
+    });
+    const independentReview = await requestElaWamyOpenRouterReview({
+      prompt: [
+        'أنت المراجع المستقل لاقتراح فريق العوامي. لا تقبل أي ادعاء بلا دليل من المسارات المعروضة.',
+        'افحص أن الملفات موجودة ضمن قائمة reviewedPaths، وأن الخطة لا تمس قواعد Firestore أو الأسرار أو الدفع أو النشر أو بيانات الإنتاج.',
+        'إذا لم يكن الاقتراح محددًا أو لم يكن الدليل كافيًا، أعد recommendationAvailable=false.',
+        'أعد JSON صالحًا فقط بنفس البنية المطلوبة. لا تضف Markdown ولا معلومات غير مثبتة.',
+        'المسارات المقروءة: ' + repository.reviewedPaths.join(', '),
+        'الاقتراح الأولي من Gemini:\n' + initialProposal
+      ].join('\n\n'),
+      maxTokens: 1600
+    });
+    if (!independentReview) throw new Error('OPENROUTER_PROPOSAL_REVIEW_UNAVAILABLE');
+    const proposal = parseElaWamyProactiveProposal(independentReview, repository.reviewedPaths);
+    if (!proposal.recommendationAvailable) {
+      await runRef.set({
+        status: 'no_proposal', reason: proposal.reason, sourceCommit: repository.headSha,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      return res.json({ ok: true, created: false, reason: proposal.reason });
+    }
+
+    const task = buildElaWamyProactiveProposalTask(proposal);
+    const report = buildElaWamyProactiveProposalReport(proposal, repository);
+    const taskRef = db.collection('aiTeamTasks').doc();
+    const roleSummary = ELAWAMY_AI_TEAM_ROLES.map(role => ({
+      id: role.id, name: role.name, group: role.group, groupName: role.groupName
+    }));
+    await taskRef.create({
+      task, report,
+      reviewer: 'Gemini proposal + OpenRouter independent review',
+      roles: roleSummary,
+      groups: ELAWAMY_AI_TEAM_GROUPS.map(group => ({ id: group.id, name: group.name, roles: group.roles.map(role => role[1]) })),
+      repository: {
+        name: repository.repository, baseBranch: repository.baseBranch, headSha: repository.headSha,
+        totalFiles: repository.totalFiles, textFiles: repository.textFiles,
+        reviewedFiles: repository.reviewedFiles, reviewedPaths: repository.reviewedPaths
+      },
+      source: 'scheduled_proposal',
+      proposal: {
+        title: proposal.title, problem: proposal.problem, benefit: proposal.benefit,
+        riskLevel: proposal.riskLevel, files: proposal.files, evidence: proposal.evidence,
+        steps: proposal.steps, acceptanceCriteria: proposal.acceptanceCriteria, testPlan: proposal.testPlan
+      },
+      status: 'pending_review', createdBy: 'ai-team-scheduler',
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      decision: null, decisionBy: null, decisionNote: '',
+      pullRequestUrl: '', pullRequestNumber: 0, branch: '', lastCommitSha: '',
+      changedFiles: [], testPlan: proposal.testPlan, testsStatus: 'not_run',
+      finalReviewStatus: 'not_started', finalReviewHeadSha: '',
+      aiReviewStatus: 'not_run', aiReviewHeadSha: '', aiReviewSummary: '',
+      aiReviewReports: [], revisionHistory: [], publishStatus: 'not_started'
+    });
+    await runRef.set({
+      status: 'created', taskId: taskRef.id, sourceCommit: repository.headSha,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
+    await sendElaWamyAiTeamPush({
+      title: 'اقتراح جديد من فريق العوامي',
+      body: proposal.title + ' — راجع الخطة ووافق أو ارفض.',
+      tag: 'elawamy-proposal-' + taskRef.id
+    });
+    return res.status(201).json({ ok: true, created: true, taskId: taskRef.id, title: proposal.title });
+  } catch (error) {
+    console.error('ELAWAMY AI TEAM PROACTIVE PROPOSAL ERROR:', error?.message || error);
+    try {
+      await runRef.set({
+        status: 'failed',
+        error: String(error?.message || 'Proposal generation failed').slice(0, 240),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+    } catch {}
+    return res.status(502).json({ error: 'AI_TEAM_PROPOSAL_FAILED', message: 'تعذر إعداد اقتراح آمن الآن. لم يبدأ أي تنفيذ.' });
+  }
+});
 
 app.post(
   '/api/ai/team/tasks',
@@ -4839,6 +5131,8 @@ app.get(
         const data = doc.data() || {};
         return {
           id: doc.id,
+          source: String(data.source || 'admin_request'),
+          proposal: data.proposal && typeof data.proposal === 'object' ? data.proposal : null,
           task: String(data.task || ''),
           report: String(data.report || ''),
           reviewer: String(data.reviewer || ''),
@@ -5086,6 +5380,11 @@ app.post(
       });
 
       if (action === 'reject') {
+        await sendElaWamyAiTeamPush({
+          title: 'تم رفض اقتراح فريق العوامي',
+          body: 'تم تسجيل رفض المقترح. لم يتم إنشاء فرع أو Pull Request ولم يُنفّذ أي تعديل.',
+          tag: 'elawamy-rejected-' + taskId
+        });
         return res.json({ ok: true, taskId, status: 'rejected', decision: 'reject' });
       }
 
@@ -5132,6 +5431,12 @@ app.post(
         implementationError: '',
         implementationFinishedAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      });
+      await sendElaWamyAiTeamPush({
+        title: 'فريق العوامي جهّز نسخة التنفيذ',
+        body: 'تم تجهيز Pull Request مسودة للمهمة #' + taskId + '. راجع الكود والخطة قبل الموافقة النهائية.',
+        recipientUid: req.user.uid,
+        tag: 'elawamy-pr-' + taskId
       });
       return res.json({
         ok: true,
@@ -5698,6 +6003,20 @@ app.post('/api/ai/team/publish-result', async (req, res) => {
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
       });
     });
+    if (!duplicate) {
+      const pushBody = result === 'deployed'
+        ? 'اكتمل الدمج والنشر وفحص الصحة بنجاح للمهمة #' + taskId + '.'
+        : result === 'deployment_failed'
+          ? 'توقف النشر أو فحص الصحة للمهمة #' + taskId + '. راجع تقرير المهمة وسجل GitHub Actions.'
+          : result === 'verification_failed'
+            ? 'فشلت فحوص GitHub قبل الدمج للمهمة #' + taskId + '. لم يتم اعتماد النشر.'
+            : 'نتيجة النشر غير محسومة للمهمة #' + taskId + '. لا تكرر المحاولة قبل مراجعة السجل.';
+      await sendElaWamyAiTeamPush({
+        title: 'تحديث نهائي من فريق العوامي',
+        body: pushBody,
+        tag: 'elawamy-publish-' + taskId
+      });
+    }
     return res.status(200).json({ ok: true, duplicate, result });
   } catch (error) {
     if (error?.message === 'AI_TEAM_PUBLISH_TASK_NOT_FOUND') return res.status(404).json({ error: error.message });

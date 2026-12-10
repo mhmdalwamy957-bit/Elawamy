@@ -30,6 +30,10 @@ const fs = require('node:fs');
         disabledFeatures: [], reason: '', updatedBy: 'admin-user', updatedAt: Timestamp.now()
       });
       await setDoc(doc(db, 'aiTeamTasks/task-private'), { owner: 'alice' });
+      await setDoc(doc(db, 'aiTeamPushTokens/admin-device'), {
+        uid: 'admin-user', token: 'test-token-not-a-real-credential', enabled: true
+      });
+      await setDoc(doc(db, 'aiTeamProposalRuns/2026-12-10'), { status: 'created' });
       await setDoc(doc(db, 'barberBookings/booking-private'), { owner: 'alice' });
       await setDoc(doc(db, 'services/public-approved'), { ownerId: 'seller-1', status: 'approved' });
     });
@@ -52,6 +56,10 @@ const fs = require('node:fs');
     await assertFails(getDoc(doc(alice, 'aiTeamTasks/task-private')));
     await assertFails(getDoc(doc(admin, 'aiTeamTasks/task-private')));
     await assertFails(setDoc(doc(admin, 'aiTeamTasks/client-write'), { unsafe: true }));
+    await assertFails(getDoc(doc(admin, 'aiTeamPushTokens/admin-device')));
+    await assertFails(setDoc(doc(admin, 'aiTeamPushTokens/client-write'), { token: 'forged' }));
+    await assertFails(getDoc(doc(admin, 'aiTeamProposalRuns/2026-12-10')));
+    await assertFails(setDoc(doc(admin, 'aiTeamProposalRuns/client-write'), { status: 'created' }));
     await assertFails(getDoc(doc(alice, 'barberBookings/booking-private')));
     await assertFails(getDoc(doc(admin, 'barberBookings/booking-private')));
     await assertFails(setDoc(doc(admin, 'barberBookings/client-write'), { unsafe: true }));
