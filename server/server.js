@@ -4685,7 +4685,7 @@ async function sendElaWamyAiTeamPush({ title, body, url = 'https://elawamy-8d7e9
         const settingsSnap = await db.collection('aiTeamAdminSettings').doc(uid).get();
         return [uid, settingsSnap.exists ? settingsSnap.data() : {}];
       } catch {
-        return [uid, {}];
+        return [uid, { notifications: { proposals: false, taskUpdates: false, deploymentUpdates: false } }];
       }
     }));
     const preferencesByUid = new Map(preferenceEntries);
