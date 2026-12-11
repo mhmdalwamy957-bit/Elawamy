@@ -51,7 +51,7 @@ const messagingReady = (async () => {
 })();
 
 self.addEventListener('install', event => {
-  event.waitUntil(messagingReady);
+  event.waitUntil(Promise.all([messagingReady, self.skipWaiting()]));
 });
 
 self.addEventListener('activate', event => {
