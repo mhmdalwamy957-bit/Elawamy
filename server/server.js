@@ -21,6 +21,7 @@ import {
   getElaWamyGitHubPullRequestChecks,
   dispatchElaWamyGitHubPublish
 } from './ai-team-github.js';
+import { buildElaWamyOpenRouterModelFallbacks } from './ai-team-openrouter.js';
 import {
   verifyElaWamyProposalRequest,
   parseElaWamyProactiveProposal,
@@ -4154,13 +4155,12 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900 }) {
   if (!apiKey) return null;
 
   const model = String(process.env.OPENROUTER_REVIEW_MODEL || 'openrouter/free').trim();
-  // Fail closed: never let a configuration mistake select a paid OpenRouter model.
-  if (model !== 'openrouter/free' && !model.endsWith(':free')) {
-    throw new Error('OPENROUTER_REVIEW_MODEL must be openrouter/free or a :free model ID');
-  }
-
+  const fallbackModels = buildElaWamyOpenRouterModelFallbacks(
+    model,
+    process.env.OPENROUTER_FREE_FALLBACK_MODELS
+  );
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 25_000);
+  const timeout = setTimeout(() => controller.abort(), 45_000);
   try {
     const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
@@ -4171,7 +4171,9 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900 }) {
         'X-Title': 'Elawamy AI'
       },
       body: JSON.stringify({
-        model,
+        // OpenRouter tries these free models in order when a model/provider is unavailable.
+        // The list builder rejects any paid model to preserve the no-cost configuration.
+        models: fallbackModels,
         messages: [
           { role: 'system', content: 'أنت مراجع مستقل لإجابات فريق العوامي. لا تخترع معلومات أو حقائق أو قدرات غير مثبتة. صحح الأخطاء والنواقص فقط، وحافظ على اللغة العربية المصرية الواضحة. أعد الإجابة النهائية مباشرة دون شرح داخلي أو ذكر سلسلة التفكير.' },
           { role: 'user', content: prompt }
@@ -4184,15 +4186,29 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900 }) {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      const error = new Error(`OpenRouter reviewer returned ${response.status}`);
+      const metadata = data?.error?.metadata && typeof data.error.metadata === 'object'
+        ? data.error.metadata
+        : {};
+      const details = [
+        data?.error?.message,
+        metadata.limit_source,
+        metadata.error_type,
+        metadata.provider_code,
+        response.headers.get('retry-after') ? 'retry-after=' + response.headers.get('retry-after') : '',
+        response.headers.get('x-ratelimit-remaining') ? 'remaining=' + response.headers.get('x-ratelimit-remaining') : ''
+      ].filter(Boolean).map(value => String(value).slice(0, 120));
+      const error = new Error(`OpenRouter reviewer returned ${response.status}${details.length ? ': ' + details.join(' | ') : ''}`);
       error.status = response.status;
+      error.limitSource = String(metadata.limit_source || '');
+      error.providerCode = String(metadata.provider_code || '');
+      error.retryAfter = String(response.headers.get('retry-after') || '');
       throw error;
     }
-    const content = data?.choices?.[0]?.message?.content;
-    const text = typeof content === 'string'
-      ? content.trim()
-      : Array.isArray(content)
-        ? content.filter(part => part?.type === 'text').map(part => String(part.text || '')).join('\n').trim()
+    const responseContent = data?.choices?.[0]?.message?.content;
+    const text = typeof responseContent === 'string'
+      ? responseContent.trim()
+      : Array.isArray(responseContent)
+        ? responseContent.filter(part => part?.type === 'text').map(part => String(part.text || '')).join('\n').trim()
         : '';
     if (!text) throw new Error('OpenRouter reviewer returned an empty response');
     return text.slice(0, 18_000);
@@ -4667,7 +4683,7 @@ async function sendElaWamyAiTeamPush({ title, body, url = 'https://elawamy-8d7e9
       return data.enabled === true && typeof data.token === 'string' && data.token.length >= 100 &&
         (!recipientUid || String(data.uid || '') === String(recipientUid));
     });
-    if (!tokenDocs.length) return { sent: 0, failed: 0 };
+    if (!tokenDocs.length) return { sent: 0, failed: 0, reason: 'NO_REGISTERED_TOKENS' };
 
     const uniqueUids = [...new Set(tokenDocs.map(doc => String(doc.data()?.uid || '')).filter(Boolean))];
     const activeAdminUids = new Set();
@@ -4678,7 +4694,7 @@ async function sendElaWamyAiTeamPush({ title, body, url = 'https://elawamy-8d7e9
       } catch {}
     }));
     tokenDocs = tokenDocs.filter(doc => activeAdminUids.has(String(doc.data()?.uid || '')));
-    if (!tokenDocs.length) return { sent: 0, failed: 0 };
+    if (!tokenDocs.length) return { sent: 0, failed: 0, reason: 'NO_ACTIVE_ADMIN_TOKENS' };
 
     const preferenceEntries = await Promise.all([...activeAdminUids].map(async uid => {
       try {
@@ -4693,23 +4709,38 @@ async function sendElaWamyAiTeamPush({ title, body, url = 'https://elawamy-8d7e9
       preferencesByUid.get(String(doc.data()?.uid || '')),
       category
     ));
-    if (!tokenDocs.length) return { sent: 0, failed: 0 };
+    if (!tokenDocs.length) return { sent: 0, failed: 0, reason: 'NOTIFICATIONS_DISABLED' };
 
     const tokens = tokenDocs.map(doc => doc.data().token);
+    const notificationTitle = String(title || 'فريق العوامي').slice(0, 100);
+    const notificationBody = String(body || 'يوجد تحديث جديد من فريق العوامي.').slice(0, 240);
+    const notificationUrl = String(url || 'https://elawamy-8d7e9.web.app/ai-team-admin').slice(0, 300);
+    const notificationTag = String(tag || 'elawamy-ai-team').slice(0, 100);
     const message = {
+      notification: { title: notificationTitle, body: notificationBody },
       data: {
-        title: String(title || 'فريق العوامي').slice(0, 100),
-        body: String(body || 'يوجد تحديث جديد من فريق العوامي.').slice(0, 240),
-        url: String(url || '/ai-team-admin').slice(0, 300),
-        tag: String(tag || 'elawamy-ai-team').slice(0, 100),
+        title: notificationTitle,
+        body: notificationBody,
+        url: notificationUrl,
+        tag: notificationTag,
         category: String(category || 'taskUpdates').slice(0, 40)
       },
-      webpush: { headers: { Urgency: 'high' } }
+      webpush: {
+        headers: { Urgency: 'high' },
+        notification: {
+          icon: '/favicon.ico',
+          badge: '/favicon.ico',
+          tag: notificationTag
+        },
+        fcmOptions: { link: notificationUrl }
+      }
     };
     const result = await admin.messaging().sendEachForMulticast({ ...message, tokens });
     const stale = [];
+    const errorsByCode = {};
     result.responses.forEach((item, index) => {
-      const code = String(item.error?.code || '');
+      const code = String(item.error?.code || 'unknown');
+      if (!item.success) errorsByCode[code] = (errorsByCode[code] || 0) + 1;
       if (!item.success && (
         code === 'messaging/registration-token-not-registered' ||
         code === 'messaging/invalid-registration-token'
@@ -4720,10 +4751,51 @@ async function sendElaWamyAiTeamPush({ title, body, url = 'https://elawamy-8d7e9
       stale.forEach(ref => batch.delete(ref));
       await batch.commit();
     }
-    return { sent: result.successCount, failed: result.failureCount };
+    if (result.failureCount) {
+      console.warn('ELAWAMY AI TEAM PUSH PARTIAL FAILURE:', {
+        category, sent: result.successCount, failed: result.failureCount, errorsByCode
+      });
+    }
+    return {
+      sent: result.successCount,
+      failed: result.failureCount,
+      reason: result.failureCount ? 'FCM_PARTIAL_FAILURE' : 'FCM_ACCEPTED',
+      errorsByCode
+    };
   } catch (error) {
     console.warn('ELAWAMY AI TEAM PUSH ERROR:', error?.message || error);
-    return { sent: 0, failed: 1 };
+    return { sent: 0, failed: 1, reason: 'FCM_SEND_EXCEPTION', errorCode: String(error?.code || '') };
+  }
+}
+
+async function getElaWamyOpenRouterFreeQuota() {
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) return { configured: false, available: false };
+  try {
+    const response = await fetch('https://openrouter.ai/api/v1/key', {
+      headers: { 'Authorization': `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(8_000)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) return { configured: true, available: false };
+    const quota = data?.data?.free_model_daily_requests || {};
+    const used = Number(quota.used);
+    const limit = Number(quota.limit);
+    const remaining = Number(quota.remaining);
+    if (![used, limit, remaining].every(Number.isFinite)) {
+      return { configured: true, available: false };
+    }
+    return {
+      configured: true,
+      available: true,
+      freeModelDailyRequests: {
+        used: Math.max(0, used),
+        limit: Math.max(0, limit),
+        remaining: Math.max(0, remaining)
+      }
+    };
+  } catch {
+    return { configured: true, available: false };
   }
 }
 
@@ -4735,7 +4807,10 @@ app.get(
   async (req, res) => {
     if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
     try {
-      const status = await getElaWamyGitHubConnectionStatus();
+      const [status, openRouterQuota] = await Promise.all([
+        getElaWamyGitHubConnectionStatus(),
+        getElaWamyOpenRouterFreeQuota()
+      ]);
       const openRouterModel = String(process.env.OPENROUTER_REVIEW_MODEL || 'openrouter/free').trim();
       const openRouterModelAllowed = openRouterModel === 'openrouter/free' || openRouterModel.endsWith(':free');
       const aiProviders = {
@@ -4745,7 +4820,7 @@ app.get(
         dualReviewReady: Boolean(process.env.GEMINI_API_KEY && process.env.OPENROUTER_API_KEY && openRouterModelAllowed)
       };
       const fcmVapidKey = String(process.env.FCM_VAPID_KEY || '').trim();
-      return res.json({ ok: true, ...status, aiProviders, fcmVapidKey });
+      return res.json({ ok: true, ...status, aiProviders, openRouterQuota, fcmVapidKey });
     } catch (error) {
       console.error('ELAWAMY AI TEAM GITHUB STATUS ERROR:', error?.message || error);
       const message = /GITHUB_TOKEN is not configured/.test(String(error?.message || ''))
@@ -4881,8 +4956,28 @@ app.post(
       tag: 'elawamy-ai-team-test',
       category: 'test'
     });
-    if (!result.sent) return res.status(503).json({ error: 'AI_TEAM_PUSH_TEST_FAILED', message: 'لم يتم إرسال إشعار تجريبي. تأكد من إذن المتصفح ودعم Firebase Cloud Messaging.' });
-    return res.json({ ok: true, sent: result.sent });
+    if (!result.sent) {
+      const message = result.reason === 'NO_REGISTERED_TOKENS'
+        ? 'لم يتم العثور على اشتراك إشعارات مسجل لهذا الجهاز. افتح الموقع في Chrome وفعّل الإشعارات مرة واحدة.'
+        : result.reason === 'NO_ACTIVE_ADMIN_TOKENS'
+          ? 'اشتراك الإشعارات ليس مرتبطًا بحساب أدمن نشط.'
+          : result.reason === 'NOTIFICATIONS_DISABLED'
+            ? 'إشعارات هذه الفئة متوقفة في إعدادات الأدمن.'
+            : 'رفض Firebase إرسال الاختبار. راجع رمز الخطأ في سجل الخادم.';
+      return res.status(503).json({
+        error: 'AI_TEAM_PUSH_TEST_FAILED',
+        reason: result.reason || 'UNKNOWN',
+        errorsByCode: result.errorsByCode || {},
+        message
+      });
+    }
+    return res.json({
+      ok: true,
+      sent: result.sent,
+      failed: result.failed,
+      delivery: 'accepted_by_firebase',
+      errorsByCode: result.errorsByCode || {}
+    });
   }
 );
 
