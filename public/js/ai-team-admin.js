@@ -761,6 +761,8 @@ async function refreshTeamNotificationDiagnostics() {
     notificationStatus.textContent = 'لم تمنح الموقع إذن الإشعارات بعد. اضغط «تفعيل إشعارات الهاتف وإرسال تجربة» واسمح بالطلب الذي يظهر من Chrome.';
   } else if (permission === 'unsupported') {
     notificationStatus.textContent = 'المتصفح الحالي لا يوفر واجهة إشعارات النظام. افتح لوحة الفريق في Chrome على HTTPS.';
+  } else if (registeredDevices === null) {
+    notificationStatus.textContent = 'إذن Chrome مسموح، لكن تعذر فحص تسجيل Firebase الآن. اضغط «تجديد ربط إشعارات الهاتف» لإعادة التسجيل وإرسال تجربة.';
   } else if (registeredDevices === 0) {
     notificationStatus.textContent = 'إذن Chrome مسموح، لكن Firebase لا يجد اشتراكًا مسجلًا لهذا الحساب على جهازك. اضغط «تجديد ربط إشعارات الهاتف» لإعادة التسجيل وإرسال تجربة.';
   } else {
@@ -818,7 +820,7 @@ async function enableTeamPushNotifications({ askPermission = false, sendTest = f
     notificationStatus.textContent = 'تم تجديد اشتراك إشعارات هذا الجهاز.';
   }
   notifyEnableButton.textContent = 'تجديد ربط إشعارات الهاتف';
-  await refreshTeamNotificationDiagnostics();
+  if (!sendTest) await refreshTeamNotificationDiagnostics();
   return true;
 }
 
