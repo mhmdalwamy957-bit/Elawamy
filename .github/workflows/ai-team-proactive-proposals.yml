@@ -6,6 +6,14 @@ on:
     - cron: '17 11 * * *'
     - cron: '17 15 * * *'
     - cron: '17 19 * * *'
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: Run one admin-requested review now
+        required: true
+        type: choice
+        options:
+          - manual
 
 permissions:
   contents: read
@@ -23,6 +31,8 @@ jobs:
         env:
           AI_TEAM_PUBLISH_HMAC_SECRET: ${{ secrets.AI_TEAM_PUBLISH_HMAC_SECRET }}
           GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          PROPOSAL_SLOT_INPUT: ${{ inputs.slot }}
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
@@ -41,9 +51,12 @@ jobs:
             ['17 15 * * *', '2'],
             ['17 19 * * *', '3']
           ]);
-          const slot = scheduleSlots.get(process.env.GITHUB_EVENT_SCHEDULE || '');
-          if (slot === undefined) throw new Error('Unexpected or missing scheduled slot.');
-          const body = { source: 'github_actions', requestedAt: timestamp, slot };
+          const manual = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch';
+          const scheduledSlot = scheduleSlots.get(process.env.GITHUB_EVENT_SCHEDULE || '');
+          const slot = manual ? String(process.env.PROPOSAL_SLOT_INPUT || '') : scheduledSlot;
+          if (manual && slot !== 'manual') throw new Error('Unexpected manual proposal slot.');
+          if (!manual && slot === undefined) throw new Error('Unexpected or missing scheduled slot.');
+          const body = { source: 'github_actions', requestedAt: timestamp, slot, ...(manual ? { manual: true } : {}) };
           const bodyText = JSON.stringify(body);
           const bodyHash = createHash('sha256').update(bodyText, 'utf8').digest('hex');
           const canonical = [
