@@ -5074,7 +5074,7 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     const model = String(process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
     if (!/^[a-zA-Z0-9._-]{3,100}$/.test(model)) throw new Error('INVALID_GEMINI_MODEL');
 
-    const scanTask = 'مراجعة استباقية دورية للمستودع: حدد تحسينًا واحدًا صغيرًا وآمنًا يستند إلى عيب أو قصور ظاهر في الملفات، ولا تقترح ميزات عامة أو إعادة تصميم واسعة.';
+    const scanTask = 'مراجعة استباقية لتصميم اقتراح تطوير جديد مفيد للموقع أو التطبيق، حتى لو لم يوجد أي عطل. ابحث عن فرص ميزة جديدة أو تطوير ميزة موجودة أو تحسين تجربة الاستخدام في ملفات المشروع.';
     const repository = await getElaWamyGitHubRepositorySnapshot({
       task: scanTask, includeContents: true, maxFiles: 16, maxTotalChars: 72_000
     });
@@ -5083,13 +5083,16 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       ...group.roles.map(([id, name, focus]) => ' - ' + name + ': ' + focus)
     ].join('\n')).join('\n');
     const prompt = [
-      'أنت المنسق الرئيسي لفريق العوامي. نفّذ مراجعة دورية واقترح تحسينًا واحدًا فقط إذا وجدت دليلًا واضحًا من الكود.',
-      'الأدلة المتاحة مقتصرة على مقتطفات المستودع والمسارات المذكورة أدناه. لا تدّعِ اختبارًا أو تشغيلًا أو تعديلًا لم يحدث.',
-      'خذ مراجعات المجموعات الثماني والتخصصات الثمانين في الاعتبار، ثم اختر أفضل اقتراح واحد للموافقة البشرية.',
-      'يجب أن يكون الاقتراح صغيرًا ومحددًا وقابلًا للتراجع وذا فائدة واضحة للموقع أو التطبيق.',
+      'أنت المنسق الرئيسي لفريق تطوير العوامي. في كل مراجعة، ابحث عن تحديث جديد ذي قيمة للمستخدم حتى لو كان الموقع يعمل بلا أعطال.',
+      'لا تجعل وجود عيب أو bug شرطًا للاقتراح. يمكنك اقتراح ميزة جديدة مكملة لما هو موجود، أو تطوير ميزة قائمة، أو تحسين تجربة الهاتف، أو تسهيل رحلة المستخدم، أو تحسين الوصول والوضوح والأداء.',
+      'افحص ملفات الواجهات والمسارات الحالية لتستنتج فرصة تطوير حقيقية ومحددة لم تُنفذ بالفعل. اربط الاقتراح بأدلة ومسارات تمت قراءتها، ولا تقترح أفكارًا عامة أو مكررة أو ميزة موجودة بالفعل.',
+      'الأدلة المتاحة مقتصرة على مقتطفات المستودع والمسارات المذكورة أدناه. لا تدّعِ اختبارًا أو تشغيلًا أو تعديلًا لم يحدث، ولا تخترع احتياجًا أو قدرة غير موجودة.',
+      'خذ مراجعات المجموعات الثماني والتخصصات الثمانين في الاعتبار، ثم اختر أفضل تحديث واحد للموافقة البشرية، وليس بالضرورة إصلاحًا لمشكلة.',
+      'استخدم proposalType من: new_feature أو enhancement أو experience أو bugfix. اجعل new_feature أو enhancement أو experience هو الاختيار المعتاد عندما يكون الموقع سليمًا.',
+      'يجب أن يكون الاقتراح صغيرًا ومحددًا وقابلًا للتراجع وذا فائدة واضحة، وأن تتضمن الخطة خطوات تنفيذ واختبارات قابلة للتحقق.',
       'لا تقترح تعديل firestore.rules أو قواعد Firebase أو إعدادات النشر أو GitHub Actions أو الأسرار أو الدفع أو البيانات المالية أو ملفات lock أو التبعيات. لا تقترح تغيير بيانات الإنتاج.',
-      'لا تخترع عيبًا ولا تكرر اقتراحًا عامًا. إذا لم تجد تحسينًا واضحًا وآمنًا، أعد recommendationAvailable=false مع السبب.',
-      'أعد JSON صالحًا فقط بالهيكل: {"recommendationAvailable":true,"title":"عنوان محدد","problem":"وصف المشكلة ودليلها","benefit":"الفائدة للمستخدم","riskLevel":"low|medium","files":["مسارات موجودة تمت قراءتها فقط"],"evidence":[{"path":"مسار تمت قراءته","detail":"دليل ظاهر من الملف"}],"steps":["خطوة تنفيذ دقيقة"],"acceptanceCriteria":["شرط قبول يمكن اختباره"],"testPlan":["اختبار مطلوب"]}.',
+      'لا تُرجع recommendationAvailable=false لمجرد عدم وجود عطل. استخدمها فقط إذا لم تجد بعد مراجعة الملفات أي فرصة تطوير مفيدة ومحددة وآمنة وغير مكررة.',
+      'أعد JSON صالحًا فقط بالهيكل: {"recommendationAvailable":true,"proposalType":"new_feature|enhancement|experience|bugfix","title":"عنوان تحديث واضح","opportunity":"فرصة التطوير أو السياق الحالي والدليل، ولا يشترط وصف عطل","benefit":"الفائدة للمستخدم","riskLevel":"low|medium","files":["مسارات موجودة تمت قراءتها فقط"],"evidence":[{"path":"مسار تمت قراءته","detail":"دليل من الملف يثبت مكان أو فرصة التطوير"}],"steps":["خطوة تنفيذ دقيقة"],"acceptanceCriteria":["شرط قبول يمكن اختباره"],"testPlan":["اختبار مطلوب"]}.',
       'إذا لم يوجد اقتراح: {"recommendationAvailable":false,"reason":"سبب موجز"}.',
       'المجموعات والتخصصات:\n' + groupBriefs,
       'المستودع: ' + repository.repository,
@@ -5106,9 +5109,10 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     });
     const independentReview = await requestElaWamyOpenRouterReview({
       prompt: [
-        'أنت المراجع المستقل لاقتراح فريق العوامي. لا تقبل أي ادعاء بلا دليل من المسارات المعروضة.',
-        'افحص أن الملفات موجودة ضمن قائمة reviewedPaths، وأن الخطة لا تمس قواعد Firestore أو الأسرار أو الدفع أو النشر أو بيانات الإنتاج.',
-        'إذا لم يكن الاقتراح محددًا أو لم يكن الدليل كافيًا، أعد recommendationAvailable=false.',
+        'أنت المراجع المستقل لاقتراح فريق العوامي. راجع القيمة والفائدة وقابلية التنفيذ، ولا تشترط وجود bug أو عطل لقبول الاقتراح.',
+        'اقبل ميزة جديدة أو تطوير ميزة قائمة أو تحسين تجربة الاستخدام إذا كان الاقتراح محددًا ومدعومًا بأدلة من الملفات المقروءة.',
+        'افحص أن الملفات والأدلة موجودة ضمن قائمة reviewedPaths، وأن الفكرة ليست مكررة بوضوح، وأن الخطة لا تمس قواعد Firestore أو الأسرار أو الدفع أو النشر أو بيانات الإنتاج.',
+        'إذا لم يكن الاقتراح مفيدًا أو محددًا أو لم يكن الدليل كافيًا، أعد recommendationAvailable=false. لا ترفضه لمجرد أن الموقع لا يحتوي على خطأ.',
         'أعد JSON صالحًا فقط بنفس البنية المطلوبة. لا تضف Markdown ولا معلومات غير مثبتة.',
         'المسارات المقروءة: ' + repository.reviewedPaths.join(', '),
         'الاقتراح الأولي من Gemini:\n' + initialProposal
@@ -5143,7 +5147,11 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       },
       source: 'scheduled_proposal',
       proposal: {
-        title: proposal.title, problem: proposal.problem, benefit: proposal.benefit,
+        proposalType: proposal.proposalType,
+        title: proposal.title,
+        opportunity: proposal.opportunity || proposal.problem,
+        problem: proposal.problem,
+        benefit: proposal.benefit,
         riskLevel: proposal.riskLevel, files: proposal.files, evidence: proposal.evidence,
         steps: proposal.steps, acceptanceCriteria: proposal.acceptanceCriteria, testPlan: proposal.testPlan
       },
@@ -5163,7 +5171,7 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     }, { merge: true });
     await sendElaWamyAiTeamPush({
       title: 'اقتراح جديد من فريق العوامي',
-      body: proposal.title + ' — راجع الخطة ووافق أو ارفض.',
+      body: 'تحديث مقترح جديد: ' + proposal.title + ' — راجع الخطة ووافق أو ارفض.',
       tag: 'elawamy-proposal-' + taskRef.id,
       category: 'proposals'
     });
