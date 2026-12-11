@@ -14,8 +14,22 @@ const assert = require('node:assert/strict');
 
   const chain = buildElaWamyOpenRouterModelFallbacks('openrouter/free');
   assert.equal(chain[0], 'openrouter/free');
+  assert.equal(chain.length, 3, 'OpenRouter accepts no more than three total model entries.');
   assert.ok(chain.length > 1);
   assert.ok(chain.slice(1).every(model => model.endsWith(':free')));
+  assert.deepEqual(
+    buildElaWamyOpenRouterModelFallbacks('openrouter/free', [
+      'mistralai/mistral-small-3.1-24b-instruct:free',
+      'google/gemma-4-31b-it:free',
+      'nvidia/nemotron-3.5-lightning:free'
+    ]),
+    [
+      'openrouter/free',
+      'mistralai/mistral-small-3.1-24b-instruct:free',
+      'google/gemma-4-31b-it:free'
+    ],
+    'The primary plus fallbacks must be capped at three models.'
+  );
 
   assert.deepEqual(
     buildElaWamyOpenRouterModelFallbacks('openrouter/free', [
