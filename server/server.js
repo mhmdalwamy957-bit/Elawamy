@@ -4696,7 +4696,10 @@ app.get(
 async function sendElaWamyAiTeamPush({ title, body, url = 'https://elawamy-8d7e9.web.app/ai-team-admin', tag = 'elawamy-ai-team', recipientUid = '', category = 'taskUpdates' } = {}) {
   try {
     const db = admin.firestore();
-    const snapshot = await db.collection('aiTeamPushTokens').limit(400).get();
+    const tokenCollection = db.collection('aiTeamPushTokens');
+    const snapshot = recipientUid
+      ? await tokenCollection.where('uid', '==', String(recipientUid)).limit(50).get()
+      : await tokenCollection.limit(400).get();
     let tokenDocs = snapshot.docs.filter(doc => {
       const data = doc.data() || {};
       return data.enabled === true && typeof data.token === 'string' && data.token.length >= 100 &&
@@ -4962,6 +4965,35 @@ app.post(
   }
 );
 
+app.get(
+  '/api/ai/team/notifications/status',
+  requireFirebaseUser,
+  rateLimit({ name: 'ai-team-push-status', maxRequests: 20, windowMs: 60_000 }),
+  async (req, res) => {
+    if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
+    try {
+      const db = admin.firestore();
+      const [tokensSnap, settingsSnap] = await Promise.all([
+        db.collection('aiTeamPushTokens').where('uid', '==', req.user.uid).limit(50).get(),
+        db.collection('aiTeamAdminSettings').doc(req.user.uid).get()
+      ]);
+      const devices = tokensSnap.docs.filter(doc => {
+        const data = doc.data() || {};
+        return data.enabled === true && typeof data.token === 'string' && data.token.length >= 100;
+      });
+      const settings = settingsSnap.exists ? settingsSnap.data() || {} : {};
+      return res.json({
+        ok: true,
+        registeredDevices: devices.length,
+        notifications: normalizeElaWamyAiTeamSettings({ notifications: settings.notifications }).notifications
+      });
+    } catch (error) {
+      console.warn('ELAWAMY AI TEAM PUSH STATUS ERROR:', error?.message || error);
+      return res.status(503).json({ error: 'AI_TEAM_PUSH_STATUS_UNAVAILABLE', message: 'تعذر فحص اشتراك إشعارات الهاتف الآن.' });
+    }
+  }
+);
+
 app.post(
   '/api/ai/team/notifications/test',
   requireFirebaseUser,
@@ -5000,7 +5032,95 @@ app.post(
   }
 );
 
-// A signed GitHub Actions schedule creates a proposal card only. No code is changed here.
+app.post(
+  '/api/ai/team/proposals/run-now',
+  requireFirebaseUser,
+  rateLimit({ name: 'ai-team-proposal-run-now', maxRequests: 1, windowMs: 5 * 60_000 }),
+  async (req, res) => {
+    if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
+    const token = String(process.env.GITHUB_TOKEN || '').trim();
+    const repository = String(process.env.GITHUB_REPOSITORY || 'mhmdalwamy957-bit/Elawamy').trim();
+    const baseBranch = 'main';
+    if (!token || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+      return res.status(503).json({
+        error: 'AI_TEAM_GITHUB_ACTIONS_NOT_CONFIGURED',
+        message: 'تشغيل الاقتراح الآن يحتاج GITHUB_TOKEN واسم المستودع الصحيح في إعدادات الخادم.'
+      });
+    }
+
+    const db = admin.firestore();
+    const dayKey = getElaWamyCairoDateKey();
+    const runRef = db.collection('aiTeamProposalRuns').doc(dayKey + '__manual');
+    let queued = false;
+    let existingStatus = '';
+    try {
+      await db.runTransaction(async tx => {
+        const snap = await tx.get(runRef);
+        const run = snap.exists ? snap.data() || {} : {};
+        existingStatus = String(run.status || '');
+        if (snap.exists && existingStatus !== 'failed') return;
+        queued = true;
+        tx.set(runRef, {
+          status: 'queued',
+          source: 'github_actions',
+          manual: true,
+          slot: 'manual',
+          dayKey,
+          requestedBy: req.user.uid,
+          queuedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+      });
+      if (!queued) {
+        const message = existingStatus === 'skipped_pending_proposal'
+          ? 'يوجد اقتراح سابق ينتظر قرارك بالفعل. افتح قائمة المهام ووافق عليه أو ارفضه.'
+          : ['created', 'no_proposal'].includes(existingStatus)
+            ? 'تم تنفيذ مراجعة الاقتراح اليدوية اليوم بالفعل.'
+            : 'تم إرسال مراجعة يدوية بالفعل أو أنها قيد التشغيل.';
+        return res.status(409).json({ error: 'AI_TEAM_MANUAL_PROPOSAL_ALREADY_USED', status: existingStatus, message });
+      }
+
+      const response = await fetch(
+        'https://api.github.com/repos/' + repository + '/actions/workflows/ai-team-proactive-proposals.yml/dispatches',
+        {
+          method: 'POST',
+          headers: {
+            'Accept': 'application/vnd.github+json',
+            'Authorization': 'Bearer ' + token,
+            'X-GitHub-Api-Version': '2022-11-28',
+            'User-Agent': 'Elawamy-AI-Team'
+          },
+          body: JSON.stringify({ ref: baseBranch, inputs: { slot: 'manual' } }),
+          signal: AbortSignal.timeout(12_000)
+        }
+      );
+      if (response.status !== 204) {
+        const details = (await response.text().catch(() => '')).slice(0, 300);
+        throw new Error('GitHub Actions dispatch returned HTTP ' + response.status + (details ? ': ' + details : ''));
+      }
+      return res.status(202).json({
+        ok: true,
+        queued: true,
+        message: 'تم إرسال طلب المراجعة إلى GitHub Actions. بعد اكتمالها اضغط تحديث المهام لرؤية النتيجة.'
+      });
+    } catch (error) {
+      console.error('ELAWAMY AI TEAM MANUAL PROPOSAL DISPATCH ERROR:', error?.message || error);
+      try {
+        await runRef.set({
+          status: 'failed',
+          error: String(error?.message || 'Manual proposal dispatch failed').slice(0, 240),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+      } catch {}
+      return res.status(503).json({
+        error: 'AI_TEAM_PROPOSAL_DISPATCH_FAILED',
+        message: 'تعذر إرسال المراجعة إلى GitHub Actions. تأكد من أن GITHUB_TOKEN في Vercel يملك صلاحية تشغيل Workflows.'
+      });
+    }
+  }
+);
+
+// A signed GitHub Actions schedule or admin request creates a proposal card only. No code is changed here.
 app.post('/api/ai/team/proposals/generate', async (req, res) => {
   const secret = String(process.env.AI_TEAM_PUBLISH_HMAC_SECRET || '');
   const timestamp = String(req.get('x-elawamy-proposal-timestamp') || '');
@@ -5019,25 +5139,26 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
   try {
     const schedulerSnap = await db.collection('aiTeamSettings').doc('scheduler').get();
     const schedulerSettings = normalizeElaWamyAiTeamSettings(schedulerSnap.exists ? schedulerSnap.data() : {});
-    const slot = Number(body.slot);
-    if (!Number.isInteger(slot) || slot < 0 || slot > 3) {
+    const manualRun = body.manual === true && String(body.slot || '') === 'manual';
+    const slot = manualRun ? 'manual' : Number(body.slot);
+    if (!manualRun && (!Number.isInteger(slot) || slot < 0 || slot > 3)) {
       return res.status(400).json({ error: 'INVALID_AI_TEAM_PROPOSAL_SLOT' });
     }
-    if (!getElaWamyEnabledProposalSlots(schedulerSettings.frequencyPerDay).includes(slot)) {
+    if (!manualRun && !getElaWamyEnabledProposalSlots(schedulerSettings.frequencyPerDay).includes(slot)) {
       return res.json({ ok: true, created: false, skipped: true, reason: 'slot_not_enabled', frequencyPerDay: schedulerSettings.frequencyPerDay });
     }
     const dayKey = getElaWamyCairoDateKey();
-    runRef = db.collection('aiTeamProposalRuns').doc(dayKey + '__slot-' + slot);
+    runRef = db.collection('aiTeamProposalRuns').doc(manualRun ? dayKey + '__manual' : dayKey + '__slot-' + slot);
     let reserved = false;
     let existingRunStatus = '';
     await db.runTransaction(async tx => {
       const runSnap = await tx.get(runRef);
       const run = runSnap.exists ? (runSnap.data() || {}) : {};
       existingRunStatus = String(run.status || '');
-      if (runSnap.exists && existingRunStatus !== 'failed') return;
+      if (runSnap.exists && !['failed', 'queued'].includes(existingRunStatus)) return;
       reserved = true;
       tx.set(runRef, {
-        status: 'generating', nonce, source: 'github_actions', slot, dayKey,
+        status: 'generating', nonce, source: 'github_actions', slot, manual: manualRun, dayKey,
         startedAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
       }, { merge: true });
