@@ -771,8 +771,8 @@ async function enableTeamPushNotifications({ askPermission = false, sendTest = f
   }
 
   if (sendTest) {
-    await apiRequest('/api/ai/team/notifications/test', { method: 'POST', body: JSON.stringify({}) });
-    notificationStatus.textContent = 'تم ربط هذا الجهاز وإرسال إشعار تجريبي. ستصل تنبيهات الفريق خارج الموقع عند الموافقة على إشعارات النظام.';
+    const testResult = await apiRequest('/api/ai/team/notifications/test', { method: 'POST', body: JSON.stringify({}) });
+    notificationStatus.textContent = 'استلم Firebase طلب الإشعار التجريبي (' + Number(testResult.sent || 0) + ' جهاز). لو لم يظهر في شريط الهاتف، فالإرسال قُبل من Firebase لكن أندرويد لم يعرضه بعد.';
   } else {
     notificationStatus.textContent = 'تم تجديد اشتراك إشعارات هذا الجهاز.';
   }
@@ -806,16 +806,28 @@ onAuthStateChanged(auth, async user => {
       const github = await apiRequest('/api/ai/team/github/status');
       githubStatus.textContent = 'GitHub متصل: ' + github.repository + ' · الفرع الأساسي: ' + github.baseBranch + ' · ' + github.totalFiles + ' ملفًا في المستودع';
       const providers = github.aiProviders || {};
-      canRunTeam = providers.dualReviewReady === true;
       fcmVapidKey = String(github.fcmVapidKey || '');
+      const freeQuota = github.openRouterQuota?.freeModelDailyRequests;
+      const hasFreeQuota = !github.openRouterQuota?.available || !freeQuota || Number(freeQuota.remaining) > 0;
+      canRunTeam = providers.dualReviewReady === true && hasFreeQuota;
+      const freeQuotaLabel = github.openRouterQuota?.available && freeQuota
+        ? ' · حصة OpenRouter المجانية اليوم: ' + Number(freeQuota.remaining) + ' متبقية من ' + Number(freeQuota.limit)
+        : '';
       providerStatus.textContent = 'Gemini: ' + (providers.geminiConfigured ? 'جاهز' : 'غير مضبوط') +
         ' · OpenRouter: ' + (providers.openRouterConfigured ? 'جاهز' : 'غير مضبوط') +
         ' · النموذج: ' + (providers.openRouterModel || 'openrouter/free') +
-        ' · المراجعة المتبادلة: ' + (canRunTeam ? 'جاهزة' : 'متوقفة حتى ضبط المفتاحين والنموذج المجاني');
+        ' · المراجعة المتبادلة: ' + (canRunTeam ? 'جاهزة' : 'متوقفة حتى ضبط المفتاحين والنموذج المجاني') +
+        freeQuotaLabel;
       taskInput.disabled = !canRunTeam;
       runButton.disabled = !canRunTeam;
-      if (!canRunTeam) newResult.textContent = 'أضف OPENROUTER_API_KEY في Vercel Production واضبط GEMINI_API_KEY؛ لا يسمح النظام بتشغيل مراجعة Gemini وحدها.';
-      if (!fcmVapidKey) notificationStatus.textContent = 'إشعارات النظام تحتاج مفتاح Web Push العام من Firebase Cloud Messaging. جرّب التفعيل؛ إذا رفض Chrome الاشتراك، يلزم إعداد VAPID في Firebase.';
+      if (providers.dualReviewReady && !hasFreeQuota) {
+        newResult.textContent = 'انتهت الحصة اليومية المجانية لـ OpenRouter. ستتجدد تلقائيًا بعد إعادة تعيين عداد OpenRouter؛ لم يتم تشغيل مراجعة أحادية أو نموذج مدفوع.';
+      } else if (!canRunTeam) {
+        newResult.textContent = 'أضف OPENROUTER_API_KEY في Vercel Production واضبط GEMINI_API_KEY؛ لا يسمح النظام بتشغيل مراجعة Gemini وحدها.';
+      }
+      if (!fcmVapidKey && 'Notification' in window && Notification.permission === 'granted') {
+        notificationStatus.textContent = 'إذن إشعارات Chrome مسموح. يستخدم Firebase مفتاح Web Push الافتراضي للمشروع ما لم تضبط مفتاحًا عامًا مخصصًا.';
+      }
     } catch (githubError) {
       githubStatus.textContent = githubError.message || 'تعذر الاتصال بمستودع GitHub. راجع GITHUB_TOKEN وصلاحيات المستودع.';
       canRunTeam = false;
