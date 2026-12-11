@@ -5,8 +5,8 @@ const DEFAULT_FREE_FALLBACK_MODELS = Object.freeze([
 
 const FREE_MODEL_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+:free$/;
 
-export function buildElaWamyOpenRouterModelFallbacks(primaryModel = 'openrouter/free', configuredModels) {
-  const primary = String(primaryModel || 'openrouter/free').trim();
+export function buildElaWamyOpenRouterModelFallbacks(primaryModel = 'meta/muse-ember-1.1:free', configuredModels) {
+  const primary = String(primaryModel || 'meta/muse-ember-1.1:free').trim();
   if (primary !== 'openrouter/free' && !FREE_MODEL_PATTERN.test(primary)) {
     throw new Error('OPENROUTER_REVIEW_MODEL must be openrouter/free or a :free model ID');
   }
