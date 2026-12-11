@@ -4179,6 +4179,7 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900 }) {
           { role: 'user', content: prompt }
         ],
         max_tokens: maxTokens,
+        reasoning: { effort: 'low' },
         temperature: 0.15,
         provider: { data_collection: 'deny', zdr: true }
       }),
@@ -4204,13 +4205,31 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900 }) {
       error.retryAfter = String(response.headers.get('retry-after') || '');
       throw error;
     }
-    const responseContent = data?.choices?.[0]?.message?.content;
+    const choice = data?.choices?.[0] || {};
+    const message = choice.message || {};
+    if (data?.error || choice.error || choice.finish_reason === 'error') {
+      const failure = data?.error || choice.error || {};
+      throw new Error('OpenRouter reviewer completed with provider error: ' + String(failure.message || choice.finish_reason || 'unknown').slice(0, 180));
+    }
+    const responseContent = message.content;
     const text = typeof responseContent === 'string'
       ? responseContent.trim()
       : Array.isArray(responseContent)
         ? responseContent.filter(part => part?.type === 'text').map(part => String(part.text || '')).join('\n').trim()
         : '';
-    if (!text) throw new Error('OpenRouter reviewer returned an empty response');
+    if (!text) {
+      const usage = data?.usage || {};
+      const completion = Number(usage.completion_tokens || 0);
+      const reasoning = Number(usage.completion_tokens_details?.reasoning_tokens || 0);
+      const diagnostics = [
+        'model=' + String(data?.model || 'unknown').slice(0, 100),
+        'finish_reason=' + String(choice.finish_reason || 'missing').slice(0, 40),
+        'completion_tokens=' + completion,
+        'reasoning_tokens=' + reasoning,
+        'generation=' + String(response.headers.get('x-generation-id') || data?.id || 'unknown').slice(0, 100)
+      ].join(' | ');
+      throw new Error('OpenRouter reviewer returned an empty response: ' + diagnostics);
+    }
     return text.slice(0, 18_000);
   } finally {
     clearTimeout(timeout);
@@ -5094,7 +5113,7 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
         'المسارات المقروءة: ' + repository.reviewedPaths.join(', '),
         'الاقتراح الأولي من Gemini:\n' + initialProposal
       ].join('\n\n'),
-      maxTokens: 1600
+      maxTokens: 2800
     });
     if (!independentReview) throw new Error('OPENROUTER_PROPOSAL_REVIEW_UNAVAILABLE');
     const proposal = parseElaWamyProactiveProposal(independentReview, repository.reviewedPaths);
