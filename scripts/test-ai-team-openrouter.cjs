@@ -12,8 +12,8 @@ const assert = require('node:assert/strict');
   assert.ok(defaults.length >= 2);
   assert.ok(defaults.every(model => model.endsWith(':free')));
 
-  const chain = buildElaWamyOpenRouterModelFallbacks('openrouter/free');
-  assert.equal(chain[0], 'openrouter/free');
+  const chain = buildElaWamyOpenRouterModelFallbacks();
+  assert.equal(chain[0], 'meta/muse-ember-1.1:free');
   assert.equal(chain.length, 3, 'OpenRouter accepts no more than three total model entries.');
   assert.ok(chain.length > 1);
   assert.ok(chain.slice(1).every(model => model.endsWith(':free')));
@@ -37,6 +37,12 @@ const assert = require('node:assert/strict');
       'google/gemma-4-31b-it:free'
     ]),
     ['openrouter/free', 'google/gemma-4-31b-it:free']
+  );
+
+  assert.equal(
+    buildElaWamyOpenRouterModelFallbacks()[0],
+    'meta/muse-ember-1.1:free',
+    'The default primary model must be the specifically selected free model, not the random free router.'
   );
 
   assert.throws(

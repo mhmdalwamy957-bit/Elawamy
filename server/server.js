@@ -4154,7 +4154,7 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900 }) {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) return null;
 
-  const model = String(process.env.OPENROUTER_REVIEW_MODEL || 'openrouter/free').trim();
+  const model = String(process.env.OPENROUTER_REVIEW_MODEL || 'meta/muse-ember-1.1:free').trim();
   const fallbackModels = buildElaWamyOpenRouterModelFallbacks(
     model,
     process.env.OPENROUTER_FREE_FALLBACK_MODELS
@@ -4830,7 +4830,7 @@ app.get(
         getElaWamyGitHubConnectionStatus(),
         getElaWamyOpenRouterFreeQuota()
       ]);
-      const openRouterModel = String(process.env.OPENROUTER_REVIEW_MODEL || 'openrouter/free').trim();
+      const openRouterModel = String(process.env.OPENROUTER_REVIEW_MODEL || 'meta/muse-ember-1.1:free').trim();
       const openRouterModelAllowed = openRouterModel === 'openrouter/free' || openRouterModel.endsWith(':free');
       const aiProviders = {
         geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
@@ -5065,7 +5065,7 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     const apiKey = process.env.GEMINI_API_KEY;
     const openRouterKey = process.env.OPENROUTER_API_KEY;
     if (!apiKey || !openRouterKey) throw new Error('DUAL_AI_PROVIDERS_NOT_CONFIGURED');
-    const openRouterModel = String(process.env.OPENROUTER_REVIEW_MODEL || 'openrouter/free').trim();
+    const openRouterModel = String(process.env.OPENROUTER_REVIEW_MODEL || 'meta/muse-ember-1.1:free').trim();
     if (openRouterModel !== 'openrouter/free' && !openRouterModel.endsWith(':free')) throw new Error('INVALID_FREE_OPENROUTER_MODEL');
     const openRouterQuota = await getElaWamyOpenRouterFreeQuota();
     if (openRouterQuota.available && openRouterQuota.freeModelDailyRequests.remaining < 1) {
@@ -5200,7 +5200,7 @@ app.post(
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) return res.status(503).json({ error: 'AI_NOT_CONFIGURED', message: 'مفتاح Gemini غير مضبوط على الخادم.' });
       if (!process.env.OPENROUTER_API_KEY) return res.status(503).json({ error: 'OPENROUTER_NOT_CONFIGURED', message: 'أضف OPENROUTER_API_KEY في Vercel لتشغيل مراجعة OpenRouter بجانب Gemini.' });
-      const openRouterModel = String(process.env.OPENROUTER_REVIEW_MODEL || 'openrouter/free').trim();
+      const openRouterModel = String(process.env.OPENROUTER_REVIEW_MODEL || 'meta/muse-ember-1.1:free').trim();
       if (openRouterModel !== 'openrouter/free' && !openRouterModel.endsWith(':free')) return res.status(500).json({ error: 'INVALID_OPENROUTER_MODEL', message: 'يجب اختيار نموذج مجاني عبر openrouter/free أو لاحقة :free.' });
       const model = String(process.env.GEMINI_MODEL || 'gemini-3.8-flash').trim();
       if (!/^[a-zA-Z0-9._-]{3,100}$/.test(model)) {
