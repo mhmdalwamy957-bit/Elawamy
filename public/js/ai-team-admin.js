@@ -22,6 +22,8 @@ const tasksLastUpdated = document.getElementById('teamTasksLastUpdated');
 const proposalFrequencySelect = document.getElementById('teamProposalFrequency');
 const settingsSaveButton = document.getElementById('teamSettingsSave');
 const settingsStatus = document.getElementById('teamSettingsStatus');
+const proposalNowButton = document.getElementById('teamProposalRunNow');
+const proposalNowStatus = document.getElementById('teamProposalNowStatus');
 const notificationPreferenceInputs = {
   proposals: document.getElementById('teamNotifyProposals'),
   taskUpdates: document.getElementById('teamNotifyTaskUpdates'),
@@ -679,6 +681,21 @@ form.addEventListener('submit', async event => {
 });
 
 refreshButton.addEventListener('click', () => loadTasks());
+proposalNowButton?.addEventListener('click', async () => {
+  proposalNowButton.disabled = true;
+  proposalNowStatus.textContent = 'جارٍ إرسال طلب مراجعة فورية للفريق…';
+  try {
+    const result = await apiRequest('/api/ai/team/proposals/run-now', {
+      method: 'POST',
+      body: JSON.stringify({})
+    });
+    proposalNowStatus.textContent = result.message || 'تم إرسال طلب المراجعة. حدّث المهام بعد اكتمال التشغيل.';
+  } catch (error) {
+    proposalNowStatus.textContent = error.message || 'تعذر تشغيل اقتراح جديد الآن.';
+  } finally {
+    proposalNowButton.disabled = false;
+  }
+});
 settingsSaveButton?.addEventListener('click', async () => {
   settingsSaveButton.disabled = true;
   settingsStatus.textContent = 'جارٍ حفظ عدد المرات واختيارات الإشعارات…';
@@ -731,9 +748,32 @@ function readAiTeamSettingsForm() {
   };
 }
 
+async function refreshTeamNotificationDiagnostics() {
+  const permission = 'Notification' in window ? Notification.permission : 'unsupported';
+  let registeredDevices = null;
+  try {
+    const status = await apiRequest('/api/ai/team/notifications/status');
+    registeredDevices = Number(status.registeredDevices || 0);
+  } catch {}
+  if (permission === 'denied') {
+    notificationStatus.textContent = 'إشعارات Chrome محظورة لهذا الموقع. افتح إعدادات Chrome في أندرويد > إعدادات المواقع > الإشعارات > elawamy-8d7e9.web.app، ثم اختر سماح، وبعدها ارجع واضغط «تجديد ربط إشعارات الهاتف».';
+  } else if (permission === 'default') {
+    notificationStatus.textContent = 'لم تمنح الموقع إذن الإشعارات بعد. اضغط «تفعيل إشعارات الهاتف وإرسال تجربة» واسمح بالطلب الذي يظهر من Chrome.';
+  } else if (permission === 'unsupported') {
+    notificationStatus.textContent = 'المتصفح الحالي لا يوفر واجهة إشعارات النظام. افتح لوحة الفريق في Chrome على HTTPS.';
+  } else if (registeredDevices === 0) {
+    notificationStatus.textContent = 'إذن Chrome مسموح، لكن Firebase لا يجد اشتراكًا مسجلًا لهذا الحساب على جهازك. اضغط «تجديد ربط إشعارات الهاتف» لإعادة التسجيل وإرسال تجربة.';
+  } else {
+    notificationStatus.textContent = 'إذن Chrome مسموح وFirebase يجد ' + registeredDevices + ' جهازًا مسجلًا لهذا الحساب. استخدم زر التجربة للتأكد من عرض أندرويد للإشعار.';
+  }
+}
+
 async function enableTeamPushNotifications({ askPermission = false, sendTest = false } = {}) {
   if (!('Notification' in window) || !('serviceWorker' in navigator) || !window.isSecureContext) {
     throw new Error('هذا المتصفح أو الاتصال لا يدعم إشعارات الهاتف الآمنة. افتح الموقع عبر HTTPS في Chrome.');
+  }
+  if (askPermission && Notification.permission === 'denied') {
+    throw new Error('Chrome حظر إذن الإشعارات لهذا الموقع. افتح Chrome > إعدادات المواقع > الإشعارات > elawamy-8d7e9.web.app واختر سماح، ثم ارجع واضغط زر تفعيل الإشعارات.');
   }
   if (askPermission && Notification.permission !== 'granted') {
     const permission = await Notification.requestPermission();
@@ -773,11 +813,12 @@ async function enableTeamPushNotifications({ askPermission = false, sendTest = f
 
   if (sendTest) {
     const testResult = await apiRequest('/api/ai/team/notifications/test', { method: 'POST', body: JSON.stringify({}) });
-    notificationStatus.textContent = 'استلم Firebase طلب الإشعار التجريبي (' + Number(testResult.sent || 0) + ' جهاز). لو لم يظهر في شريط الهاتف، فالإرسال قُبل من Firebase لكن أندرويد لم يعرضه بعد.';
+    notificationStatus.textContent = 'قبل Firebase طلب الإشعار التجريبي إلى ' + Number(testResult.sent || 0) + ' جهاز. لو لم يظهر في شريط الهاتف، راجع إشعارات Chrome وأندرويد ووضع عدم الإزعاج.';
   } else {
     notificationStatus.textContent = 'تم تجديد اشتراك إشعارات هذا الجهاز.';
   }
   notifyEnableButton.textContent = 'تجديد ربط إشعارات الهاتف';
+  await refreshTeamNotificationDiagnostics();
   return true;
 }
 
@@ -838,6 +879,7 @@ onAuthStateChanged(auth, async user => {
     }
 
     refreshButton.disabled = false;
+    await refreshTeamNotificationDiagnostics();
     trackTeamNotifications(initialTasks.tasks);
     renderTaskCards(initialTasks.tasks);
 
