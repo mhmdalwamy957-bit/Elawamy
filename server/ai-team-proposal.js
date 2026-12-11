@@ -67,7 +67,11 @@ export function parseElaWamyProactiveProposal(raw, reviewedPaths = []) {
   }
 
   const title = cleanText(parsed.title, 140);
-  const problem = cleanText(parsed.problem, 1_000);
+  const proposalType = ['new_feature', 'enhancement', 'experience', 'bugfix'].includes(String(parsed.proposalType || '').toLowerCase())
+    ? String(parsed.proposalType).toLowerCase()
+    : 'enhancement';
+  const opportunity = cleanText(parsed.opportunity ?? parsed.problem, 1_000);
+  const problem = opportunity;
   const benefit = cleanText(parsed.benefit, 900);
   const riskLevel = String(parsed.riskLevel || '').toLowerCase();
   const reviewed = new Set((Array.isArray(reviewedPaths) ? reviewedPaths : []).map(path => String(path)));
@@ -89,14 +93,16 @@ export function parseElaWamyProactiveProposal(raw, reviewedPaths = []) {
   const acceptanceCriteria = cleanStringArray(parsed.acceptanceCriteria, 6, 300);
   const testPlan = cleanStringArray(parsed.testPlan, 6, 300);
 
-  if (title.length < 8 || problem.length < 30 || benefit.length < 20) throw new Error('AI_TEAM_PROPOSAL_INCOMPLETE');
+  if (title.length < 8 || opportunity.length < 30 || benefit.length < 20) throw new Error('AI_TEAM_PROPOSAL_INCOMPLETE');
   if (!['low', 'medium'].includes(riskLevel)) throw new Error('AI_TEAM_PROPOSAL_RISK_TOO_HIGH');
   if (files.length < 1 || evidence.length < 1) throw new Error('AI_TEAM_PROPOSAL_NO_VERIFIED_FILES');
   if (steps.length < 2 || acceptanceCriteria.length < 2 || testPlan.length < 1) throw new Error('AI_TEAM_PROPOSAL_PLAN_INCOMPLETE');
 
   return {
     recommendationAvailable: true,
+    proposalType,
     title,
+    opportunity,
     problem,
     benefit,
     riskLevel,
@@ -110,10 +116,17 @@ export function parseElaWamyProactiveProposal(raw, reviewedPaths = []) {
 
 export function buildElaWamyProactiveProposalTask(proposal) {
   return [
-    'مقترح تلقائي من فريق العوامي: ' + proposal.title,
+    'مقترح تطوير تلقائي من فريق العوامي: ' + proposal.title,
     '',
-    'المشكلة التي رصدها الفريق:',
-    proposal.problem,
+    'نوع المقترح: ' + ({
+      new_feature: 'ميزة جديدة',
+      enhancement: 'تطوير ميزة موجودة',
+      experience: 'تحسين تجربة الاستخدام',
+      bugfix: 'إصلاح مشكلة'
+    }[proposal.proposalType || 'enhancement']),
+    '',
+    'فرصة التطوير أو السياق الحالي (لا يشترط وجود عطل):',
+    proposal.opportunity || proposal.problem,
     '',
     'الفائدة المتوقعة:',
     proposal.benefit,
@@ -135,8 +148,14 @@ export function buildElaWamyProactiveProposalReport(proposal, repository) {
     '## ملخص ما يقترحه الفريق',
     proposal.title,
     '',
-    '## المشكلة والدليل',
-    proposal.problem,
+    '## فرصة التطوير والدليل',
+    'نوع المقترح: ' + ({
+      new_feature: 'ميزة جديدة',
+      enhancement: 'تطوير ميزة موجودة',
+      experience: 'تحسين تجربة الاستخدام',
+      bugfix: 'إصلاح مشكلة'
+    }[proposal.proposalType || 'enhancement']),
+    proposal.opportunity || proposal.problem,
     ...proposal.evidence.map(item => '- ' + item.path + ': ' + item.detail),
     '',
     '## الفائدة المتوقعة',

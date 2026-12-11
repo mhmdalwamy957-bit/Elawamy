@@ -41,6 +41,26 @@ assert.equal(proposal.files.includes('.env'), false);
 assert.deepEqual(proposal.files, ['public/js/ai-team-admin.js', 'public/js/app.js']);
 assert.equal(proposal.steps.length, 3);
 
+const featureOnlyProposal = parseElaWamyProactiveProposal(JSON.stringify({
+  recommendationAvailable: true,
+  proposalType: 'new_feature',
+  title: 'إضافة قائمة المفضلة المجمعة للخدمات',
+  opportunity: 'يمكن توسيع رحلة اكتشاف الخدمات بإتاحة تجميع الخدمات التي يحفظها المستخدم في قائمة يرجع إليها لاحقًا، اعتمادًا على واجهات المفضلة الموجودة بالفعل.',
+  benefit: 'تسهّل على المستخدم مقارنة الخدمات والعودة إليها دون البحث عنها من جديد.',
+  riskLevel: 'low',
+  files: ['public/js/app.js', 'public/js/ai-team-admin.js'],
+  evidence: [
+    { path: 'public/js/app.js', detail: 'يوجد موضع لإدارة تفاعلات المستخدم في الواجهة.' },
+    { path: 'public/js/ai-team-admin.js', detail: 'توجد بنية واجهة يمكن مراجعتها لاتباع نمط عرض القوائم.' }
+  ],
+  steps: ['مراجعة آلية المفضلة الحالية في الواجهة.', 'إضافة عرض قائمة منظمة للخدمات المحفوظة.', 'إتاحة فتح الخدمة من القائمة.'],
+  acceptanceCriteria: ['تظهر الخدمات المحفوظة للمستخدم الصحيح فقط.', 'لا تتغير صلاحيات قراءة أو كتابة البيانات.'],
+  testPlan: ['اختبار إضافة وإزالة خدمة من المفضلة.', 'فحص العرض على الهاتف.']
+}), reviewedPaths);
+assert.equal(featureOnlyProposal.proposalType, 'new_feature');
+assert.match(featureOnlyProposal.opportunity, /يمكن توسيع رحلة/);
+assert.equal(featureOnlyProposal.recommendationAvailable, true);
+
 const filteredProposal = parseElaWamyProactiveProposal(JSON.stringify({
   recommendationAvailable: true,
   title: 'تحسين إعدادات عرض لوحة الأدمن',
@@ -65,6 +85,8 @@ const report = buildElaWamyProactiveProposalReport(proposal, {
   reviewedFiles: 3, totalFiles: 77
 });
 assert.match(task, /بعد موافقة الأدمن فقط/);
+assert.match(task, /فرصة التطوير أو السياق الحالي/);
+assert.match(report, /فرصة التطوير والدليل/);
 assert.match(report, /لم يتم تعديل أي ملف/);
 assert.match(report, /الدمج والنشر يحتاجان موافقة نهائية منفصلة/);
 
