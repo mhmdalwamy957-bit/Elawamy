@@ -806,9 +806,10 @@ onAuthStateChanged(auth, async user => {
       const github = await apiRequest('/api/ai/team/github/status');
       githubStatus.textContent = 'GitHub متصل: ' + github.repository + ' · الفرع الأساسي: ' + github.baseBranch + ' · ' + github.totalFiles + ' ملفًا في المستودع';
       const providers = github.aiProviders || {};
-      canRunTeam = providers.dualReviewReady === true;
       fcmVapidKey = String(github.fcmVapidKey || '');
       const freeQuota = github.openRouterQuota?.freeModelDailyRequests;
+      const hasFreeQuota = !github.openRouterQuota?.available || !freeQuota || Number(freeQuota.remaining) > 0;
+      canRunTeam = providers.dualReviewReady === true && hasFreeQuota;
       const freeQuotaLabel = github.openRouterQuota?.available && freeQuota
         ? ' · حصة OpenRouter المجانية اليوم: ' + Number(freeQuota.remaining) + ' متبقية من ' + Number(freeQuota.limit)
         : '';
@@ -819,8 +820,12 @@ onAuthStateChanged(auth, async user => {
         freeQuotaLabel;
       taskInput.disabled = !canRunTeam;
       runButton.disabled = !canRunTeam;
-      if (!canRunTeam) newResult.textContent = 'أضف OPENROUTER_API_KEY في Vercel Production واضبط GEMINI_API_KEY؛ لا يسمح النظام بتشغيل مراجعة Gemini وحدها.';
-      if (!fcmVapidKey && Notification.permission === 'granted') {
+      if (providers.dualReviewReady && !hasFreeQuota) {
+        newResult.textContent = 'انتهت الحصة اليومية المجانية لـ OpenRouter. ستتجدد تلقائيًا بعد إعادة تعيين عداد OpenRouter؛ لم يتم تشغيل مراجعة أحادية أو نموذج مدفوع.';
+      } else if (!canRunTeam) {
+        newResult.textContent = 'أضف OPENROUTER_API_KEY في Vercel Production واضبط GEMINI_API_KEY؛ لا يسمح النظام بتشغيل مراجعة Gemini وحدها.';
+      }
+      if (!fcmVapidKey && 'Notification' in window && Notification.permission === 'granted') {
         notificationStatus.textContent = 'إذن إشعارات Chrome مسموح. يستخدم Firebase مفتاح Web Push الافتراضي للمشروع ما لم تضبط مفتاحًا عامًا مخصصًا.';
       }
     } catch (githubError) {
