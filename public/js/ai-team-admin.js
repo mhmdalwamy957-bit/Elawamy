@@ -745,7 +745,8 @@ async function enableTeamPushNotifications({ askPermission = false, sendTest = f
   if (!(await messagingSdk.isSupported())) {
     throw new Error('خدمات Push غير مدعومة على هذا المتصفح أو الجهاز.');
   }
-  const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' });
+  const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/', updateViaCache: 'none' });
+  try { await registration.update(); } catch {}
   await navigator.serviceWorker.ready;
   messagingInstance = messagingSdk.getMessaging(app);
 
