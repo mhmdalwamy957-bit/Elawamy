@@ -5048,6 +5048,10 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     if (!apiKey || !openRouterKey) throw new Error('DUAL_AI_PROVIDERS_NOT_CONFIGURED');
     const openRouterModel = String(process.env.OPENROUTER_REVIEW_MODEL || 'openrouter/free').trim();
     if (openRouterModel !== 'openrouter/free' && !openRouterModel.endsWith(':free')) throw new Error('INVALID_FREE_OPENROUTER_MODEL');
+    const openRouterQuota = await getElaWamyOpenRouterFreeQuota();
+    if (openRouterQuota.available && openRouterQuota.freeModelDailyRequests.remaining < 1) {
+      throw new Error('OPENROUTER_FREE_DAILY_QUOTA_EXHAUSTED');
+    }
     const model = String(process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
     if (!/^[a-zA-Z0-9._-]{3,100}$/.test(model)) throw new Error('INVALID_GEMINI_MODEL');
 
