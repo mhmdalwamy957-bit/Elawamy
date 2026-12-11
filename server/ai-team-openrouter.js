@@ -1,6 +1,5 @@
 const DEFAULT_FREE_FALLBACK_MODELS = Object.freeze([
   'nvidia/nemotron-3.5-lightning:free',
-  'nvidia/nemotron-3-ultra-550b-a55b:free',
   'google/gemma-4-31b-it:free'
 ]);
 
@@ -28,7 +27,7 @@ export function buildElaWamyOpenRouterModelFallbacks(primaryModel = 'openrouter/
     }
   }
 
-  return [...new Set([primary, ...fallbacks])].slice(0, 5);
+  return [...new Set([primary, ...fallbacks])].slice(0, 3);
 }
 
 export function getElaWamyOpenRouterFreeFallbackDefaults() {
