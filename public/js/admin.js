@@ -803,11 +803,49 @@ async function loadUsers() {
   }
 }
 
+window.copyOrderDetailsText = async function(encodedData) {
+  try {
+    const text = decodeURIComponent(encodedData);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    }
+    const notice = document.createElement('div');
+    notice.className = 'admin-toast';
+    notice.textContent = '✅ تم نسخ تفاصيل الطلب بنجاح';
+    Object.assign(notice.style, { position: 'fixed', bottom: '20px', left: '50%', transform: 'translateX(-50%)', background: '#102b46', color: '#fff', padding: '10px 18px', borderRadius: '8px', zIndex: '9999', boxShadow: '0 4px 12px rgba(0,0,0,0.15)', fontSize: '14px' });
+    document.body.appendChild(notice);
+    setTimeout(() => notice.remove(), 2500);
+  } catch (err) {
+    console.error('COPY ORDER ERROR:', err);
+    alert('تعذر النسخ إلى الحافظة.');
+  }
+};
+
 async function loadOrdersAdmin() {
   if (!ordersList) return;
   ordersList.innerHTML = '<p class="muted">جاري تحميل الطلبات...</p>';
-  try { const snap=await getDocs(query(collection(db,'orders'),orderBy('createdAt','desc'))); const items=snap.docs.map(d=>({id:d.id,...d.data()})).slice(0,200); ordersList.innerHTML=items.length?items.map(o=>`<article class="card" style="padding:16px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center"><div><strong>${esc(o.serviceName||'طلب')}</strong><div class="muted">${esc(o.userId||'-')} ← ${esc(o.sellerId||'-')}</div><div class="muted">${money(o.totalPrice??o.price)} ج.م · ${esc(o.status||'-')} · الدفع: ${esc(o.paymentStatus||'-')}</div></div><a class="btn small" href="/orders?order=${encodeURIComponent(o.id)}">فتح</a></div></article>`).join(''):'<div class="empty">لا توجد طلبات.</div>'; }
-  catch(error){ console.error('ADMIN ORDERS ERROR:',error); ordersList.innerHTML=`<div class="empty">تعذر تحميل الطلبات.<br>${esc(error.message||error)}</div>`; }
+  try {
+    const snap = await getDocs(query(collection(db, 'orders'), orderBy('createdAt', 'desc')));
+    const items = snap.docs.map(d => ({ id: d.id, ...d.data() })).slice(0, 200);
+    ordersList.innerHTML = items.length ? items.map(o => {
+      const summaryText = `رقم الطلب: ${o.id}\nالخدمة: ${o.serviceName || 'طلب'}\nالمشتري: ${o.userId || '-'}\nالبائع: ${o.sellerId || '-'}\nالمبلغ: ${o.totalPrice ?? o.price ?? 0} ج.م\nالحالة: ${o.status || '-'}\nحالة الدفع: ${o.paymentStatus || '-'}\nالتاريخ: ${dateText(o.createdAt)}`;
+      const encodedSummary = encodeURIComponent(summaryText);
+      return `<article class="card" style="padding:16px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center"><div><strong>${esc(o.serviceName || 'طلب')}</strong><div class="muted">${esc(o.userId || '-')} ← ${esc(o.sellerId || '-')}</div><div class="muted">${money(o.totalPrice ?? o.price)} ج.م · ${esc(o.status || '-')} · الدفع: ${esc(o.paymentStatus || '-')}</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small secondary" type="button" onclick="copyOrderDetailsText('${encodedSummary}')" aria-label="نسخ تفاصيل الطلب">نسخ التفاصيل</button><a class="btn small" href="/orders?order=${encodeURIComponent(o.id)}">فتح</a></div></div></article>`;
+    }).join('') : '<div class="empty">لا توجد طلبات.</div>';
+  } catch (error) {
+    console.error('ADMIN ORDERS ERROR:', error);
+    ordersList.innerHTML = `<div class="empty">تعذر تحميل الطلبات.<br>${esc(error.message || error)}</div>`;
+  }
+}
 }
 
 async function loadOffersAdmin() {
