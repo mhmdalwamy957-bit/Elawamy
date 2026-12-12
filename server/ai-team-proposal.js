@@ -73,6 +73,10 @@ export function parseElaWamyProactiveProposal(raw, reviewedPaths = []) {
   const opportunity = cleanText(parsed.opportunity ?? parsed.problem, 1_000);
   const problem = opportunity;
   const benefit = cleanText(parsed.benefit, 900);
+  const whySelected = cleanText(parsed.whySelected, 900);
+  const alternativesConsidered = cleanStringArray(parsed.alternativesConsidered, 3, 360);
+  const assumptions = cleanStringArray(parsed.assumptions, 4, 300);
+  const tradeoffs = cleanStringArray(parsed.tradeoffs, 4, 300);
   const riskLevel = String(parsed.riskLevel || '').toLowerCase();
   const reviewed = new Set((Array.isArray(reviewedPaths) ? reviewedPaths : []).map(path => String(path)));
   const files = cleanStringArray(parsed.files, 6, 220).filter(path =>
@@ -94,6 +98,9 @@ export function parseElaWamyProactiveProposal(raw, reviewedPaths = []) {
   const testPlan = cleanStringArray(parsed.testPlan, 6, 300);
 
   if (title.length < 8 || opportunity.length < 30 || benefit.length < 20) throw new Error('AI_TEAM_PROPOSAL_INCOMPLETE');
+  if (whySelected.length < 35 || alternativesConsidered.length < 2 || assumptions.length < 1 || tradeoffs.length < 1) {
+    throw new Error('AI_TEAM_PROPOSAL_REASONING_INCOMPLETE');
+  }
   if (!['low', 'medium'].includes(riskLevel)) throw new Error('AI_TEAM_PROPOSAL_RISK_TOO_HIGH');
   if (files.length < 1 || evidence.length < 1) throw new Error('AI_TEAM_PROPOSAL_NO_VERIFIED_FILES');
   if (steps.length < 2 || acceptanceCriteria.length < 2 || testPlan.length < 1) throw new Error('AI_TEAM_PROPOSAL_PLAN_INCOMPLETE');
@@ -105,6 +112,10 @@ export function parseElaWamyProactiveProposal(raw, reviewedPaths = []) {
     opportunity,
     problem,
     benefit,
+    whySelected,
+    alternativesConsidered,
+    assumptions,
+    tradeoffs,
     riskLevel,
     files,
     evidence,
@@ -130,6 +141,18 @@ export function buildElaWamyProactiveProposalTask(proposal) {
     '',
     'الفائدة المتوقعة:',
     proposal.benefit,
+    '',
+    'لماذا اختير هذا الاقتراح:',
+    proposal.whySelected,
+    '',
+    'البدائل التي تمت مقارنتها:',
+    ...proposal.alternativesConsidered.map((item, index) => (index + 1) + '. ' + item),
+    '',
+    'الافتراضات التي تحتاج تحققًا:',
+    ...proposal.assumptions.map(item => '- ' + item),
+    '',
+    'المقايضات والآثار المحتملة:',
+    ...proposal.tradeoffs.map(item => '- ' + item),
     '',
     'خطة التنفيذ بعد موافقة الأدمن فقط:',
     ...proposal.steps.map((step, index) => (index + 1) + '. ' + step),
@@ -160,6 +183,18 @@ export function buildElaWamyProactiveProposalReport(proposal, repository) {
     '',
     '## الفائدة المتوقعة',
     proposal.benefit,
+    '',
+    '## لماذا اختير هذا الاقتراح؟',
+    proposal.whySelected,
+    '',
+    '## البدائل التي تمت مقارنتها',
+    ...proposal.alternativesConsidered.map((item, index) => (index + 1) + '. ' + item),
+    '',
+    '## الافتراضات التي تحتاج تحققًا',
+    ...proposal.assumptions.map(item => '- ' + item),
+    '',
+    '## المقايضات والآثار المحتملة',
+    ...proposal.tradeoffs.map(item => '- ' + item),
     '',
     '## ماذا سينفذ الفريق بالضبط بعد موافقتك؟',
     ...proposal.steps.map((step, index) => (index + 1) + '. ' + step),
