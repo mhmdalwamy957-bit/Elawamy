@@ -389,7 +389,7 @@ export async function createElaWamyGitHubDraftPullRequest({ taskId, task, report
     lastCommitSha: String(existingPullRequest.head?.sha || '')
   };
   if (typeof generateText !== 'function') throw new Error('The AI code generator is not configured');
-  const snapshot = await getElaWamyGitHubRepositorySnapshot({ task, includeContents: true, maxFiles: 22, maxTotalChars: 96_000 });
+  const snapshot = await getElaWamyGitHubRepositorySnapshot({ task, includeContents: true, maxFiles: 16, maxTotalChars: 68_000 });
   const approvedPathSet = Array.isArray(allowedPaths)
     ? new Set(allowedPaths.map(path => String(path || '').trim()).filter(Boolean))
     : null;
