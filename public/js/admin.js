@@ -803,10 +803,27 @@ async function loadUsers() {
   }
 }
 
+async function copyOrderDetailsText(orderText) {
+  try {
+    await navigator.clipboard.writeText(orderText);
+    alert('✅ تم نسخ تفاصيل الطلب إلى الحافظة');
+  } catch (e) {
+    alert('تعذر النسخ: ' + (e?.message || e));
+  }
+}
+window.copyOrderDetailsText = copyOrderDetailsText;
+
 async function loadOrdersAdmin() {
   if (!ordersList) return;
   ordersList.innerHTML = '<p class="muted">جاري تحميل الطلبات...</p>';
-  try { const snap=await getDocs(query(collection(db,'orders'),orderBy('createdAt','desc'))); const items=snap.docs.map(d=>({id:d.id,...d.data()})).slice(0,200); ordersList.innerHTML=items.length?items.map(o=>`<article class="card" style="padding:16px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center"><div><strong>${esc(o.serviceName||'طلب')}</strong><div class="muted">${esc(o.userId||'-')} ← ${esc(o.sellerId||'-')}</div><div class="muted">${money(o.totalPrice??o.price)} ج.م · ${esc(o.status||'-')} · الدفع: ${esc(o.paymentStatus||'-')}</div></div><a class="btn small" href="/orders?order=${encodeURIComponent(o.id)}">فتح</a></div></article>`).join(''):'<div class="empty">لا توجد طلبات.</div>'; }
+  try { 
+    const snap=await getDocs(query(collection(db,'orders'),orderBy('createdAt','desc'))); 
+    const items=snap.docs.map(d=>({id:d.id,...d.data()})).slice(0,200); 
+    ordersList.innerHTML=items.length?items.map(o=>{
+      const summaryText = `رقم الطلب: ${o.id}\nالخدمة: ${o.serviceName || 'طلب'}\nالمشتري: ${o.userId || '-'}\nالبائع: ${o.sellerId || '-'}\nالسعر: ${o.totalPrice ?? o.price ?? 0} ج.م\nالحالة: ${o.status || '-'}\nالدفع: ${o.paymentStatus || '-'}`;
+      return `<article class="card" style="padding:16px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center"><div><strong>${esc(o.serviceName||'طلب')}</strong><div class="muted">${esc(o.userId||'-')} ← ${esc(o.sellerId||'-')}</div><div class="muted">${money(o.totalPrice??o.price)} ج.م · ${esc(o.status||'-')} · الدفع: ${esc(o.paymentStatus||'-')}</div></div><div style="display:flex;gap:6px"><button class="btn small secondary" type="button" onclick="window.copyOrderDetailsText(${esc(JSON.stringify(summaryText))})">نسخ</button><a class="btn small" href="/orders?order=${encodeURIComponent(o.id)}">فتح</a></div></div></article>`;
+    }).join(''):'<div class="empty">لا توجد طلبات.</div>'; 
+  }
   catch(error){ console.error('ADMIN ORDERS ERROR:',error); ordersList.innerHTML=`<div class="empty">تعذر تحميل الطلبات.<br>${esc(error.message||error)}</div>`; }
 }
 
