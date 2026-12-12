@@ -624,12 +624,13 @@ async function prepareFinalReview(taskId) {
   try {
     const result=await apiRequest(`/api/ai/team/tasks/${encodeURIComponent(taskId)}/final-review`,{method:'POST',body:JSON.stringify({})});
     newResult.className='team-status';
+    const repairCount = Number(result.autoRevisionCountThisRun || 0);
     const reviewMessage=result.status==='ai_review_changes_required'
-      ? ('أوقفت مراجعة التخصصات الثمانين الموافقة النهائية. راجع تقارير المجموعات واطلب التعديل من الفريق. ' + (result.aiReviewSummary || ''))
+      ? ('أجرى الفريق ' + Number(result.autoRevisionAttempts || 0) + ' محاولة إصلاح آمنة ثم أوقف المراجعة بسبب: ' + String(result.autoRevisionStopReason || 'ملاحظات تحتاج قرارًا بشريًا') + '. راجع تقارير المجموعات. ' + (result.aiReviewSummary || ''))
       : result.ciStatus==='passed'
-        ? ('نجحت مراجعة التخصصات الثمانين وفحوص CI على main. راجع PR #' + result.pullRequestNumber + ' ونسخة الكود ' + result.headSha + '، ثم استخدم الموافقة النهائية عند الاستعداد.')
+        ? ('نجحت مراجعة التخصصات الثمانين وفحوص CI على main. ' + (repairCount ? 'أصلح الفريق ' + repairCount + ' ملاحظة تلقائيًا. ' : '') + 'راجع PR #' + result.pullRequestNumber + ' ونسخة الكود ' + result.headSha + '، ثم استخدم الموافقة النهائية عند الاستعداد.')
         : result.ciStatus==='failed' ? ('فشلت فحوص CI (' + (result.failedCheck || 'فحص غير معروف') + '). لن يُسمح بالنشر.')
-        : ('تم تجهيز PR على main. فحوص CI لم تكتمل بعد؛ حدّث حالة الفحوص لاحقًا. النسخة: ' + result.headSha);
+        : ('نجحت مراجعة الكود. ' + (repairCount ? 'أصلح الفريق ' + repairCount + ' ملاحظة تلقائيًا. ' : '') + 'فحوص CI لم تكتمل بعد؛ حدّث حالة الفحوص لاحقًا. النسخة: ' + result.headSha);
     newResult.textContent=result.recoveredFromConflict
       ? 'اكتشف الفريق تعارضًا في PR #' + result.supersededPullRequestNumber + '، وأعاد تنفيذ التغيير فوق أحدث main في PR مسودة جديد #' + result.pullRequestNumber + '.\n' + reviewMessage
       : reviewMessage;
