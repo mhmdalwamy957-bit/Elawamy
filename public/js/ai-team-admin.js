@@ -342,6 +342,26 @@ function makeTaskCard(task) {
     reviewSummary.textContent = 'مراجعة المساعدين: ' + (task.aiReviewStatus === 'passed' ? 'نجحت المجموعات الثماني على نسخة الكود نفسها' : task.aiReviewStatus === 'changes_required' ? 'توجد ملاحظات أو مراجعات غير محسومة' : 'لم تكتمل بعد');
     card.appendChild(reviewSummary);
   }
+  if (Number(task.autoRevisionAttempts || 0) > 0) {
+    const autoRevision = document.createElement('p');
+    autoRevision.className = 'team-meta';
+    autoRevision.textContent = 'إصلاحات المراجعة التلقائية: ' + Number(task.autoRevisionAttempts) + ' من 2 محاولتين.';
+    card.appendChild(autoRevision);
+  }
+  if (task.autoRevisionStopReason) {
+    const autoStop = document.createElement('p');
+    autoStop.className = 'team-meta';
+    const stopLabels = {
+      max_auto_revisions_reached: 'وصل الفريق للحد الأقصى من محاولات الإصلاح؛ يلزم قرار بشري.',
+      high_risk_findings_need_human_review: 'توجد ملاحظة عالية الخطورة؛ أوقف الفريق الإصلاح التلقائي لحماية الموقع.',
+      review_contains_uncertainty: 'المراجعة غير حاسمة؛ أوقف الفريق الإصلاح التلقائي لحين مراجعة الأدلة.',
+      no_safe_actionable_findings: 'لم يجد الفريق إصلاحًا منخفض أو متوسط الخطورة يمكنه تنفيذه بأمان.',
+      review_reports_missing: 'تقارير المراجعة غير مكتملة؛ أوقف الفريق التنفيذ.',
+      review_not_actionable: 'نتيجة المراجعة لا تسمح بالإصلاح التلقائي.'
+    };
+    autoStop.textContent = 'سبب إيقاف الإصلاح الذاتي: ' + (stopLabels[task.autoRevisionStopReason] || task.autoRevisionStopReason);
+    card.appendChild(autoStop);
+  }
   if (Array.isArray(task.aiReviewReports) && task.aiReviewReports.length) {
     const reviews = document.createElement('details');
     reviews.className = 'team-review-details';
@@ -517,6 +537,19 @@ function requestTaskRevision(taskId) {
       const result = await apiRequest('/api/ai/team/tasks/' + encodeURIComponent(taskId) + '/revise', { method: 'POST', body: JSON.stringify({ note }) });
       newResult.textContent = result.message || 'استلم الفريق تعليمات التعديل.';
       addTeamNotification('طلب تعديل جديد', 'تم إرسال تعليمات تعديل إلى فريق العوامي.');
+      if (result.pullRequestUrl) {
+        newResult.textContent += '\nبدأ الفريق المراجعة التلقائية وإصلاح الملاحظات الآمنة…';
+        try {
+          const review = await apiRequest('/api/ai/team/tasks/' + encodeURIComponent(taskId) + '/final-review', { method: 'POST', body: JSON.stringify({}) });
+          newResult.textContent = review.status === 'awaiting_final_approval'
+            ? 'نفّذ الفريق التعديل، وأصلح ملاحظات المراجعة الآمنة إن وجدت، واجتاز CI. النسخة بانتظار موافقتك النهائية.'
+            : review.status === 'ai_review_changes_required'
+              ? 'الفريق راجع التغيير وتوقف عند ملاحظات تحتاج قرارًا بشريًا: ' + String(review.autoRevisionStopReason || review.aiReviewSummary || 'راجع تفاصيل المراجعة في البطاقة.')
+              : 'الفريق جهّز المراجعة. حالة CI: ' + String(review.ciStatus || review.status) + (Number(review.autoRevisionCountThisRun || 0) ? ' · إصلاحات تلقائية: ' + review.autoRevisionCountThisRun : '');
+        } catch (reviewError) {
+          newResult.textContent += '\nتعذر إكمال المراجعة التلقائية: ' + (reviewError.message || 'خطأ غير معروف') + '. يمكنك إعادة تجهيز المراجعة من البطاقة.';
+        }
+      }
       await loadTasks();
     } catch (error) {
       window.alert(error.message || 'تعذر إرسال طلب التعديل.');
@@ -644,7 +677,21 @@ async function decideTask(taskId, action) {
     });
     if (result.pullRequestUrl) {
       newResult.className = 'team-status';
-      newResult.textContent = `تم إنشاء Pull Request مسودة على فرع ${result.branch || ''}. لم يتم الدمج أو النشر، والاختبارات لم تُشغّل بعد.`;
+      newResult.textContent = 'تم إنشاء Pull Request مسودة. الفريق يبدأ الآن مراجعة التخصصات الثمانين، وسيصلح تلقائيًا الملاحظات الآمنة المنخفضة والمتوسطة حتى محاولتين…';
+      try {
+        const review = await apiRequest('/api/ai/team/tasks/' + encodeURIComponent(taskId) + '/final-review', {
+          method: 'POST',
+          body: JSON.stringify({})
+        });
+        const repairCount = Number(review.autoRevisionCountThisRun || 0);
+        newResult.textContent = review.status === 'awaiting_final_approval'
+          ? 'اكتمل التنفيذ والمراجعة الذاتية. ' + (repairCount ? 'أصلح الفريق ' + repairCount + ' ملاحظة تلقائيًا، ' : '') + 'واجتاز CI. بقيت موافقتك النهائية فقط على الدمج والنشر.'
+          : review.status === 'ai_review_changes_required'
+            ? 'الفريق حاول الإصلاح الآمن وتوقف لأن هناك ملاحظات تحتاج مراجعتك: ' + String(review.autoRevisionStopReason || review.aiReviewSummary || 'افتح تقارير المراجعة في البطاقة.')
+            : 'اكتملت مراجعة الكود. حالة فحوص CI: ' + String(review.ciStatus || review.status) + (repairCount ? ' · إصلاحات تلقائية: ' + repairCount : '') + '.';
+      } catch (reviewError) {
+        newResult.textContent = 'أنشأ الفريق Pull Request، لكن تعذر إكمال المراجعة التلقائية الآن: ' + (reviewError.message || 'خطأ غير معروف') + '. تستطيع إعادة تشغيل المراجعة من البطاقة.';
+      }
     }
     await loadTasks();
   } catch (error) {
