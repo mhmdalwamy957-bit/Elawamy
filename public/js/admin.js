@@ -815,18 +815,19 @@ async function copyOrderDetailsText(orderData, buttonElement) {
     `تاريخ الإنشاء: ${dateText(orderData.createdAt)}`
   ].join('\n');
 
+  let textarea = null;
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(textToCopy);
     } else {
-      const textarea = document.createElement('textarea');
+      textarea = document.createElement('textarea');
       textarea.value = textToCopy;
       textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
       document.body.appendChild(textarea);
       textarea.focus();
       textarea.select();
       document.execCommand('copy');
-      document.body.removeChild(textarea);
     }
     const originalText = buttonElement.textContent;
     buttonElement.textContent = 'تم النسخ!';
@@ -838,6 +839,10 @@ async function copyOrderDetailsText(orderData, buttonElement) {
   } catch (err) {
     console.error('Copy order details error:', err);
     alert('تعذر نسخ تفاصيل الطلب.');
+  } finally {
+    if (textarea && textarea.parentNode) {
+      textarea.parentNode.removeChild(textarea);
+    }
   }
 }
 
@@ -847,20 +852,20 @@ async function loadOrdersAdmin() {
   try {
     const snap = await getDocs(query(collection(db, 'orders'), orderBy('createdAt', 'desc')));
     const items = snap.docs.map(d => ({ id: d.id, ...d.data() })).slice(0, 200);
+    const ordersMap = new Map(items.map(o => [o.id, o]));
     ordersList.innerHTML = items.length ? items.map(o => {
-      const safeOrderJson = esc(JSON.stringify(o));
-      return `<article class="card" style="padding:16px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center"><div><strong>${esc(o.serviceName||'طلب')}</strong><div class="muted">${esc(o.userId||'-')} ← ${esc(o.sellerId||'-')}</div><div class="muted">${money(o.totalPrice??o.price)} ج.م · ${esc(o.status||'-')} · الدفع: ${esc(o.paymentStatus||'-')}</div></div><div style="display:flex;gap:8px;align-items:center"><button class="btn small secondary admin-copy-order-btn" type="button" data-order-json="${safeOrderJson}">نسخ التفاصيل</button><a class="btn small" href="/orders?order=${encodeURIComponent(o.id)}">فتح</a></div></div></article>`;
+      return `<article class="card" style="padding:16px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center"><div><strong>${esc(o.serviceName||'طلب')}</strong><div class="muted">${esc(o.userId||'-')} ← ${esc(o.sellerId||'-')}</div><div class="muted">${money(o.totalPrice??o.price)} ج.م · ${esc(o.status||'-')} · الدفع: ${esc(o.paymentStatus||'-')}</div></div><div style="display:flex;gap:8px;align-items:center"><button class="btn small secondary admin-copy-order-btn" type="button" data-order-id="${esc(o.id)}">نسخ التفاصيل</button><a class="btn small" href="/orders?order=${encodeURIComponent(o.id)}">فتح</a></div></div></article>`;
     }).join('') : '<div class="empty">لا توجد طلبات.</div>';
 
     ordersList.querySelectorAll('.admin-copy-order-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        try {
-          const orderData = JSON.parse(btn.dataset.orderJson || '{}');
-          copyOrderDetailsText(orderData, btn);
-        } catch (e) {
-          console.error('Parse order json error:', e);
-          alert('تعذر قراءة بيانات الطلب للنسخ.');
+        const orderId = btn.dataset.orderId;
+        const orderData = ordersMap.get(orderId);
+        if (!orderData) {
+          alert('تعذر العثور على بيانات الطلب.');
+          return;
         }
+        copyOrderDetailsText(orderData, btn);
       });
     });
   } catch(error){ console.error('ADMIN ORDERS ERROR:',error); ordersList.innerHTML=`<div class="empty">تعذر تحميل الطلبات.<br>${esc(error.message||error)}</div>`; }
