@@ -73,6 +73,19 @@ assert.equal(featureOnlyProposal.proposalType, 'new_feature');
 assert.match(featureOnlyProposal.opportunity, /يمكن توسيع رحلة/);
 assert.equal(featureOnlyProposal.recommendationAvailable, true);
 
+assert.throws(() => parseElaWamyProactiveProposal(JSON.stringify({
+  recommendationAvailable: true,
+  title: 'اقتراح يفتقد مقارنة البدائل',
+  opportunity: 'توجد فرصة تطوير قابلة للفحص من الملفات المقروءة لكنها لم تتضمن بدائل أو افتراضات.',
+  benefit: 'قد تساعد الميزة المستخدم على إنجاز المهمة بخطوات أقل.',
+  riskLevel: 'low',
+  files: ['public/js/app.js'],
+  evidence: [{ path: 'public/js/app.js', detail: 'الملف يحتوي على نقطة الدخول ذات الصلة.' }],
+  steps: ['مراجعة الوظيفة الحالية.', 'تحديث الواجهة.'],
+  acceptanceCriteria: ['تظهر النتيجة.', 'لا تتأثر الوظائف الحالية.'],
+  testPlan: ['اختبار المسار الجديد.']
+}), reviewedPaths), /AI_TEAM_PROPOSAL_REASONING_INCOMPLETE/);
+
 const filteredProposal = parseElaWamyProactiveProposal(JSON.stringify({
   recommendationAvailable: true,
   title: 'تحسين إعدادات عرض لوحة الأدمن',
