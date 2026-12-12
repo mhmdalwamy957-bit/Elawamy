@@ -6095,7 +6095,11 @@ app.post(
           lastCommitSha: autoRevision.lastCommitSha,
           autoRevisionAttempts: autoPlan.attempt,
           autoRevisionStopReason: '',
-          autoRevisionHistory
+          autoRevisionHistory,
+          aiReviewStatus: 'not_run',
+          aiReviewHeadSha: '',
+          aiReviewSummary: '',
+          aiReviewReports: []
         };
 
         await taskRef.update({
