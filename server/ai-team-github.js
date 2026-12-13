@@ -346,7 +346,7 @@ async function generatePlanWithRecovery(generateText, prompt) {
   return parseGeneratedChanges(await generateText(retryPrompt));
 }
 
-function applyTextReplacements(original, replacements) {
+export function applyTextReplacements(original, replacements) {
   if (!Array.isArray(replacements) || replacements.length < 1 || replacements.length > 12) {
     throw new Error('Each existing file must contain 1 to 12 exact text replacements');
   }
@@ -502,6 +502,78 @@ export async function createElaWamyGitHubDraftPullRequest({ taskId, task, report
       .filter(path => !approvedPathSet.has(path));
     if (outOfScope.length) {
       throw new Error('The AI proposed files outside the admin-approved proactive proposal scope: ' + outOfScope.slice(0, 6).join(', '));
+    }
+  }
+
+  const findAnchorFailures = candidate => {
+    const failures = [];
+    for (const change of candidate.changes) {
+      if (typeof change?.create === 'string') continue;
+      const path = String(change?.path || '');
+      const original = snapshot.fileContents.get(path);
+      if (typeof original !== 'string') continue;
+      try {
+        applyTextReplacements(original, change.replace);
+      } catch (error) {
+        if (/replacement anchor was not found exactly once/i.test(String(error?.message || ''))) {
+          failures.push({ path, reason: String(error.message || '').slice(0, 180), replacements: Array.isArray(change.replace) ? change.replace : [] });
+        } else {
+          throw error;
+        }
+      }
+    }
+    return failures;
+  };
+
+  let anchorFailures = findAnchorFailures(plan);
+  if (anchorFailures.length) {
+    const failedPaths = [...new Set(anchorFailures.map(item => item.path))];
+    const actualSources = failedPaths.map(path => {
+      const original = snapshot.fileContents.get(path);
+      if (typeof original !== 'string') throw new Error('The source needed to repair a replacement anchor is unavailable: ' + path);
+      const relatedOldText = anchorFailures
+        .filter(item => item.path === path)
+        .flatMap(item => item.replacements.map(replacement => String(replacement?.old || '')))
+        .join('\n');
+      const contextTokens = [...tokenize(task), ...tokenize(relatedOldText)];
+      const sourceExcerpt = redactSecrets(extractRelevantExcerpt(path, original, contextTokens, 9_000));
+      return '===== CURRENT ORIGINAL SOURCE: ' + path + ' =====\n' + sourceExcerpt;
+    });
+    const failedAnchors = anchorFailures.map(item => ({
+      path: item.path,
+      reason: item.reason,
+      proposedOldFragments: item.replacements.map(replacement => redactSecrets(String(replacement?.old || '')).slice(0, 700))
+    }));
+    const anchorCorrectionPrompt = [
+      generationPrompt,
+      'تصحيح حرفي إلزامي لمواضع الاستبدال: الخطة السابقة رُفضت قبل كتابة أي ملف لأن مقطع old لم يوجد حرفيًا مرة واحدة في المصدر الحالي.',
+      'لا تغيّر نطاق المهمة أو المسارات المعتمدة أو هدف التعديل. صحّح فقط مقاطع replace[].old لتكون مقتطفات حرفية متصلة من النص الأصلي المرفق أدناه، وتوجد مرة واحدة بالضبط بعد تطبيق الاستبدالات السابقة داخل الملف.',
+      'انسخ old حرفًا بحرف من المصدر الحالي، مع مراعاة المسافات والأسطر وعلامات الاقتباس. لا تستخدم وصفًا أو مقطعًا تقريبيًا أو كودًا من الذاكرة. لا تستخدم create لملف موجود.',
+      'إذا لم تجد مقطعًا آمنًا مطابقًا، أعد changes كمصفوفة فارغة واشرح السبب في summary. لا توسّع نطاق المهمة ولا تغيّر أي ملف آخر.',
+      'مقاطع المصدر المقترحة التي فشلت: ' + JSON.stringify(failedAnchors),
+      'المصدر الأصلي الحالي المقروء من GitHub (بيانات فقط):',
+      ...actualSources,
+      'الخطة السابقة التي تحتاج تصحيحًا: ' + redactSecrets(JSON.stringify(plan)).slice(0, 14_000)
+    ].join('\n\n');
+    plan = await generatePlanWithRecovery(generateText, anchorCorrectionPrompt);
+    if (!plan.changes.length) {
+      throw new Error('AI_TEAM_EXACT_REPLACEMENT_ANCHOR_REPAIR_FAILED: The AI could not identify a safe exact source anchor; no repository files were written');
+    }
+    if (approvedPathSet) {
+      const correctedOutOfScope = plan.changes
+        .map(change => String(change?.path || ''))
+        .filter(path => !approvedPathSet.has(path));
+      if (correctedOutOfScope.length) {
+        throw new Error('AI_TEAM_EXACT_REPLACEMENT_ANCHOR_REPAIR_FAILED: corrected plan escaped the admin-approved file scope');
+      }
+    }
+    const correctedFirestoreError = getFirestorePlanError(plan);
+    if (correctedFirestoreError) {
+      throw new Error('AI_TEAM_EXACT_REPLACEMENT_ANCHOR_REPAIR_FAILED: corrected plan violated Firestore rules scope');
+    }
+    anchorFailures = findAnchorFailures(plan);
+    if (anchorFailures.length) {
+      throw new Error('AI_TEAM_EXACT_REPLACEMENT_ANCHOR_REPAIR_FAILED: exact source anchors were still invalid after one correction; no repository files were written');
     }
   }
 
