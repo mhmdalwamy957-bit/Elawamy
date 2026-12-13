@@ -32,6 +32,51 @@ const notificationPreferenceInputs = {
 let notificationPreferences = { proposals: true, taskUpdates: true, deploymentUpdates: true };
 let currentUser = null;
 let busy = false;
+
+async function copyTextToClipboard(text, buttonEl) {
+  const value = String(text ?? '');
+  let copied = false;
+  if (window.isSecureContext && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value);
+      copied = true;
+    } catch {
+      // Clipboard permission can be denied; try the legacy selection fallback below.
+    }
+  }
+  if (!copied) {
+    const textarea = document.createElement('textarea');
+    textarea.value = value;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.inset = '0 auto auto 0';
+    textarea.style.width = '1px';
+    textarea.style.height = '1px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    try {
+      textarea.focus();
+      textarea.select();
+      textarea.setSelectionRange(0, textarea.value.length);
+      copied = typeof document.execCommand === 'function' && document.execCommand('copy') === true;
+    } finally {
+      textarea.remove();
+    }
+  }
+  if (!copied) {
+    window.alert('تعذر النسخ تلقائيًا. حدّد النص وانسخه يدويًا.');
+    return false;
+  }
+  const originalText = buttonEl.textContent;
+  buttonEl.textContent = '✅ تم النسخ';
+  buttonEl.disabled = true;
+  window.setTimeout(() => {
+    if (!buttonEl.isConnected) return;
+    buttonEl.textContent = originalText;
+    buttonEl.disabled = false;
+  }, 1800);
+  return true;
+}
 let canRunTeam = false;
 let notificationBaselineReady = false;
 let tasksLoaded = false;
@@ -336,6 +381,13 @@ function makeTaskCard(task) {
   const report = document.createElement('div');
   report.className = 'team-report';
   report.textContent = task.report || 'لا يوجد تقرير.';
+  const reportCopyButton = document.createElement('button');
+  reportCopyButton.type = 'button';
+  reportCopyButton.className = 'team-button secondary';
+  reportCopyButton.style.cssText = 'min-height:46px;margin-top:10px;';
+  reportCopyButton.textContent = '📋 نسخ تقرير الفريق';
+  reportCopyButton.setAttribute('aria-label', 'نسخ تقرير فريق العوامي');
+  reportCopyButton.addEventListener('click', () => copyTextToClipboard(report.textContent, reportCopyButton));
   card.append(title, meta, chip);
   if (isProactiveProposal && task.proposal) appendProposalPlan(card, task.proposal);
   if (task.aiReviewStatus) {
@@ -394,7 +446,7 @@ function makeTaskCard(task) {
       card.appendChild(paths);
     }
   }
-  card.appendChild(report);
+  card.append(reportCopyButton, report);
   if (task.lastCommitSha) {
     const sha = document.createElement('p');
     sha.className = 'team-meta';
@@ -513,9 +565,12 @@ async function loadTaskPreview(taskId, container) {
     for (const file of data.files || []) {
       const section = document.createElement('section'); section.className = 'team-code-file';
       const heading = document.createElement('h4'); heading.textContent = file.path + ' · ' + file.status + ' · +' + file.additions + ' / -' + file.deletions;
+      const copyBtn = document.createElement('button'); copyBtn.type = 'button'; copyBtn.className = 'team-button secondary'; copyBtn.style.cssText = 'padding:6px 12px;font-size:12px;min-height:44px;margin:6px 0;'; copyBtn.textContent = '📋 نسخ كود الملف';
+      copyBtn.setAttribute('aria-label', 'نسخ كود ' + file.path);
+      copyBtn.addEventListener('click', () => copyTextToClipboard(file.patch || '', copyBtn));
       const pre = document.createElement('pre'); pre.className = 'team-code';
       pre.textContent = file.patch || 'لم يوفر GitHub نص فرق لهذا الملف (قد يكون ملفًا ثنائيًا أو تغييرًا كبيرًا). افتح Pull Request لفحصه.';
-      section.append(heading, pre); container.appendChild(section);
+      section.append(heading, copyBtn, pre); container.appendChild(section);
     }
     container.dataset.loaded = 'true';
   } catch (error) { container.textContent = error.message || 'تعذر تحميل المعاينة.'; }
