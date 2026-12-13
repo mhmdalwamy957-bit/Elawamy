@@ -5935,7 +5935,7 @@ app.post(
         console.error('ELAWAMY AI TEAM FAILURE STATUS ERROR:', saveError?.message || saveError);
       }
       const githubStatus = Number(error?.status || 0);
-      const githubDetails = String(error?.githubMessage || '').replace(/[\\r\\n]+/g, ' ').slice(0, 180);
+      const githubDetails = String(error?.githubMessage || '').replace(/\s+/g, ' ').slice(0, 180);
       const publicMessage = githubStatus === 401
         ? 'GitHub رفض GITHUB_TOKEN أو انتهت صلاحيته. حدّث التوكن في Vercel.'
         : githubStatus === 403
