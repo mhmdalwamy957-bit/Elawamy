@@ -5936,7 +5936,10 @@ app.post(
       }
       const githubStatus = Number(error?.status || 0);
       const githubDetails = String(error?.githubMessage || '').replace(/\s+/g, ' ').slice(0, 180);
-      const publicMessage = githubStatus === 401
+      const anchorRepairFailed = String(error?.message || '').includes('AI_TEAM_EXACT_REPLACEMENT_ANCHOR_REPAIR_FAILED');
+      const publicMessage = anchorRepairFailed
+        ? 'النص الذي اقترحه المساعد لم يطابق المصدر الحالي حتى بعد محاولة تصحيح واحدة. أوقف الفريق التعديل قبل كتابة أي ملف؛ أعد المحاولة أو اطلب مقطعًا أصغر.'
+        : githubStatus === 401
         ? 'GitHub رفض GITHUB_TOKEN أو انتهت صلاحيته. حدّث التوكن في Vercel.'
         : githubStatus === 403
           ? 'GitHub منع الكتابة على المستودع (HTTP 403). يحتاج التوكن إلى Contents: Read and write وPull requests: Read and write، مع منحه الوصول إلى مستودع Elawamy.' + (githubDetails ? ' تفاصيل GitHub: ' + githubDetails : '')
