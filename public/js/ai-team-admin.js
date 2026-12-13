@@ -34,28 +34,48 @@ let currentUser = null;
 let busy = false;
 
 async function copyTextToClipboard(text, buttonEl) {
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-    } else {
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
+  const value = String(text ?? '');
+  let copied = false;
+  if (window.isSecureContext && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value);
+      copied = true;
+    } catch {
+      // Clipboard permission can be denied; try the legacy selection fallback below.
+    }
+  }
+  if (!copied) {
+    const textarea = document.createElement('textarea');
+    textarea.value = value;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.inset = '0 auto auto 0';
+    textarea.style.width = '1px';
+    textarea.style.height = '1px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    try {
       textarea.focus();
       textarea.select();
-      document.execCommand('copy');
+      textarea.setSelectionRange(0, textarea.value.length);
+      copied = typeof document.execCommand === 'function' && document.execCommand('copy') === true;
+    } finally {
       textarea.remove();
     }
-    const originalText = buttonEl.textContent;
-    buttonEl.textContent = '✅ تم النسخ';
-    setTimeout(() => {
-      buttonEl.textContent = originalText;
-    }, 2000);
-  } catch (err) {
-    window.alert('تعذر النسخ: ' + (err.message || 'خطأ غير معروف'));
   }
+  if (!copied) {
+    window.alert('تعذر النسخ تلقائيًا. حدّد النص وانسخه يدويًا.');
+    return false;
+  }
+  const originalText = buttonEl.textContent;
+  buttonEl.textContent = '✅ تم النسخ';
+  buttonEl.disabled = true;
+  window.setTimeout(() => {
+    if (!buttonEl.isConnected) return;
+    buttonEl.textContent = originalText;
+    buttonEl.disabled = false;
+  }, 1800);
+  return true;
 }
 let canRunTeam = false;
 let notificationBaselineReady = false;
@@ -361,6 +381,13 @@ function makeTaskCard(task) {
   const report = document.createElement('div');
   report.className = 'team-report';
   report.textContent = task.report || 'لا يوجد تقرير.';
+  const reportCopyButton = document.createElement('button');
+  reportCopyButton.type = 'button';
+  reportCopyButton.className = 'team-button secondary';
+  reportCopyButton.style.cssText = 'min-height:46px;margin-top:10px;';
+  reportCopyButton.textContent = '📋 نسخ تقرير الفريق';
+  reportCopyButton.setAttribute('aria-label', 'نسخ تقرير فريق العوامي');
+  reportCopyButton.addEventListener('click', () => copyTextToClipboard(report.textContent, reportCopyButton));
   card.append(title, meta, chip);
   if (isProactiveProposal && task.proposal) appendProposalPlan(card, task.proposal);
   if (task.aiReviewStatus) {
@@ -419,7 +446,7 @@ function makeTaskCard(task) {
       card.appendChild(paths);
     }
   }
-  card.appendChild(report);
+  card.append(reportCopyButton, report);
   if (task.lastCommitSha) {
     const sha = document.createElement('p');
     sha.className = 'team-meta';
