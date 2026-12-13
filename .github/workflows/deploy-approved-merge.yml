@@ -36,7 +36,7 @@ jobs:
             const mergedAiTeamPr = (prs || []).find(pr => {
               if (!pr.merged_at) return false;
               const labels = (pr.labels || []).map(item => String(item.name || ''));
-              return labels.includes('ai-team-secure-publish') || String(pr.head?.ref || '').startsWith('ai-team/task-');
+              return labels.includes('ai-team-secure-publish');
             });
             if (mergedAiTeamPr) {
               core.setOutput('skip', 'true');
