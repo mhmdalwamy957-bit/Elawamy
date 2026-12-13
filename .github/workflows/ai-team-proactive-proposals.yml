@@ -6,6 +6,8 @@ on:
     - cron: '17 11 * * *'
     - cron: '17 15 * * *'
     - cron: '17 19 * * *'
+  repository_dispatch:
+    types: [elawamy-ai-team-manual-proposal]
   workflow_dispatch:
     inputs:
       slot:
@@ -32,7 +34,9 @@ jobs:
           AI_TEAM_PUBLISH_HMAC_SECRET: ${{ secrets.AI_TEAM_PUBLISH_HMAC_SECRET }}
           GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_ACTION: ${{ github.event.action }}
           PROPOSAL_SLOT_INPUT: ${{ inputs.slot }}
+          PROPOSAL_SLOT_PAYLOAD: ${{ github.event.client_payload.slot }}
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
@@ -51,12 +55,25 @@ jobs:
             ['17 15 * * *', '2'],
             ['17 19 * * *', '3']
           ]);
-          const manual = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch';
+          const eventName = String(process.env.GITHUB_EVENT_NAME || '');
+          const repositoryDispatch = eventName === 'repository_dispatch';
+          const manual = eventName === 'workflow_dispatch' || repositoryDispatch;
+          if (repositoryDispatch && process.env.GITHUB_EVENT_ACTION !== 'elawamy-ai-team-manual-proposal') {
+            throw new Error('Unexpected repository dispatch action.');
+          }
           const scheduledSlot = scheduleSlots.get(process.env.GITHUB_EVENT_SCHEDULE || '');
-          const slot = manual ? String(process.env.PROPOSAL_SLOT_INPUT || '') : scheduledSlot;
+          const manualSlot = repositoryDispatch
+            ? String(process.env.PROPOSAL_SLOT_PAYLOAD || '')
+            : String(process.env.PROPOSAL_SLOT_INPUT || '');
+          const slot = manual ? manualSlot : scheduledSlot;
           if (manual && slot !== 'manual') throw new Error('Unexpected manual proposal slot.');
           if (!manual && slot === undefined) throw new Error('Unexpected or missing scheduled slot.');
-          const body = { source: 'github_actions', requestedAt: timestamp, slot, ...(manual ? { manual: true } : {}) };
+          const body = {
+            source: 'github_actions',
+            requestedAt: timestamp,
+            slot,
+            ...(manual ? { manual: true } : {})
+          };
           const bodyText = JSON.stringify(body);
           const bodyHash = createHash('sha256').update(bodyText, 'utf8').digest('hex');
           const canonical = [
