@@ -43,6 +43,7 @@ let fcmVapidKey = '';
 let observedTaskStatuses = new Map();
 let teamNotificationHistory = [];
 let cachedAdminUsers = null;
+let teamActionInFlight = new Set();
 
 const USER_FEATURES = [
   ['buying', 'الشراء'], ['barberBooking', 'حجوزات الحلاق'], ['payments', 'الدفع'],
@@ -320,6 +321,7 @@ function makeTaskCard(task) {
   card.className = 'team-card';
   card.dataset.taskId = String(task.id || '');
   card.dataset.source = String(task.source || 'admin_request');
+  if (teamActionInFlight.has(String(task.id || ''))) card.setAttribute('aria-busy', 'true');
   const isProactiveProposal = task.source === 'scheduled_proposal';
   const title = document.createElement('h3');
   title.textContent = task.proposal?.title || task.task || 'مهمة بدون عنوان';
@@ -493,6 +495,9 @@ function makeTaskCard(task) {
     note.textContent = `ملاحظة الأدمن: ${task.decisionNote}`;
     card.appendChild(note);
   }
+  if (teamActionInFlight.has(String(task.id || ''))) {
+    card.querySelectorAll('button').forEach(button => { button.disabled = true; });
+  }
   return card;
 }
 
@@ -658,9 +663,11 @@ SHA: ${sha}
 }
 
 async function decideTask(taskId, action) {
+  const taskKey = String(taskId || '');
+  if (!taskKey || teamActionInFlight.has(taskKey)) return;
   let note = '';
   if (action === 'reject') {
-    const card = tasksList.querySelector('[data-task-id="' + String(taskId).replace(/[^A-Za-z0-9_-]/g, '') + '"]');
+    const card = tasksList.querySelector('[data-task-id="' + taskKey.replace(/[^A-Za-z0-9_-]/g, '') + '"]');
     const isProactive = card?.dataset.source === 'scheduled_proposal';
     note = window.prompt(
       isProactive ? 'سبب الرفض (اختياري، اترك السبب الافتراضي لو لا تريد التنفيذ):' : 'اكتب سبب رفض المقترح (4 أحرف على الأقل):',
@@ -672,15 +679,31 @@ async function decideTask(taskId, action) {
   } else if (action === 'retry' && !window.confirm('إعادة محاولة إنشاء الفرع وPull Request للمهمة التي وافقت عليها سابقًا؟')) {
     return;
   }
+
+  teamActionInFlight.add(taskKey);
+  const activeCard = tasksList.querySelector('[data-task-id="' + taskKey.replace(/[^A-Za-z0-9_-]/g, '') + '"]');
+  activeCard?.querySelectorAll('button').forEach(button => { button.disabled = true; });
   try {
-    const result = await apiRequest(`/api/ai/team/tasks/${encodeURIComponent(taskId)}/decision`, {
+    const result = await apiRequest(`/api/ai/team/tasks/${encodeURIComponent(taskKey)}/decision`, {
       method: 'POST', body: JSON.stringify({ action, note })
     });
+    if (result.alreadyProcessed) {
+      newResult.className = 'team-status';
+      newResult.textContent = result.message || 'تم تسجيل القرار من قبل؛ تم تحديث حالة المهمة دون تكرار التنفيذ.';
+      await loadTasks();
+      return;
+    }
+    if (result.decision === 'reject' || result.status === 'rejected') {
+      newResult.className = 'team-status';
+      newResult.textContent = result.message || 'تم تسجيل الرفض. لم يتم تنفيذ أي تغيير.';
+      await loadTasks();
+      return;
+    }
     if (result.pullRequestUrl) {
       newResult.className = 'team-status';
       newResult.textContent = 'تم إنشاء Pull Request مسودة. الفريق يبدأ الآن مراجعة التخصصات الثمانين، وسيصلح تلقائيًا الملاحظات الآمنة المنخفضة والمتوسطة حتى محاولتين…';
       try {
-        const review = await apiRequest('/api/ai/team/tasks/' + encodeURIComponent(taskId) + '/final-review', {
+        const review = await apiRequest('/api/ai/team/tasks/' + encodeURIComponent(taskKey) + '/final-review', {
           method: 'POST',
           body: JSON.stringify({})
         });
@@ -696,7 +719,17 @@ async function decideTask(taskId, action) {
     }
     await loadTasks();
   } catch (error) {
-    window.alert(error.message || 'تعذر حفظ قرار الأدمن.');
+    if (String(error.message || '').includes('AI_TEAM_TASK_ALREADY_REVIEWED')) {
+      newResult.className = 'team-status';
+      newResult.textContent = 'تم اتخاذ القرار لهذه المهمة بالفعل. حدّثت القائمة حتى تظهر حالتها الحالية، ولم يُكرر الفريق التنفيذ.';
+      await loadTasks();
+    } else {
+      window.alert(error.message || 'تعذر حفظ قرار الأدمن.');
+      await loadTasks();
+    }
+  } finally {
+    teamActionInFlight.delete(taskKey);
+    activeCard?.querySelectorAll('button').forEach(button => { button.disabled = false; });
   }
 }
 
@@ -863,7 +896,11 @@ async function enableTeamPushNotifications({ askPermission = false, sendTest = f
 
   if (sendTest) {
     const testResult = await apiRequest('/api/ai/team/notifications/test', { method: 'POST', body: JSON.stringify({}) });
-    notificationStatus.textContent = 'قبل Firebase طلب الإشعار التجريبي إلى ' + Number(testResult.sent || 0) + ' جهاز. لو لم يظهر في شريط الهاتف، راجع إشعارات Chrome وأندرويد ووضع عدم الإزعاج.';
+    const accepted = Number(testResult.sent || 0);
+    const rejected = Number(testResult.failed || 0);
+    notificationStatus.textContent = accepted > 0 && rejected === 0
+      ? 'أكد Firebase قبول الإشعار التجريبي إلى ' + accepted + ' جهاز. هذا لا يثبت وحده أن أندرويد عرضه؛ تحقق من شريط الإشعارات وإعدادات Chrome وأندرويد ووضع عدم الإزعاج.'
+      : 'نتيجة اختبار Firebase: قُبل ' + accepted + ' وفشل ' + rejected + ' جهاز. راجع إذن Chrome وإعدادات إشعارات أندرويد.';
   } else {
     notificationStatus.textContent = 'تم تجديد اشتراك إشعارات هذا الجهاز.';
   }

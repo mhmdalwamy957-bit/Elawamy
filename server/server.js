@@ -29,6 +29,7 @@ import {
   buildElaWamyProactiveProposalReport
 } from './ai-team-proposal.js';
 import { buildElaWamyAutoRevisionPlan } from './ai-team-review-revision.js';
+import { isElaWamyTaskDecisionAlreadyApplied } from './ai-team-task-state.js';
 import {
   normalizeElaWamyAiTeamSettings,
   validateElaWamyAiTeamSettings,
@@ -5104,7 +5105,7 @@ app.post(
       }
 
       const response = await fetch(
-        'https://api.github.com/repos/' + repository + '/actions/workflows/ai-team-proactive-proposals.yml/dispatches',
+        'https://api.github.com/repos/' + repository + '/dispatches',
         {
           method: 'POST',
           headers: {
@@ -5113,18 +5114,24 @@ app.post(
             'X-GitHub-Api-Version': '2022-11-28',
             'User-Agent': 'Elawamy-AI-Team'
           },
-          body: JSON.stringify({ ref: baseBranch, inputs: { slot: 'manual' } }),
+          body: JSON.stringify({
+            event_type: 'elawamy-ai-team-manual-proposal',
+            client_payload: { slot: 'manual', requested_by_uid: req.user.uid }
+          }),
           signal: AbortSignal.timeout(12_000)
         }
       );
       if (response.status !== 204) {
         const details = (await response.text().catch(() => '')).slice(0, 300);
-        throw new Error('GitHub Actions dispatch returned HTTP ' + response.status + (details ? ': ' + details : ''));
+        const error = new Error('GitHub repository dispatch returned HTTP ' + response.status + (details ? ': ' + details : ''));
+        error.status = response.status;
+        error.githubMessage = details;
+        throw error;
       }
       return res.status(202).json({
         ok: true,
         queued: true,
-        message: 'تم إرسال طلب المراجعة إلى GitHub Actions. بعد اكتمالها اضغط تحديث المهام لرؤية النتيجة.'
+        message: 'تم إرسال المراجعة الفورية إلى GitHub. بعد اكتمالها حدّث قائمة المهام لرؤية النتيجة.'
       });
     } catch (error) {
       console.error('ELAWAMY AI TEAM MANUAL PROPOSAL DISPATCH ERROR:', error?.message || error);
@@ -5135,9 +5142,18 @@ app.post(
           updatedAt: admin.firestore.FieldValue.serverTimestamp()
         }, { merge: true });
       } catch {}
+      const status = Number(error?.status || 0);
+      const message = status === 401
+        ? 'GitHub رفض GITHUB_TOKEN. استبدل قيمة التوكن في Vercel بتوكن صالح لهذا المستودع.'
+        : status === 403
+          ? 'GitHub رفض تشغيل المراجعة: يحتاج GITHUB_TOKEN إلى Contents: Read and write على مستودع Elawamy. لم نعد نطلب صلاحية Workflows.'
+          : status === 404
+            ? 'GitHub لم يجد المستودع أو لم يسمح لهذا التوكن بالوصول إليه. راجع GITHUB_REPOSITORY ووصول التوكن إلى Elawamy.'
+            : 'تعذر إرسال المراجعة إلى GitHub. راجع اتصال المستودع وسجلات Vercel.';
       return res.status(503).json({
         error: 'AI_TEAM_PROPOSAL_DISPATCH_FAILED',
-        message: 'تعذر إرسال المراجعة إلى GitHub Actions. تأكد من أن GITHUB_TOKEN في Vercel يملك صلاحية تشغيل Workflows.'
+        githubStatus: status || null,
+        message
       });
     }
   }
@@ -5765,13 +5781,21 @@ app.post(
     const db = admin.firestore();
     const taskRef = db.collection('aiTeamTasks').doc(taskId);
     let taskData = null;
+    let alreadyProcessed = false;
     try {
       await db.runTransaction(async transaction => {
         const taskSnap = await transaction.get(taskRef);
         if (!taskSnap.exists) throw new Error('AI_TEAM_TASK_NOT_FOUND');
         const current = taskSnap.data() || {};
         if (action === 'reject') {
-          if (current.status !== 'pending_review') throw new Error('AI_TEAM_TASK_ALREADY_REVIEWED');
+          if (current.status !== 'pending_review') {
+            if (isElaWamyTaskDecisionAlreadyApplied(current, action)) {
+              alreadyProcessed = true;
+              taskData = current;
+              return;
+            }
+            throw new Error('AI_TEAM_TASK_ALREADY_REVIEWED');
+          }
           transaction.update(taskRef, {
             status: 'rejected',
             decision: 'reject',
@@ -5783,6 +5807,11 @@ app.post(
           return;
         }
         if (action === 'approve' && current.status !== 'pending_review') {
+          if (isElaWamyTaskDecisionAlreadyApplied(current, action)) {
+            alreadyProcessed = true;
+            taskData = current;
+            return;
+          }
           throw new Error('AI_TEAM_TASK_ALREADY_REVIEWED');
         }
         if (action === 'retry' && !(current.status === 'implementation_failed' && current.decision === 'approve')) {
@@ -5799,6 +5828,22 @@ app.post(
           updatedAt: admin.firestore.FieldValue.serverTimestamp()
         });
       });
+
+      if (alreadyProcessed && taskData) {
+        const statusLabel = String(taskData.status || 'غير معروفة');
+        return res.json({
+          ok: true,
+          taskId,
+          alreadyProcessed: true,
+          status: statusLabel,
+          decision: String(taskData.decision || ''),
+          pullRequestUrl: String(taskData.pullRequestUrl || ''),
+          pullRequestNumber: Number(taskData.pullRequestNumber || 0) || null,
+          message: taskData.decision === 'reject'
+            ? 'تم تسجيل رفض هذا المقترح بالفعل؛ لم يتم تنفيذ أي تغيير.'
+            : 'تم تسجيل الموافقة على هذه المهمة بالفعل. لم نكرر التنفيذ أو إنشاء Pull Request. الحالة الحالية: ' + statusLabel + '.'
+        });
+      }
 
       if (action === 'reject') {
         await sendElaWamyAiTeamPush({
@@ -5889,10 +5934,21 @@ app.post(
       } catch (saveError) {
         console.error('ELAWAMY AI TEAM FAILURE STATUS ERROR:', saveError?.message || saveError);
       }
-      const publicMessage = /GITHUB_TOKEN|GitHub|permission|repository|branch/i.test(String(error?.message || ''))
-        ? 'تعذر إنشاء فرع أو Pull Request. راجع صلاحيات GITHUB_TOKEN: Contents Read and write وPull requests Read and write.'
-        : 'تعذّر تجهيز التغيير. تم الاحتفاظ بالمهمة ويمكن للأدمن إعادة المحاولة بعد مراجعة السبب.';
-      return res.status(502).json({ error: 'AI_TEAM_PR_FAILED', message: publicMessage });
+      const githubStatus = Number(error?.status || 0);
+      const githubDetails = String(error?.githubMessage || '').replace(/\s+/g, ' ').slice(0, 180);
+      const anchorRepairFailed = String(error?.message || '').includes('AI_TEAM_EXACT_REPLACEMENT_ANCHOR_REPAIR_FAILED');
+      const publicMessage = anchorRepairFailed
+        ? 'النص الذي اقترحه المساعد لم يطابق المصدر الحالي حتى بعد محاولة تصحيح واحدة. أوقف الفريق التعديل قبل كتابة أي ملف؛ أعد المحاولة أو اطلب مقطعًا أصغر.'
+        : githubStatus === 401
+        ? 'GitHub رفض GITHUB_TOKEN أو انتهت صلاحيته. حدّث التوكن في Vercel.'
+        : githubStatus === 403
+          ? 'GitHub منع الكتابة على المستودع (HTTP 403). يحتاج التوكن إلى Contents: Read and write وPull requests: Read and write، مع منحه الوصول إلى مستودع Elawamy.' + (githubDetails ? ' تفاصيل GitHub: ' + githubDetails : '')
+          : githubStatus === 404
+            ? 'GitHub لم يجد المستودع أو الفرع، أو أن التوكن لا يملك الوصول إلى المستودع. راجع GITHUB_REPOSITORY وصلاحيات التوكن.'
+            : /GITHUB_TOKEN|GitHub|permission|repository|branch/i.test(String(error?.message || ''))
+              ? 'تعذر إنشاء فرع أو Pull Request بسبب اتصال GitHub. راجع صلاحيات التوكن ووصوله إلى المستودع.'
+              : 'تعذّر تجهيز التغيير. تم الاحتفاظ بالمهمة ويمكن للأدمن إعادة المحاولة بعد مراجعة السبب.';
+      return res.status(502).json({ error: 'AI_TEAM_PR_FAILED', githubStatus: githubStatus || null, message: publicMessage });
     }
   }
 );

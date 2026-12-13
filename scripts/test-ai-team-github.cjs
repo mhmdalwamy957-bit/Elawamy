@@ -11,10 +11,14 @@ const assert = require('node:assert/strict');
     getElaWamyGitHubConnectionStatus,
     getElaWamyGitHubRepositorySnapshot,
     createElaWamyGitHubDraftPullRequest,
-    getElaWamyGitHubPullRequestChecks
+    getElaWamyGitHubPullRequestChecks,
+    applyTextReplacements
   } = await import('../server/ai-team-github.js');
 
   const source = 'const flag = false;\nexport { flag };\n';
+  assert.ok(applyTextReplacements(source, [{ old: 'const flag = false;', new: 'const flag = true;' }]).startsWith('const flag = true;'));
+  assert.throws(() => applyTextReplacements(source, [{ old: 'const missing = false;', new: 'x' }]), /replacement anchor was not found exactly once/);
+  assert.throws(() => applyTextReplacements(source + source, [{ old: 'const flag = false;', new: 'x' }]), /replacement anchor was not found exactly once/);
   const blob = Buffer.from(source, 'utf8').toString('base64');
   const creatorSource = '<!doctype html>\n<html><body>Creator profile</body></html>\n';
   const creatorBlob = Buffer.from(creatorSource, 'utf8').toString('base64');
@@ -206,6 +210,42 @@ const assert = require('node:assert/strict');
   });
   assert.equal(missingSourceAttempts, 2, 'an existing file omitted from the first snapshot should trigger a source-context retry');
   assert.deepEqual(missingSourcePr.changedFiles.map(file => file.path), ['public/creator.html']);
+
+  // Invalid exact anchors are corrected once against the current file before any Git write.
+  let anchorCorrectionAttempts = 0;
+  const anchorCorrectionPr = await createElaWamyGitHubDraftPullRequest({
+    taskId: 'exact-anchor-correction-retry',
+    task: 'change flag',
+    report: 'Enable the test flag using a precise source replacement',
+    generateText: async prompt => {
+      anchorCorrectionAttempts++;
+      if (anchorCorrectionAttempts === 1) {
+        return JSON.stringify({
+          summary: 'Enable the flag',
+          test_plan: ['node --check public/js/example.js'],
+          changes: [{
+            path: 'public/js/example.js',
+            summary: 'Enable the flag',
+            replace: [{ old: 'const flag = false; // stale context', new: 'const flag = true;' }]
+          }]
+        });
+      }
+      assert.ok(prompt.includes('CURRENT ORIGINAL SOURCE: public/js/example.js'));
+      assert.ok(prompt.includes('const flag = false;'));
+      return JSON.stringify({
+        summary: 'Enable the flag using the current exact source',
+        test_plan: ['node --check public/js/example.js'],
+        changes: [{
+          path: 'public/js/example.js',
+          summary: 'Enable the flag',
+          replace: [{ old: 'const flag = false;', new: 'const flag = true;' }]
+        }]
+      });
+    }
+  });
+  assert.equal(anchorCorrectionAttempts, 2, 'a missing exact anchor should trigger one correction against current source');
+  assert.equal(anchorCorrectionPr.pullRequestDraft, true);
+  assert.deepEqual(anchorCorrectionPr.changedFiles.map(file => file.path), ['public/js/example.js']);
 
   // Invalid Gemini JSON is regenerated once rather than failing the whole task.
   let malformedJsonAttempts = 0;
