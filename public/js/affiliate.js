@@ -104,7 +104,17 @@ async function load() {
       }
     });
 
-    card.append(linkLabel, linkInput, stats, clickTrackingNote, copyButton);
+    const whatsappButton = makeTextElement('button', 'مشاركة عبر واتساب', 'btn');
+    whatsappButton.type = 'button';
+    whatsappButton.style.marginTop = '8px';
+    whatsappButton.style.backgroundColor = '#25D366';
+    whatsappButton.style.color = '#fff';
+    whatsappButton.addEventListener('click', () => {
+      const shareText = encodeURIComponent(`انضم إلى منصة ElaWamy عبر رابط الإحالة الخاص بي: ${link}`);
+      window.open(`https://wa.me/?text=${shareText}`, '_blank', 'noopener,noreferrer');
+    });
+
+    card.append(linkLabel, linkInput, stats, clickTrackingNote, copyButton, whatsappButton);
     box.replaceChildren(card);
   } catch (error) {
     console.error('AFFILIATE PROFILE LOAD ERROR:', error);
