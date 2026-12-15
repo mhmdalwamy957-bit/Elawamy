@@ -45,6 +45,34 @@ function showError(message) {
   addMessage('assistant', message);
 }
 
+async function copyTextToClipboard(value) {
+  const text = String(value ?? '');
+  if (window.isSecureContext && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall back to the selection-based clipboard API below.
+    }
+  }
+
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.setAttribute('aria-hidden', 'true');
+  textarea.style.cssText = 'position:fixed;inset:0 auto auto 0;width:1px;height:1px;opacity:0;pointer-events:none;';
+  document.body.appendChild(textarea);
+  try {
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+    return typeof document.execCommand === 'function' && document.execCommand('copy') === true;
+  } catch {
+    return false;
+  } finally {
+    textarea.remove();
+  }
+}
 
 function renderDrafts(drafts) {
   draftsBox.replaceChildren();
@@ -75,26 +103,37 @@ function renderDrafts(drafts) {
     const copyButton = document.createElement('button');
     copyButton.type = 'button';
     copyButton.className = 'ai-quiet-button';
-    copyButton.style.cssText = 'padding:6px 10px;font-size:12px;margin-top:6px;cursor:pointer;width:fit-content;';
+    copyButton.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;min-height:44px;max-width:100%;padding:10px 14px;font-size:14px;margin-top:8px;cursor:pointer;touch-action:manipulation;';
     copyButton.textContent = '📋 نسخ تفاصيل المسودة';
+    copyButton.setAttribute('aria-label', 'نسخ جميع تفاصيل مسودة الخدمة');
+    copyButton.setAttribute('aria-live', 'polite');
     copyButton.addEventListener('click', async () => {
-      const priceText = draft.price === null || draft.price === undefined ? 'غير محدد' : `${draft.price} ج.م`;
+      if (copyButton.disabled) return;
+      const priceText = draft.price === null || draft.price === undefined
+        ? 'غير محدد'
+        : `${Number(draft.price).toLocaleString('ar-EG')} ج.م`;
       const textToCopy = [
         `العنوان: ${draft.title || ''}`,
         `التصنيف: ${draft.category || ''}`,
         `السعر: ${priceText}`,
-        `مدة التسليم: ${draft.deliveryDays || 3} أيام`,
+        `مدة التسليم: ${Number(draft.deliveryDays || 3)} أيام`,
         `الوصف:\n${draft.description || ''}`
       ].join('\n');
-      try {
-        await navigator.clipboard.writeText(textToCopy);
-        const originalText = copyButton.textContent;
+      const originalText = '📋 نسخ تفاصيل المسودة';
+      copyButton.disabled = true;
+      const copied = await copyTextToClipboard(textToCopy);
+      if (copied) {
         copyButton.textContent = '✅ تم النسخ';
-        setTimeout(() => {
-          if (copyButton.isConnected) copyButton.textContent = originalText;
-        }, 1500);
-      } catch (err) {
-        window.alert('تعذر النسخ إلى الحافظة.');
+        window.setTimeout(() => {
+          if (!copyButton.isConnected) return;
+          copyButton.textContent = originalText;
+          copyButton.disabled = false;
+        }, 1800);
+      } else {
+        copyButton.textContent = 'تعذر النسخ';
+        window.alert('تعذر النسخ تلقائيًا. حدّد نص التفاصيل وانسخه يدويًا.');
+        copyButton.disabled = false;
+        copyButton.textContent = originalText;
       }
     });
 
