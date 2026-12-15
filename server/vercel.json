@@ -6,5 +6,10 @@
       "path": "/api/cron/barber-booking-cleanup",
       "schedule": "0 3 * * *"
     }
-  ]
+  ],
+  "functions": {
+    "index.js": {
+      "maxDuration": 300
+    }
+  }
 }
