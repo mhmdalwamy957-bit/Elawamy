@@ -3,7 +3,7 @@ const DEFAULT_FREE_FALLBACK_MODELS = Object.freeze([
   'google/gemma-4-31b-it:free'
 ]);
 
-const FREE_MODEL_PATTERN = /^[A-Za-z0-9._-]+\\/[A-Za-z0-9._-]+:free$/;
+const FREE_MODEL_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+:free$/;
 const RETRYABLE_OPENROUTER_STATUSES = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
 
 export function isElaWamyOpenRouterRetryableStatus(status) {
@@ -13,7 +13,7 @@ export function isElaWamyOpenRouterRetryableStatus(status) {
 export function getElaWamyOpenRouterRetryDelayMs({ attempt = 1, retryAfter = '' } = {}) {
   const raw = String(retryAfter || '').trim();
   let requestedMs = 0;
-  if (/^\\d+(?:\\.\\d+)?$/.test(raw)) requestedMs = Number(raw) * 1000;
+  if (/^\d+(?:\.\d+)?$/.test(raw)) requestedMs = Number(raw) * 1000;
   else if (raw) {
     const parsedAt = Date.parse(raw);
     if (Number.isFinite(parsedAt)) requestedMs = Math.max(0, parsedAt - Date.now());
