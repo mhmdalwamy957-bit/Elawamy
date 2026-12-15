@@ -72,10 +72,36 @@ function renderDrafts(drafts) {
     const description = document.createElement('p');
     description.textContent = draft.description || '';
 
+    const copyButton = document.createElement('button');
+    copyButton.type = 'button';
+    copyButton.className = 'ai-quiet-button';
+    copyButton.style.cssText = 'padding:6px 10px;font-size:12px;margin-top:6px;cursor:pointer;width:fit-content;';
+    copyButton.textContent = '📋 نسخ تفاصيل المسودة';
+    copyButton.addEventListener('click', async () => {
+      const priceText = draft.price === null || draft.price === undefined ? 'غير محدد' : `${draft.price} ج.م`;
+      const textToCopy = [
+        `العنوان: ${draft.title || ''}`,
+        `التصنيف: ${draft.category || ''}`,
+        `السعر: ${priceText}`,
+        `مدة التسليم: ${draft.deliveryDays || 3} أيام`,
+        `الوصف:\n${draft.description || ''}`
+      ].join('\n');
+      try {
+        await navigator.clipboard.writeText(textToCopy);
+        const originalText = copyButton.textContent;
+        copyButton.textContent = '✅ تم النسخ';
+        setTimeout(() => {
+          if (copyButton.isConnected) copyButton.textContent = originalText;
+        }, 1500);
+      } catch (err) {
+        window.alert('تعذر النسخ إلى الحافظة.');
+      }
+    });
+
     const status = document.createElement('small');
     status.textContent = 'مسودة خاصة — لم يتم النشر';
 
-    card.append(title, meta, description, status);
+    card.append(title, meta, description, copyButton, status);
     draftsBox.appendChild(card);
   }
 }
