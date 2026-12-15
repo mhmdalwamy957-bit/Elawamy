@@ -75,7 +75,37 @@ function renderDrafts(drafts) {
     const status = document.createElement('small');
     status.textContent = 'مسودة خاصة — لم يتم النشر';
 
-    card.append(title, meta, description, status);
+    const copyButton = document.createElement('button');
+    copyButton.type = 'button';
+    copyButton.className = 'ai-quiet-button';
+    copyButton.style.cssText = 'padding:6px 10px;font-size:12px;margin-top:6px;width:fit-content;';
+    copyButton.textContent = '📋 نسخ تفاصيل المسودة';
+    copyButton.setAttribute('aria-label', 'نسخ تفاصيل مسودة ' + (draft.title || ''));
+    copyButton.addEventListener('click', async () => {
+      const textToCopy = [
+        `عنوان الخدمة: ${draft.title || 'بدون عنوان'}`,
+        `التصنيف: ${draft.category || 'بدون تصنيف'}`,
+        `السعر: ${draft.price === null || draft.price === undefined ? 'غير محدد' : Number(draft.price) + ' ج.م'}`,
+        `مدة التسليم: ${Number(draft.deliveryDays || 3)} أيام`,
+        `الوصف:\n${draft.description || ''}`
+      ].join('\n');
+      try {
+        await navigator.clipboard.writeText(textToCopy);
+        const originalText = copyButton.textContent;
+        copyButton.textContent = '✅ تم النسخ';
+        copyButton.disabled = true;
+        setTimeout(() => {
+          if (copyButton.isConnected) {
+            copyButton.textContent = originalText;
+            copyButton.disabled = false;
+          }
+        }, 1500);
+      } catch (err) {
+        window.alert('تعذر النسخ تلقائيًا.');
+      }
+    });
+
+    card.append(title, meta, description, status, copyButton);
     draftsBox.appendChild(card);
   }
 }
