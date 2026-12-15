@@ -123,7 +123,7 @@ function renderDrafts(drafts) {
       copyButton.disabled = true;
       const copied = await copyTextToClipboard(textToCopy);
       if (copied) {
-        copyButton.textContent = '✅ تم النسخ';
+        copyButton.textContent = '✅ تم النسخ بنجاح';
         window.setTimeout(() => {
           if (!copyButton.isConnected) return;
           copyButton.textContent = originalText;
