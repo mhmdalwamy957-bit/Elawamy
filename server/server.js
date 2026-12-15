@@ -21,7 +21,11 @@ import {
   getElaWamyGitHubPullRequestChecks,
   dispatchElaWamyGitHubPublish
 } from './ai-team-github.js';
-import { buildElaWamyOpenRouterModelFallbacks } from './ai-team-openrouter.js';
+import {
+  buildElaWamyOpenRouterModelFallbacks,
+  isElaWamyOpenRouterRetryableStatus,
+  getElaWamyOpenRouterRetryDelayMs
+} from './ai-team-openrouter.js';
 import {
   verifyElaWamyProposalRequest,
   parseElaWamyProactiveProposal,
@@ -4167,82 +4171,111 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900, reasoni
     model,
     process.env.OPENROUTER_FREE_FALLBACK_MODELS
   );
-  const controller = new AbortController();
-  const safeReasoningEffort = ['minimal', 'low', 'medium', 'high'].includes(String(reasoningEffort).toLowerCase()) ? String(reasoningEffort).toLowerCase() : 'low';
-  const timeout = setTimeout(() => controller.abort(), 55_000);
-  try {
-    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': 'https://elawamy-8d7e9.web.app',
-        'X-Title': 'Elawamy AI'
-      },
-      body: JSON.stringify({
-        // OpenRouter tries these free models in order when a model/provider is unavailable.
-        // The list builder rejects any paid model to preserve the no-cost configuration.
-        models: fallbackModels,
-        messages: [
-          { role: 'system', content: 'أنت مراجع مستقل لإجابات فريق العوامي. لا تخترع معلومات أو حقائق أو قدرات غير مثبتة. صحح الأخطاء والنواقص فقط، وحافظ على اللغة العربية المصرية الواضحة. أعد الإجابة النهائية مباشرة دون شرح داخلي أو ذكر سلسلة التفكير.' },
-          { role: 'user', content: prompt }
-        ],
-        max_tokens: maxTokens,
-        reasoning: { effort: safeReasoningEffort },
-        temperature: 0.15,
-        provider: { data_collection: 'deny', zdr: true }
-      }),
-      signal: controller.signal
+  const safeReasoningEffort = ['minimal', 'low', 'medium', 'high'].includes(String(reasoningEffort).toLowerCase())
+    ? String(reasoningEffort).toLowerCase()
+    : 'low';
+  const requestBody = JSON.stringify({
+    models: fallbackModels,
+    messages: [
+      { role: 'system', content: 'أنت مراجع مستقل لإجابات فريق العوامي. لا تخترع معلومات أو حقائق أو قدرات غير مثبتة. صحح الأخطاء والنواقص فقط، وحافظ على اللغة العربية المصرية الواضحة. أعد الإجابة النهائية مباشرة دون شرح داخلي أو ذكر سلسلة التفكير.' },
+      { role: 'user', content: prompt }
+    ],
+    max_tokens: maxTokens,
+    reasoning: { effort: safeReasoningEffort },
+    temperature: 0.15,
+    provider: { data_collection: 'deny', zdr: true }
+  });
+  const maxAttempts = 3;
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 38_000);
+    try {
+      const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': 'https://elawamy-8d7e9.web.app',
+          'X-Title': 'Elawamy AI'
+        },
+        body: requestBody,
+        signal: controller.signal
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const metadata = data?.error?.metadata && typeof data.error.metadata === 'object'
+          ? data.error.metadata
+          : {};
+        const retryAfter = String(response.headers.get('retry-after') || '');
+        const details = [
+          data?.error?.message,
+          metadata.limit_source,
+          metadata.error_type,
+          metadata.provider_code,
+          retryAfter ? 'retry-after=' + retryAfter : '',
+          response.headers.get('x-ratelimit-remaining') ? 'remaining=' + response.headers.get('x-ratelimit-remaining') : ''
+        ].filter(Boolean).map(value => String(value).slice(0, 120));
+        const error = new Error(`OpenRouter reviewer returned ${response.status}${details.length ? ': ' + details.join(' | ') : ''}`);
+        error.status = response.status;
+        error.limitSource = String(metadata.limit_source || '');
+        error.providerCode = String(metadata.provider_code || '');
+        error.retryAfter = retryAfter;
+        throw error;
+      }
+
+      const choice = data?.choices?.[0] || {};
+      const message = choice.message || {};
+      if (data?.error || choice.error || choice.finish_reason === 'error') {
+        const failure = data?.error || choice.error || {};
+        throw new Error('OpenRouter reviewer completed with provider error: ' + String(failure.message || choice.finish_reason || 'unknown').slice(0, 180));
+      }
+      const responseContent = message.content;
+      const text = typeof responseContent === 'string'
+        ? responseContent.trim()
+        : Array.isArray(responseContent)
+          ? responseContent.filter(part => part?.type === 'text').map(part => String(part.text || '')).join('\n').trim()
+          : '';
+      if (!text) {
+        const usage = data?.usage || {};
+        const completion = Number(usage.completion_tokens || 0);
+        const reasoning = Number(usage.completion_tokens_details?.reasoning_tokens || 0);
+        const diagnostics = [
+          'model=' + String(data?.model || 'unknown').slice(0, 100),
+          'finish_reason=' + String(choice.finish_reason || 'missing').slice(0, 40),
+          'completion_tokens=' + completion,
+          'reasoning_tokens=' + reasoning,
+          'generation=' + String(response.headers.get('x-generation-id') || data?.id || 'unknown').slice(0, 100)
+        ].join(' | ');
+        throw new Error('OpenRouter reviewer returned an empty response: ' + diagnostics);
+      }
+      return text.slice(0, 18_000);
+    } catch (error) {
+      const timedOut = error?.name === 'AbortError' || error?.name === 'TimeoutError';
+      const transientEmpty = /OpenRouter reviewer returned an empty response/i.test(String(error?.message || ''));
+      const retryable = isElaWamyOpenRouterRetryableStatus(error?.status) || timedOut || transientEmpty;
+      if (!retryable || attempt >= maxAttempts) throw error;
+      lastError = error;
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    const retryDelay = getElaWamyOpenRouterRetryDelayMs({
+      attempt,
+      retryAfter: lastError?.retryAfter || ''
     });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const metadata = data?.error?.metadata && typeof data.error.metadata === 'object'
-        ? data.error.metadata
-        : {};
-      const details = [
-        data?.error?.message,
-        metadata.limit_source,
-        metadata.error_type,
-        metadata.provider_code,
-        response.headers.get('retry-after') ? 'retry-after=' + response.headers.get('retry-after') : '',
-        response.headers.get('x-ratelimit-remaining') ? 'remaining=' + response.headers.get('x-ratelimit-remaining') : ''
-      ].filter(Boolean).map(value => String(value).slice(0, 120));
-      const error = new Error(`OpenRouter reviewer returned ${response.status}${details.length ? ': ' + details.join(' | ') : ''}`);
-      error.status = response.status;
-      error.limitSource = String(metadata.limit_source || '');
-      error.providerCode = String(metadata.provider_code || '');
-      error.retryAfter = String(response.headers.get('retry-after') || '');
-      throw error;
-    }
-    const choice = data?.choices?.[0] || {};
-    const message = choice.message || {};
-    if (data?.error || choice.error || choice.finish_reason === 'error') {
-      const failure = data?.error || choice.error || {};
-      throw new Error('OpenRouter reviewer completed with provider error: ' + String(failure.message || choice.finish_reason || 'unknown').slice(0, 180));
-    }
-    const responseContent = message.content;
-    const text = typeof responseContent === 'string'
-      ? responseContent.trim()
-      : Array.isArray(responseContent)
-        ? responseContent.filter(part => part?.type === 'text').map(part => String(part.text || '')).join('\n').trim()
-        : '';
-    if (!text) {
-      const usage = data?.usage || {};
-      const completion = Number(usage.completion_tokens || 0);
-      const reasoning = Number(usage.completion_tokens_details?.reasoning_tokens || 0);
-      const diagnostics = [
-        'model=' + String(data?.model || 'unknown').slice(0, 100),
-        'finish_reason=' + String(choice.finish_reason || 'missing').slice(0, 40),
-        'completion_tokens=' + completion,
-        'reasoning_tokens=' + reasoning,
-        'generation=' + String(response.headers.get('x-generation-id') || data?.id || 'unknown').slice(0, 100)
-      ].join(' | ');
-      throw new Error('OpenRouter reviewer returned an empty response: ' + diagnostics);
-    }
-    return text.slice(0, 18_000);
-  } finally {
-    clearTimeout(timeout);
+    console.warn('ELAWAMY OPENROUTER RETRY:', JSON.stringify({
+      attempt,
+      maxAttempts,
+      status: Number(lastError?.status || 0) || null,
+      delayMs: retryDelay,
+      limitSource: String(lastError?.limitSource || '').slice(0, 80)
+    }));
+    await new Promise(resolve => setTimeout(resolve, retryDelay));
   }
+
+  throw lastError || new Error('OPENROUTER_REVIEW_UNAVAILABLE');
 }
 
 async function reviewElaWamyAiOutput({ apiKey, model, originalPrompt, draft, purpose = 'customer' }) {

@@ -27,7 +27,7 @@ concurrency:
 jobs:
   propose:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - name: Generate one safe proposal that requires admin approval
         env:
@@ -95,7 +95,7 @@ jobs:
               'x-elawamy-proposal-signature': signature
             },
             body: bodyText,
-            signal: AbortSignal.timeout(110_000)
+            signal: AbortSignal.timeout(270_000)
           });
           const data = await response.json().catch(() => ({}));
           if (!response.ok) {
