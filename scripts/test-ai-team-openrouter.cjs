@@ -5,8 +5,19 @@ const assert = require('node:assert/strict');
 (async () => {
   const {
     buildElaWamyOpenRouterModelFallbacks,
-    getElaWamyOpenRouterFreeFallbackDefaults
+    getElaWamyOpenRouterFreeFallbackDefaults,
+    isElaWamyOpenRouterRetryableStatus,
+    getElaWamyOpenRouterRetryDelayMs
   } = await import('../server/ai-team-openrouter.js');
+
+  assert.equal(isElaWamyOpenRouterRetryableStatus(429), true);
+  assert.equal(isElaWamyOpenRouterRetryableStatus(503), true);
+  assert.equal(isElaWamyOpenRouterRetryableStatus(401), false);
+  assert.equal(isElaWamyOpenRouterRetryableStatus(402), false);
+  assert.equal(getElaWamyOpenRouterRetryDelayMs({ attempt: 1 }), 1800);
+  assert.equal(getElaWamyOpenRouterRetryDelayMs({ attempt: 2 }), 4500);
+  assert.equal(getElaWamyOpenRouterRetryDelayMs({ attempt: 1, retryAfter: '3' }), 3000);
+  assert.equal(getElaWamyOpenRouterRetryDelayMs({ attempt: 1, retryAfter: '999' }), 10000);
 
   const defaults = getElaWamyOpenRouterFreeFallbackDefaults();
   assert.ok(defaults.length >= 2);
