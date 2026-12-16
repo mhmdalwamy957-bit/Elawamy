@@ -75,8 +75,24 @@ export function parseElaWamyProactiveProposal(raw, reviewedPaths = []) {
   const benefit = cleanText(parsed.benefit, 900);
   const whySelected = cleanText(parsed.whySelected, 900);
   const alternativesConsidered = cleanStringArray(parsed.alternativesConsidered, 3, 360);
+  const candidateIdeas = cleanStringArray(parsed.candidateIdeas, 5, 360);
   const assumptions = cleanStringArray(parsed.assumptions, 4, 300);
   const tradeoffs = cleanStringArray(parsed.tradeoffs, 4, 300);
+  const rawScore = parsed.priorityScore && typeof parsed.priorityScore === 'object' ? parsed.priorityScore : {};
+  const scoreValues = ['userImpact', 'novelty', 'feasibility', 'confidence'].map(key => Number(rawScore[key]));
+  const scoreComplete = scoreValues.every(value => Number.isInteger(value) && value >= 1 && value <= 5);
+  const priorityScore = scoreComplete ? {
+    userImpact: Number(rawScore.userImpact),
+    novelty: Number(rawScore.novelty),
+    feasibility: Number(rawScore.feasibility),
+    confidence: Number(rawScore.confidence),
+    total: Math.round((
+      Number(rawScore.userImpact) * 0.40 +
+      Number(rawScore.novelty) * 0.25 +
+      Number(rawScore.feasibility) * 0.20 +
+      Number(rawScore.confidence) * 0.15
+    ) * 20)
+  } : null;
   const riskLevel = String(parsed.riskLevel || '').toLowerCase();
   const reviewed = new Set((Array.isArray(reviewedPaths) ? reviewedPaths : []).map(path => String(path)));
   const files = cleanStringArray(parsed.files, 6, 220).filter(path =>
@@ -104,6 +120,7 @@ export function parseElaWamyProactiveProposal(raw, reviewedPaths = []) {
   if (!['low', 'medium'].includes(riskLevel)) throw new Error('AI_TEAM_PROPOSAL_RISK_TOO_HIGH');
   if (files.length < 1 || evidence.length < 1) throw new Error('AI_TEAM_PROPOSAL_NO_VERIFIED_FILES');
   if (steps.length < 2 || acceptanceCriteria.length < 2 || testPlan.length < 1) throw new Error('AI_TEAM_PROPOSAL_PLAN_INCOMPLETE');
+  if (candidateIdeas.length < 3 || !priorityScore) throw new Error('AI_TEAM_PROPOSAL_DEPTH_INCOMPLETE');
 
   return {
     recommendationAvailable: true,
@@ -114,6 +131,8 @@ export function parseElaWamyProactiveProposal(raw, reviewedPaths = []) {
     benefit,
     whySelected,
     alternativesConsidered,
+    candidateIdeas,
+    priorityScore,
     assumptions,
     tradeoffs,
     riskLevel,
@@ -147,6 +166,12 @@ export function buildElaWamyProactiveProposalTask(proposal) {
     '',
     'البدائل التي تمت مقارنتها:',
     ...proposal.alternativesConsidered.map((item, index) => (index + 1) + '. ' + item),
+    '',
+    'أفكار أخرى قيّمها الفريق قبل اختيار المقترح:',
+    ...proposal.candidateIdeas.map((item, index) => (index + 1) + '. ' + item),
+    '',
+    'درجة الأولوية من 100 (قيمة المستخدم 40%، الجدة 25%، قابلية التنفيذ 20%، قوة الدليل 15%): ' + proposal.priorityScore.total,
+    'التقييم من 5: قيمة المستخدم ' + proposal.priorityScore.userImpact + '، الجدة ' + proposal.priorityScore.novelty + '، قابلية التنفيذ ' + proposal.priorityScore.feasibility + '، قوة الدليل ' + proposal.priorityScore.confidence,
     '',
     'الافتراضات التي تحتاج تحققًا:',
     ...proposal.assumptions.map(item => '- ' + item),
@@ -189,6 +214,13 @@ export function buildElaWamyProactiveProposalReport(proposal, repository) {
     '',
     '## البدائل التي تمت مقارنتها',
     ...proposal.alternativesConsidered.map((item, index) => (index + 1) + '. ' + item),
+    '',
+    '## فرص أخرى قيّمها الفريق قبل الاختيار',
+    ...proposal.candidateIdeas.map((item, index) => (index + 1) + '. ' + item),
+    '',
+    '## تقييم الأولوية',
+    'الدرجة الموزونة: ' + proposal.priorityScore.total + '/100',
+    'قيمة المستخدم: ' + proposal.priorityScore.userImpact + '/5 · الجدة: ' + proposal.priorityScore.novelty + '/5 · قابلية التنفيذ: ' + proposal.priorityScore.feasibility + '/5 · قوة الدليل: ' + proposal.priorityScore.confidence + '/5',
     '',
     '## الافتراضات التي تحتاج تحققًا',
     ...proposal.assumptions.map(item => '- ' + item),

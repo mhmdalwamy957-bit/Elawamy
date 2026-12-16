@@ -4930,7 +4930,7 @@ app.get(
       return res.json({
         ok: true,
         ...normalizeElaWamyAiTeamSettings({
-          frequencyPerDay: scheduler.frequencyPerDay,
+          proposalsPerDay: scheduler.proposalsPerDay ?? scheduler.frequencyPerDay,
           notifications: personal.notifications
         })
       });
@@ -4958,7 +4958,8 @@ app.post(
       const batch = db.batch();
       const updatedAt = admin.firestore.FieldValue.serverTimestamp();
       batch.set(db.collection('aiTeamSettings').doc('scheduler'), {
-        frequencyPerDay: settings.frequencyPerDay,
+        proposalsPerDay: settings.proposalsPerDay,
+        frequencyPerDay: settings.proposalsPerDay,
         updatedBy: req.user.uid,
         updatedAt
       }, { merge: true });
@@ -5213,11 +5214,11 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     const schedulerSettings = normalizeElaWamyAiTeamSettings(schedulerSnap.exists ? schedulerSnap.data() : {});
     const manualRun = body.manual === true && String(body.slot || '') === 'manual';
     const slot = manualRun ? 'manual' : Number(body.slot);
-    if (!manualRun && (!Number.isInteger(slot) || slot < 0 || slot > 3)) {
+    if (!manualRun && (!Number.isInteger(slot) || slot < 0 || slot > 9)) {
       return res.status(400).json({ error: 'INVALID_AI_TEAM_PROPOSAL_SLOT' });
     }
-    if (!manualRun && !getElaWamyEnabledProposalSlots(schedulerSettings.frequencyPerDay).includes(slot)) {
-      return res.json({ ok: true, created: false, skipped: true, reason: 'slot_not_enabled', frequencyPerDay: schedulerSettings.frequencyPerDay });
+    if (!manualRun && !getElaWamyEnabledProposalSlots(schedulerSettings.proposalsPerDay).includes(slot)) {
+      return res.json({ ok: true, created: false, skipped: true, reason: 'slot_not_enabled', proposalsPerDay: schedulerSettings.proposalsPerDay });
     }
     const dayKey = getElaWamyCairoDateKey();
     runRef = db.collection('aiTeamProposalRuns').doc(manualRun ? dayKey + '__manual' : dayKey + '__slot-' + slot);
@@ -5237,22 +5238,42 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     });
     if (!reserved) return res.json({ ok: true, created: false, skipped: true, reason: existingRunStatus || 'already_processed_today' });
 
-    const recentTasks = await db.collection('aiTeamTasks').orderBy('createdAt', 'desc').limit(50).get();
-    const activeStatuses = new Set([
-      'pending_review','preparing_pr','draft_pr_created','revising','preparing_final_review',
-      'final_review_checks_pending','awaiting_final_review','awaiting_final_approval',
-      'publish_dispatching','publish_dispatched','publish_result_unknown','publish_deployment_failed','publish_verification_failed'
-    ]);
-    const activeProposal = recentTasks.docs.find(doc => {
+    const recentTasks = await db.collection('aiTeamTasks').orderBy('createdAt', 'desc').limit(80).get();
+    const recentProposalDocs = recentTasks.docs
+      .filter(doc => doc.data()?.source === 'scheduled_proposal')
+      .slice(0, 25);
+    const recentProposalContext = recentProposalDocs.map(doc => {
       const data = doc.data() || {};
-      return data.source === 'scheduled_proposal' && activeStatuses.has(String(data.status || ''));
-    });
-    if (activeProposal) {
+      return {
+        title: String(data.proposal?.title || data.task || '').slice(0, 160),
+        type: String(data.proposal?.proposalType || 'unknown'),
+        opportunity: String(data.proposal?.opportunity || data.proposal?.problem || '').slice(0, 360),
+        status: String(data.status || ''),
+        createdAt: data.createdAt?.toDate?.()?.toISOString?.() || null
+      };
+    }).filter(item => item.title).map(item => JSON.stringify(item)).join('\n');
+
+    // Reserve one of the selected 5/10 daily idea slots. Unresolved proposals do not
+    // block the remaining daily ideas; every proposal remains approval-only.
+    const dailyRunsSnap = await db.collection('aiTeamProposalRuns')
+      .where('dayKey', '==', dayKey)
+      .limit(20)
+      .get();
+    const reservedToday = dailyRunsSnap.docs.filter(doc =>
+      ['queued', 'generating', 'created'].includes(String(doc.data()?.status || ''))
+    ).length;
+    if (reservedToday > schedulerSettings.proposalsPerDay) {
       await runRef.set({
-        status: 'skipped_pending_proposal', taskId: activeProposal.id,
+        status: 'quota_reached',
+        proposalsPerDay: schedulerSettings.proposalsPerDay,
+        reservedToday,
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
       }, { merge: true });
-      return res.json({ ok: true, created: false, skipped: true, reason: 'an_unresolved_proposal_exists', taskId: activeProposal.id });
+      return res.json({
+        ok: true, created: false, skipped: true,
+        reason: 'daily_proposal_limit_reached',
+        proposalsPerDay: schedulerSettings.proposalsPerDay
+      });
     }
 
     const apiKey = process.env.GEMINI_API_KEY;
@@ -5267,9 +5288,9 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     const model = String(process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
     if (!/^[a-zA-Z0-9._-]{3,100}$/.test(model)) throw new Error('INVALID_GEMINI_MODEL');
 
-    const scanTask = 'مراجعة استباقية عميقة للموقع والتطبيق: افهم بنية المنتج ومسارات المستخدم والميزات الموجودة والوظائف المقابلة قبل اقتراح تطوير جديد مفيد حتى لو لم يوجد عطل. افحص التكرار والاعتماديات وتجربة الهاتف والأمان والأداء وقابلية الصيانة.';
+    const scanTask = 'مراجعة استباقية استراتيجية عميقة للموقع والتطبيق: افهم قيمة المنتج ورحلات العميل والبائع والأدمن والميزات الحالية وصفحاتها وواجهات API والبيانات؛ ابحث عن فرص ميزات جديدة وتحسينات اكتشاف الخدمات والبحث والتحويل والاحتفاظ وسهولة الاستخدام على الهاتف وإمكانية الوصول والثقة والاعتمادية، حتى إن لم توجد أعطال. افحص التكرار والاعتماديات والأمان والأداء والتكلفة وقابلية الصيانة.';
     const repository = await getElaWamyGitHubRepositorySnapshot({
-      task: scanTask, includeContents: true, maxFiles: 22, maxTotalChars: 100_000
+      task: scanTask, includeContents: true, maxFiles: 26, maxTotalChars: 115_000
     });
     const groupBriefs = ELAWAMY_AI_TEAM_GROUPS.map((group, index) => [
       (index + 1) + '. ' + group.name,
@@ -5279,22 +5300,23 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       'أنت المنسق الرئيسي لفريق تطوير العوامي. في كل مراجعة، ابحث عن تحديث جديد ذي قيمة للمستخدم حتى لو كان الموقع يعمل بلا أعطال.',
       'لا تجعل وجود عيب أو bug شرطًا للاقتراح. يمكنك اقتراح ميزة جديدة مكملة لما هو موجود، أو تطوير ميزة قائمة، أو تحسين تجربة الهاتف، أو تسهيل رحلة المستخدم، أو تحسين الوصول والوضوح والأداء.',
       'استخدم مسحًا عميقًا على مراحل: افهم بنية المنتج ورحلات المستخدم، وتتبع الميزات القائمة بين الصفحات والـAPI والتخزين، ثم حدد الفجوات التي تدعمها الأدلة.',
-      'قبل اختيار اقتراح، قارن داخليًا ثلاث فرص على الأقل، وافحص لكل فرصة: القيمة للمستخدم، تكرارها مع ميزة موجودة، سهولة الوصول، أثرها على الهاتف، الاعتماديات، المخاطر، تكلفة الصيانة، الاختبارات والتراجع. لا تعرض سلسلة التفكير؛ اعرض الخلاصة والمقارنة فقط.',
+      'أنشئ داخليًا قائمة من خمس فرص مختلفة على الأقل قبل الاختيار. قارنها على أساس: حجم مشكلة المستخدم أو الفرصة، عدد الرحلات المستفيدة، الجِدّة وعدم التكرار، قوة الدليل من الملفات، سهولة التنفيذ، ملاءمة الهاتف، الخصوصية والأمان، التكلفة التشغيلية والصيانة، المخاطر، الاختبارات وخطة التراجع. لا تتوقف عند أول فكرة مقبولة؛ اختر الأعلى قيمة مع أصغر نطاق آمن. لا تعرض سلسلة التفكير الداخلية؛ اعرض أسماء الأفكار التي تمت مقارنتها وملخص الأسباب والدرجات فقط.',
       'افحص ملفات الواجهات والمسارات الحالية لتستنتج فرصة تطوير حقيقية ومحددة لم تُنفذ بالفعل. اربط الاقتراح بأدلة ومسارات تمت قراءتها، ولا تقترح أفكارًا عامة أو مكررة أو ميزة موجودة بالفعل.',
       'تحدّ اقتراحك بنفسك: ما الذي يثبت وجود حاجة؟ هل توجد وظيفة مشابهة باسم آخر أو في صفحة أخرى؟ هل يتطلب الاقتراح صلاحيات أو بيانات لا نملكها؟ ما أسوأ أثر جانبي محتمل؟ وما الاختبار الذي يمنع regression؟',
       'الأدلة المتاحة مقتصرة على مقتطفات المستودع والمسارات المذكورة أدناه. لا تدّعِ اختبارًا أو تشغيلًا أو تعديلًا لم يحدث، ولا تخترع احتياجًا أو قدرة غير موجودة.',
-      'خذ مراجعات المجموعات الثماني والتخصصات الثمانين في الاعتبار، ثم اختر أفضل تحديث واحد للموافقة البشرية، وليس بالضرورة إصلاحًا لمشكلة.',
+      'استخدم منظور المجموعات الثماني والتخصصات الثمانين: المعمارية والمنتج، الويب، الهاتف، الخادم وAPI، Firebase والبيانات، الأمان والخصوصية، الاختبارات والجودة، والتشغيل والإصدار. لا تدّعِ أنها 80 نماذج مستقلة. اختر فكرة واحدة فقط في كل موعد، واسمح بتقديم أفكار أخرى في المواعيد التالية حتى لو كان اقتراح سابق ينتظر قرار الأدمن.',
       'استخدم proposalType من: new_feature أو enhancement أو experience أو bugfix. اجعل new_feature أو enhancement أو experience هو الاختيار المعتاد عندما يكون الموقع سليمًا.',
-      'يجب أن يكون الاقتراح صغيرًا ومحددًا وقابلًا للتراجع وذا فائدة واضحة. اذكر لماذا هو أفضل من بديلين آخرين، والافتراضات التي يعتمد عليها، والمقايضات أو الآثار التي ستظل قائمة.',
+      'يجب أن يكون الاقتراح محددًا وقابلًا للتنفيذ والتراجع وذا قيمة واضحة. أرفق ثلاثة إلى خمسة أفكار أخرى تمت مقارنتها (غير الفكرة المختارة)، وبديلين على الأقل، وافتراضات ومقايضات. قيّم الفكرة المختارة من 1 إلى 5 في قيمة المستخدم userImpact والجِدّة novelty وقابلية التنفيذ feasibility وقوة الدليل confidence. الدرجات ليست انطباعًا: اربط كل درجة بدليل أو توضيح مختصر. الدرجة الموزونة من 100 تحسبها الخوادم، لا النموذج.',
       'لا تقترح تعديل firestore.rules أو قواعد Firebase أو إعدادات النشر أو GitHub Actions أو الأسرار أو الدفع أو البيانات المالية أو ملفات lock أو التبعيات. لا تقترح تغيير بيانات الإنتاج.',
       'لا تُرجع recommendationAvailable=false لمجرد عدم وجود عطل. استخدمها فقط إذا لم تجد بعد مراجعة الملفات أي فرصة تطوير مفيدة ومحددة وآمنة وغير مكررة.',
-      'أعد JSON صالحًا فقط بالهيكل: {"recommendationAvailable":true,"proposalType":"new_feature|enhancement|experience|bugfix","title":"عنوان تحديث واضح","opportunity":"فرصة التطوير أو السياق الحالي والدليل، ولا يشترط وصف عطل","benefit":"الفائدة للمستخدم","whySelected":"لماذا هذا الخيار أفضل من البدائل بناءً على الأدلة","alternativesConsidered":["بديل 1 ولماذا لم يختر","بديل 2 ولماذا لم يختر"],"assumptions":["افتراض يحتاج تحققًا"],"tradeoffs":["مقايضة أو أثر جانبي محتمل"],"riskLevel":"low|medium","files":["مسارات موجودة تمت قراءتها فقط"],"evidence":[{"path":"مسار تمت قراءته","detail":"دليل من الملف يثبت مكان أو فرصة التطوير"}],"steps":["خطوة تنفيذ دقيقة"],"acceptanceCriteria":["شرط قبول يمكن اختباره"],"testPlan":["اختبار مطلوب"]}.',
+      'أعد JSON صالحًا فقط بالهيكل: {"recommendationAvailable":true,"proposalType":"new_feature|enhancement|experience|bugfix","title":"عنوان تحديث واضح","opportunity":"فرصة التطوير أو السياق الحالي والدليل، ولا يشترط وصف عطل","benefit":"الفائدة للمستخدم","whySelected":"لماذا هذا الخيار أفضل من البدائل بناءً على الأدلة","alternativesConsidered":["بديل 1 ولماذا لم يختر","بديل 2 ولماذا لم يختر"],"candidateIdeas":["فكرة بديلة 1","فكرة بديلة 2","فكرة بديلة 3"],"priorityScore":{"userImpact":4,"novelty":4,"feasibility":4,"confidence":4},"assumptions":["افتراض يحتاج تحققًا"],"tradeoffs":["مقايضة أو أثر جانبي محتمل"],"riskLevel":"low|medium","files":["مسارات موجودة تمت قراءتها فقط"],"evidence":[{"path":"مسار تمت قراءته","detail":"دليل من الملف يثبت مكان أو فرصة التطوير"}],"steps":["خطوة تنفيذ دقيقة"],"acceptanceCriteria":["شرط قبول يمكن اختباره"],"testPlan":["اختبار مطلوب"]}.',
       'إذا لم يوجد اقتراح: {"recommendationAvailable":false,"reason":"سبب موجز"}.',
       'المجموعات والتخصصات:\n' + groupBriefs,
       'المستودع: ' + repository.repository,
       'الفرع الأساسي: ' + repository.baseBranch,
       'Commit: ' + repository.headSha,
       'الملفات التي قُرئت: ' + repository.reviewedFiles + ' من أصل ' + repository.totalFiles,
+      'المقترحات الحديثة التي يجب تجنب تكرارها (العنوان والسياق والحالة):\n' + (recentProposalContext || 'لا توجد مقترحات سابقة مسجلة.'),
       'المسارات المقروءة: ' + repository.reviewedPaths.join(', '),
       'محتوى الملفات:\n' + repository.contextText
     ].join('\n\n');
@@ -5307,12 +5329,13 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       prompt: [
         'أنت مراجع مستقل خصومي لاقتراح فريق العوامي. لا توافق تلقائيًا على اقتراح Gemini ولا تشترط وجود bug أو عطل لقبول تطوير مفيد.',
         'أعد فحص الأدلة ومسارات التنفيذ في السياق. تحقّق من وجود الوظيفة الحالية أو احتمال تكرارها في ملفات أخرى، وحدد ما إذا كانت الحاجة والميزة المقترحة مدعومتين فعلًا.',
-        'قارن الاقتراح ببديلين، وافحص القيمة مقابل تكلفة التنفيذ والصيانة والأداء وتجربة الهاتف وإمكانية التراجع والمخاطر والاختبارات.',
+        'راجع بصورة خصومية قائمة الأفكار البديلة والدرجة الموزونة. هل توجد فكرة أعلى قيمة أو أكثر جدة؟ هل الدرجات الأربع مدعومة بالأدلة أم متفائلة؟ هل الفكرة المختارة تكرر اقتراحًا حديثًا بصياغة مختلفة؟ افحص القيمة مقابل تكلفة التنفيذ والصيانة والأداء وتجربة الهاتف وإمكانية التراجع والمخاطر والاختبارات.',
         'ابحث عن افتراضات مخفية أو ادعاءات غير مثبتة أو أثر جانبي على رحلة المستخدم أو بياناته. لا تخترع معلومات أو ملفات أو نتائج اختبارات.',
         'افحص أن الملفات والأدلة موجودة ضمن قائمة reviewedPaths، وأن الخطة لا تمس قواعد Firestore أو الأسرار أو الدفع أو النشر أو بيانات الإنتاج.',
         'إذا كان الاقتراح مكررًا أو ضعيف القيمة أو غير محدد أو لم يكن الدليل كافيًا، أعد recommendationAvailable=false. لا ترفضه لمجرد أن الموقع لا يحتوي على خطأ.',
         'يجب أن يتضمن whySelected وبديلين على الأقل وassumptions وtradeoffs. لا تعرض سلسلة التفكير الداخلية؛ أعد أسباب القرار والأدلة فقط.',
         'أعد JSON صالحًا فقط بنفس البنية المطلوبة. لا تضف Markdown ولا معلومات غير مثبتة.',
+        'المقترحات الحديثة التي يجب فحص عدم تكرارها:\n' + (recentProposalContext || 'لا توجد مقترحات سابقة مسجلة.'),
         'المسارات المقروءة: ' + repository.reviewedPaths.join(', '),
         'محتوى المستودع الذي تمت قراءته:\n' + repository.contextText,
         'اقتراح Gemini الأولي:\n' + initialProposal
@@ -5337,7 +5360,7 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       systemInstruction: [
         'أنت المحكّم النهائي لاقتراح فريق العوامي بعد تحليل Gemini ومراجعة OpenRouter المستقلة.',
         'لا تتبنّ أي نتيجة لمجرد أن نموذجًا آخر ذكرها. تحقّق من كل دليل ومسار داخل محتوى المستودع المرفق.',
-        'افحص التكرار عبر الصفحات والوظائف والمسارات، واقبل الاقتراح فقط إذا كانت له قيمة إضافية حقيقية. قارن البدائل والمخاطر والافتراضات والمقايضات.',
+        'افحص التكرار عبر الصفحات والوظائف والمسارات والمقترحات السابقة، واقبل الاقتراح فقط إذا كانت له قيمة إضافية حقيقية. اختبر نقديًا قائمة الأفكار البديلة ودرجات قيمة المستخدم والجدة وقابلية التنفيذ وقوة الدليل، وخفّض أي درجة مبالغ فيها. قارن البدائل والمخاطر والافتراضات والمقايضات.',
         'إذا لم يثبت الاحتياج أو لم تكن الأدلة كافية أو كان الاقتراح مكررًا، أعد recommendationAvailable=false.',
         'إذا أبقيت الاقتراح، حسّن صياغته وخطة اختباره ومعايير قبوله دون توسيع نطاق الملفات. لا تضف مسارات غير مقروءة.',
         'لا تعرض سلسلة التفكير الداخلية. أعد JSON النهائي وأسباب القرار المختصرة فقط.'
@@ -5345,6 +5368,7 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       prompt: [
         'المهمة: اختيار أفضل اقتراح واحد مفيد للمستخدم، مع رفض التكرار والافتراضات غير المدعومة.',
         'المستودع: ' + repository.repository + ' · Commit: ' + repository.headSha,
+        'المقترحات الحديثة التي يجب تجنبها:\n' + (recentProposalContext || 'لا توجد مقترحات سابقة مسجلة.'),
         'المسارات التي قرأها الفريق فقط: ' + repository.reviewedPaths.join(', '),
         'محتوى الملفات المقروءة:\n' + repository.contextText,
         'اقتراح Gemini الأولي:\n' + initialProposal,
@@ -5363,6 +5387,27 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
       }, { merge: true });
       return res.json({ ok: true, created: false, reason: proposal.reason });
+    }
+
+    const normalizeProposalTitle = value => String(value || '')
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/[\u064B-\u065F\u0670]/g, '')
+      .replace(/[^\p{L}\p{N}]+/gu, '');
+    const selectedTitleKey = normalizeProposalTitle(proposal.title);
+    const matchingRecentTitle = recentProposalDocs.find(doc =>
+      normalizeProposalTitle(doc.data()?.proposal?.title || '') === selectedTitleKey
+    );
+    if (matchingRecentTitle) {
+      await runRef.set({
+        status: 'no_proposal',
+        reason: 'duplicate_recent_title',
+        duplicateTaskId: matchingRecentTitle.id,
+        sourceCommit: repository.headSha,
+        proposalReviewStage: 'duplicate_guard',
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      return res.json({ ok: true, created: false, reason: 'duplicate_recent_title' });
     }
 
     const task = buildElaWamyProactiveProposalTask(proposal);
@@ -5390,6 +5435,8 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
         benefit: proposal.benefit,
         whySelected: proposal.whySelected,
         alternativesConsidered: proposal.alternativesConsidered,
+        candidateIdeas: proposal.candidateIdeas,
+        priorityScore: proposal.priorityScore,
         assumptions: proposal.assumptions,
         tradeoffs: proposal.tradeoffs,
         riskLevel: proposal.riskLevel, files: proposal.files, evidence: proposal.evidence,
@@ -5407,6 +5454,7 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     });
     await runRef.set({
       status: 'created', taskId: taskRef.id, sourceCommit: repository.headSha,
+      proposalsPerDay: schedulerSettings.proposalsPerDay, slot,
       updatedAt: admin.firestore.FieldValue.serverTimestamp()
     }, { merge: true });
     await sendElaWamyAiTeamPush({
