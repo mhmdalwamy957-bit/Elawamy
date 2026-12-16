@@ -1,4 +1,5 @@
 import { app, auth, onAuthStateChanged, getIdToken } from './firebase.js';
+import { showElaWamySystemNotification } from './ai-team-notifications.js';
 
 const API_BASE = 'https://elawamy-file-server.vercel.app';
 const authStatus = document.getElementById('teamAuthStatus');
@@ -141,13 +142,19 @@ function addTeamNotification(title, body, { showSystem = true, category = 'taskU
     }
   }
   if (showSystem && notificationPreferences[category] !== false && 'Notification' in window && Notification.permission === 'granted') {
-    try {
-      const notice = new Notification(item.title, { body: item.body, tag: 'elawamy-ai-team' });
-      notice.onclick = () => {
-        window.focus();
-        window.location.href = '/ai-team-admin';
-      };
-    } catch {}
+    showElaWamySystemNotification({
+      serviceWorkerContainer: navigator.serviceWorker,
+      permission: Notification.permission,
+      title: item.title,
+      body: item.body,
+      tag: 'elawamy-ai-team',
+      url: '/ai-team-admin'
+    }).catch(error => {
+      console.error('ELAWAMY SYSTEM NOTIFICATION DISPLAY ERROR:', error?.message || error);
+      if (notificationStatus) {
+        notificationStatus.textContent = 'وصل التحديث إلى لوحة الفريق، لكن تعذر إظهار إشعار أندرويد. تأكد من السماح بإشعارات Chrome وتفعيل إشعارات الموقع من إعدادات أندرويد، ثم جرّب تجديد ربط إشعارات الهاتف.';
+      }
+    });
   }
 }
 
