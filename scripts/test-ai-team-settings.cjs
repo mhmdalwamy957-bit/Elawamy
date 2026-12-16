@@ -31,7 +31,7 @@ const path = require('node:path');
     '17 1 * * *', '17 3 * * *', '17 5 * * *', '17 7 * * *', '17 9 * * *',
     '17 11 * * *', '17 13 * * *', '17 15 * * *', '17 17 * * *', '17 19 * * *'
   ]);
-  const mappedSlots = [...scheduleWorkflow.matchAll(/^\s*\['(17 [0-9]+ \\* \\* \\*)', '([0-9]+)'\],?$/gm)]
+  const mappedSlots = [...scheduleWorkflow.matchAll(/^\s*\['([^']+)', '([0-9]+)'\],?$/gm)]
     .map(match => [match[1], Number(match[2])]);
   assert.deepEqual(mappedSlots, cronEntries.map((cron, index) => [cron, index]));
 
