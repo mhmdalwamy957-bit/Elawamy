@@ -126,8 +126,16 @@ async function apiRequest(path, options = {}) {
 }
 
 
-function addTeamNotification(title, body, { showSystem = true, category = 'taskUpdates' } = {}) {
-  const item = { title: String(title || 'تحديث من فريق العوامي'), body: String(body || ''), time: new Date() };
+function addTeamNotification(title, body, { showSystem = true, category = 'taskUpdates', actionTaskId = '' } = {}) {
+  const safeActionTaskId = /^[A-Za-z0-9_-]{10,150}$/.test(String(actionTaskId || '')) ? String(actionTaskId) : '';
+  const dedupeKey = safeActionTaskId ? 'proposal:' + safeActionTaskId : '';
+  if (dedupeKey && teamNotificationHistory.some(entry => entry.dedupeKey === dedupeKey)) return;
+  const item = {
+    title: String(title || 'تحديث من فريق العوامي'),
+    body: String(body || ''),
+    time: new Date(),
+    ...(dedupeKey ? { dedupeKey } : {})
+  };
   teamNotificationHistory.unshift(item);
   teamNotificationHistory = teamNotificationHistory.slice(0, 15);
   if (notificationFeed) {
@@ -148,8 +156,9 @@ function addTeamNotification(title, body, { showSystem = true, category = 'taskU
       permission: Notification.permission,
       title: item.title,
       body: item.body,
-      tag: 'elawamy-ai-team',
-      url: '/ai-team-admin'
+      tag: safeActionTaskId ? 'elawamy-proposal-' + safeActionTaskId : 'elawamy-ai-team',
+      url: '/ai-team-admin',
+      actionTaskId: safeActionTaskId
     }).catch(error => {
       console.error('ELAWAMY SYSTEM NOTIFICATION DISPLAY ERROR:', error?.message || error);
       if (notificationStatus) {
@@ -178,7 +187,10 @@ function trackTeamNotifications(tasks) {
       addTeamNotification(
         task.source === 'scheduled_proposal' ? 'اقتراح جديد من فريق العوامي' : 'مهمة جديدة في فريق العوامي',
         String(task.proposal?.title || task.task || 'تمت إضافة مهمة جديدة.').slice(0, 180),
-        { category }
+        {
+          category,
+          actionTaskId: task.source === 'scheduled_proposal' && status === 'pending_review' ? id : ''
+        }
       );
     } else if (previous !== status) {
       const [label] = statusLabel(status);
@@ -737,19 +749,23 @@ SHA: ${sha}
   } catch(error) { window.alert(error.message || 'تعذر إرسال الموافقة النهائية.'); await loadTasks(); }
 }
 
-async function decideTask(taskId, action) {
+async function decideTask(taskId, action, { fromNotification = false } = {}) {
   const taskKey = String(taskId || '');
   if (!taskKey || teamActionInFlight.has(taskKey)) return;
   let note = '';
   if (action === 'reject') {
-    const card = tasksList.querySelector('[data-task-id="' + taskKey.replace(/[^A-Za-z0-9_-]/g, '') + '"]');
-    const isProactive = card?.dataset.source === 'scheduled_proposal';
-    note = window.prompt(
-      isProactive ? 'سبب الرفض (اختياري، اترك السبب الافتراضي لو لا تريد التنفيذ):' : 'اكتب سبب رفض المقترح (4 أحرف على الأقل):',
-      isProactive ? 'رفض الأدمن للمقترح؛ لا تنفذ.' : ''
-    ) || '';
-    if (note.trim().length < 4) return;
-  } else if (action === 'approve' && !window.confirm('هل توافق على إنشاء التغيير البرمجي ورفعه في فرع مستقل وفتح Pull Request مسودة؟ لن يتم الدمج إلى main ولن يتم النشر. الاختبارات لن تُشغّل داخل خادم الإنتاج.')) {
+    if (fromNotification) {
+      note = 'رفض الأدمن من إشعار الهاتف؛ لا تنفذ.';
+    } else {
+      const card = tasksList.querySelector('[data-task-id="' + taskKey.replace(/[^A-Za-z0-9_-]/g, '') + '"]');
+      const isProactive = card?.dataset.source === 'scheduled_proposal';
+      note = window.prompt(
+        isProactive ? 'سبب الرفض (اختياري، اترك السبب الافتراضي لو لا تريد التنفيذ):' : 'اكتب سبب رفض المقترح (4 أحرف على الأقل):',
+        isProactive ? 'رفض الأدمن للمقترح؛ لا تنفذ.' : ''
+      ) || '';
+      if (note.trim().length < 4) return;
+    }
+  } else if (action === 'approve' && !fromNotification && !window.confirm('هل توافق على إنشاء التغيير البرمجي ورفعه في فرع مستقل وفتح Pull Request مسودة؟ لن يتم الدمج إلى main ولن يتم النشر. الاختبارات لن تُشغّل داخل خادم الإنتاج.')) {
     return;
   } else if (action === 'retry' && !window.confirm('إعادة محاولة إنشاء الفرع وPull Request للمهمة التي وافقت عليها سابقًا؟')) {
     return;
@@ -799,13 +815,51 @@ async function decideTask(taskId, action) {
       newResult.textContent = 'تم اتخاذ القرار لهذه المهمة بالفعل. حدّثت القائمة حتى تظهر حالتها الحالية، ولم يُكرر الفريق التنفيذ.';
       await loadTasks();
     } else {
-      window.alert(error.message || 'تعذر حفظ قرار الأدمن.');
+      newResult.className = 'team-status';
+      newResult.textContent = (fromNotification ? 'تعذر تنفيذ قرار الإشعار: ' : '') + (error.message || 'تعذر حفظ قرار الأدمن.');
+      if (!fromNotification) window.alert(error.message || 'تعذر حفظ قرار الأدمن.');
       await loadTasks();
     }
   } finally {
     teamActionInFlight.delete(taskKey);
     activeCard?.querySelectorAll('button').forEach(button => { button.disabled = false; });
   }
+}
+
+function consumePendingNotificationDecision() {
+  const currentUrl = new URL(window.location.href);
+  const taskId = String(currentUrl.searchParams.get('notificationTaskId') || '');
+  const action = String(currentUrl.searchParams.get('notificationDecision') || '');
+  if (!/^[A-Za-z0-9_-]{10,150}$/.test(taskId) || !['approve', 'reject'].includes(action)) return null;
+
+  currentUrl.searchParams.delete('notificationTaskId');
+  currentUrl.searchParams.delete('notificationDecision');
+  const remainingUrl = currentUrl.pathname + currentUrl.search + currentUrl.hash;
+  window.history.replaceState(window.history.state, document.title, remainingUrl);
+  return { taskId, action };
+}
+
+async function handlePendingNotificationDecision(tasks) {
+  const pending = consumePendingNotificationDecision();
+  if (!pending) return;
+  const task = (Array.isArray(tasks) ? tasks : []).find(item => String(item?.id || '') === pending.taskId);
+  if (!task || task.source !== 'scheduled_proposal') {
+    newResult.className = 'team-status';
+    newResult.textContent = 'تعذر اعتماد القرار: الإشعار لا يرتبط باقتراح يومي معروف في فريق العوامي.';
+    return;
+  }
+  if (String(task.status || '') !== 'pending_review') {
+    newResult.className = 'team-status';
+    newResult.textContent = 'لم يتم تنفيذ قرار الإشعار مرة أخرى؛ حالة الاقتراح الحالية: ' + String(task.status || 'غير معروفة') + '.';
+    await loadTasks({ silent: true });
+    return;
+  }
+
+  newResult.className = 'team-status';
+  newResult.textContent = pending.action === 'approve'
+    ? 'استلم فريق العوامي موافقتك من إشعار الهاتف. يبدأ تجهيز Pull Request مسودة؛ لا يوجد دمج أو نشر تلقائي.'
+    : 'استلم فريق العوامي رفضك من إشعار الهاتف. لن يبدأ تنفيذ هذا الاقتراح.';
+  await decideTask(pending.taskId, pending.action, { fromNotification: true });
 }
 
 form.addEventListener('submit', async event => {
@@ -978,7 +1032,10 @@ async function enableTeamPushNotifications({ askPermission = false, sendTest = f
       addTeamNotification(
         data.title || 'تحديث من فريق العوامي',
         data.body || 'وصل تحديث جديد للفريق.',
-        { category: String(data.category || 'taskUpdates') }
+        {
+          category: String(data.category || 'taskUpdates'),
+          actionTaskId: String(data.actionTaskId || '')
+        }
       );
       loadTasks({ silent: true });
     });
@@ -1006,7 +1063,7 @@ onAuthStateChanged(auth, async user => {
     currentUser = null;
     initializedAdminUid = '';
     authStatus.textContent = 'يجب تسجيل الدخول بحساب الأدمن.';
-    window.location.replace('/login?redirect=%2Fai-team-admin.html');
+    window.location.replace('/login?redirect=' + encodeURIComponent(window.location.pathname + window.location.search));
     return;
   }
   if (initializedAdminUid === user.uid) return;
@@ -1061,6 +1118,7 @@ onAuthStateChanged(auth, async user => {
     await refreshTeamNotificationDiagnostics();
     trackTeamNotifications(initialTasks.tasks);
     renderTaskCards(initialTasks.tasks);
+    await handlePendingNotificationDecision(initialTasks.tasks);
 
     // Reuse an existing system permission without showing a second prompt.
     if ('Notification' in window && Notification.permission === 'granted') {

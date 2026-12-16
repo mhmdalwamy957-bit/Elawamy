@@ -4750,7 +4750,7 @@ app.get(
 
 
 
-async function sendElaWamyAiTeamPush({ title, body, url = 'https://elawamy-8d7e9.web.app/ai-team-admin', tag = 'elawamy-ai-team', recipientUid = '', category = 'taskUpdates' } = {}) {
+async function sendElaWamyAiTeamPush({ title, body, url = 'https://elawamy-8d7e9.web.app/ai-team-admin', tag = 'elawamy-ai-team', recipientUid = '', category = 'taskUpdates', actionTaskId = '' } = {}) {
   try {
     const db = admin.firestore();
     const tokenCollection = db.collection('aiTeamPushTokens');
@@ -4795,6 +4795,14 @@ async function sendElaWamyAiTeamPush({ title, body, url = 'https://elawamy-8d7e9
     const notificationBody = String(body || 'يوجد تحديث جديد من فريق العوامي.').slice(0, 240);
     const notificationUrl = String(url || 'https://elawamy-8d7e9.web.app/ai-team-admin').slice(0, 300);
     const notificationTag = String(tag || 'elawamy-ai-team').slice(0, 100);
+    const proposalActionTaskId = String(category || '') === 'proposals' &&
+      /^[A-Za-z0-9_-]{10,150}$/.test(String(actionTaskId || ''))
+      ? String(actionTaskId)
+      : '';
+    const proposalActions = proposalActionTaskId ? [
+      { action: 'approve', title: 'أيوه، نفّذ' },
+      { action: 'reject', title: 'لا، متعملش' }
+    ] : [];
     const message = {
       notification: { title: notificationTitle, body: notificationBody },
       data: {
@@ -4802,14 +4810,20 @@ async function sendElaWamyAiTeamPush({ title, body, url = 'https://elawamy-8d7e9
         body: notificationBody,
         url: notificationUrl,
         tag: notificationTag,
-        category: String(category || 'taskUpdates').slice(0, 40)
+        category: String(category || 'taskUpdates').slice(0, 40),
+        ...(proposalActionTaskId ? { actionTaskId: proposalActionTaskId } : {})
       },
       webpush: {
         headers: { Urgency: 'high' },
         notification: {
           icon: '/favicon.ico',
           badge: '/favicon.ico',
-          tag: notificationTag
+          tag: notificationTag,
+          data: {
+            url: notificationUrl,
+            ...(proposalActionTaskId ? { actionTaskId: proposalActionTaskId } : {})
+          },
+          ...(proposalActions.length ? { actions: proposalActions } : {})
         },
         fcmOptions: { link: notificationUrl }
       }
@@ -5461,7 +5475,8 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       title: 'اقتراح جديد من فريق العوامي',
       body: 'تحديث مقترح جديد: ' + proposal.title + ' — راجع الخطة ووافق أو ارفض.',
       tag: 'elawamy-proposal-' + taskRef.id,
-      category: 'proposals'
+      category: 'proposals',
+      actionTaskId: taskRef.id
     });
     return res.status(201).json({ ok: true, created: true, taskId: taskRef.id, title: proposal.title });
   } catch (error) {
