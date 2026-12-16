@@ -2,9 +2,15 @@ name: ElaWamy AI Team Proactive Suggestions
 
 on:
   schedule:
+    - cron: '17 1 * * *'
+    - cron: '17 3 * * *'
+    - cron: '17 5 * * *'
     - cron: '17 7 * * *'
+    - cron: '17 9 * * *'
     - cron: '17 11 * * *'
+    - cron: '17 13 * * *'
     - cron: '17 15 * * *'
+    - cron: '17 17 * * *'
     - cron: '17 19 * * *'
   repository_dispatch:
     types: [elawamy-ai-team-manual-proposal]
@@ -50,10 +56,16 @@ jobs:
           const timestamp = String(Math.floor(Date.now() / 1000));
           const nonce = randomUUID();
           const scheduleSlots = new Map([
-            ['17 7 * * *', '0'],
-            ['17 11 * * *', '1'],
-            ['17 15 * * *', '2'],
-            ['17 19 * * *', '3']
+            ['17 1 * * *', '0'],
+            ['17 3 * * *', '1'],
+            ['17 5 * * *', '2'],
+            ['17 7 * * *', '3'],
+            ['17 9 * * *', '4'],
+            ['17 11 * * *', '5'],
+            ['17 13 * * *', '6'],
+            ['17 15 * * *', '7'],
+            ['17 17 * * *', '8'],
+            ['17 19 * * *', '9']
           ]);
           const eventName = String(process.env.GITHUB_EVENT_NAME || '');
           const repositoryDispatch = eventName === 'repository_dispatch';
