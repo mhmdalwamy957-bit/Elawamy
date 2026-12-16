@@ -12,19 +12,19 @@ const assert = require('node:assert/strict');
   } = await import('../server/ai-team-settings.js');
 
   assert.deepEqual(normalizeElaWamyAiTeamSettings({}), {
-    frequencyPerDay: 1,
+    proposalsPerDay: 5,
     notifications: { proposals: true, taskUpdates: true, deploymentUpdates: true }
   });
-  assert.deepEqual(getElaWamyEnabledProposalSlots(1), [0]);
-  assert.deepEqual(getElaWamyEnabledProposalSlots(2), [0, 2]);
-  assert.deepEqual(getElaWamyEnabledProposalSlots(3), [0, 1, 2]);
-  assert.deepEqual(getElaWamyEnabledProposalSlots(4), [0, 1, 2, 3]);
+  assert.deepEqual(normalizeElaWamyAiTeamSettings({ frequencyPerDay: 2 }).proposalsPerDay, 5);
+  assert.deepEqual(normalizeElaWamyAiTeamSettings({ proposalsPerDay: 10 }).proposalsPerDay, 10);
+  assert.deepEqual(getElaWamyEnabledProposalSlots(5), [0, 2, 4, 6, 8]);
+  assert.deepEqual(getElaWamyEnabledProposalSlots(10), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 
   const valid = validateElaWamyAiTeamSettings({
-    frequencyPerDay: 3,
+    proposalsPerDay: 10,
     notifications: { proposals: false, taskUpdates: true, deploymentUpdates: false }
   });
-  assert.equal(valid.frequencyPerDay, 3);
+  assert.equal(valid.proposalsPerDay, 10);
   assert.equal(isElaWamyAiTeamNotificationEnabled(valid, 'proposals'), false);
   assert.equal(isElaWamyAiTeamNotificationEnabled(valid, 'taskUpdates'), true);
   assert.equal(isElaWamyAiTeamNotificationEnabled(valid, 'deploymentUpdates'), false);
@@ -32,16 +32,20 @@ const assert = require('node:assert/strict');
   assert.equal(typeof getElaWamyCairoDateKey(new Date('2026-12-10T21:00:00.000Z')), 'string');
   assert.match(getElaWamyCairoDateKey(new Date('2026-12-10T21:00:00.000Z')), /^2026-12-10$/);
 
-  assert.throws(() => validateElaWamyAiTeamSettings({
-    frequencyPerDay: 5,
+  assert.equal(validateElaWamyAiTeamSettings({
+    frequencyPerDay: 3,
     notifications: { proposals: true, taskUpdates: true, deploymentUpdates: true }
-  }), /AI_TEAM_SETTINGS_FREQUENCY_INVALID/);
+  }).proposalsPerDay, 5);
   assert.throws(() => validateElaWamyAiTeamSettings({
-    frequencyPerDay: 2,
+    proposalsPerDay: 4,
+    notifications: { proposals: true, taskUpdates: true, deploymentUpdates: true }
+  }), /AI_TEAM_SETTINGS_COUNT_INVALID/);
+  assert.throws(() => validateElaWamyAiTeamSettings({
+    proposalsPerDay: 5,
     notifications: { proposals: true, taskUpdates: 'yes', deploymentUpdates: true }
   }), /AI_TEAM_SETTINGS_NOTIFICATIONS_INVALID/);
 
-  console.log('AI Team admin settings tests passed: frequency limits, Cairo day keys, slot selection, and per-category notification preferences.');
+  console.log('AI Team admin settings tests passed: 5/10 daily proposal caps, alternating schedule slots, legacy settings migration, Cairo day keys, and notification preferences.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
