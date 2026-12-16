@@ -5229,8 +5229,8 @@ async function decideElaWamyWhatsAppTask({ taskId, action, note, adminUid, phone
       category: 'taskUpdates'
     });
     await sendElaWamyWhatsAppText(phone,
-      'تم تجهيز Pull Request مسودة للمهمة #' + taskId + '.\\n' +
-      String(implementation.pullRequestUrl || '') + '\\n' +
+      'تم تجهيز Pull Request مسودة للمهمة #' + taskId + '.\n' +
+      String(implementation.pullRequestUrl || '') + '\n' +
       'الخطوة التالية: المراجعة النهائية ثم موافقتك المنفصلة على الدمج والنشر.');
     return { status: 'draft_pr_created', pullRequestUrl: implementation.pullRequestUrl };
   } catch (error) {
@@ -5269,7 +5269,9 @@ async function handleElaWamyWhatsAppMessage(message) {
     const existing = await transaction.get(eventRef);
     if (existing.exists) {
       const data = existing.data() || {};
-      if (data.status === 'processed' || data.status === 'processing') return;
+      if (data.status === 'processed') return;
+      const processingUpdatedAt = typeof data.updatedAt?.toMillis === 'function' ? data.updatedAt.toMillis() : 0;
+      if (data.status === 'processing' && processingUpdatedAt > 0 && Date.now() - processingUpdatedAt < 8 * 60_000) return;
       transaction.update(eventRef, {
         status: 'processing',
         attempts: admin.firestore.FieldValue.increment(1),
@@ -5322,7 +5324,7 @@ async function handleElaWamyWhatsAppMessage(message) {
         }
         const lines = Object.entries(counts).slice(0, 10).map(([status, count]) => '• ' + status + ': ' + count);
         await sendElaWamyWhatsAppText(config.adminPhone,
-          'ملخص آخر ' + items.length + ' مهمة في فريق العوامي:\\n' + (lines.join('\n') || 'لا توجد مهام حتى الآن.'));
+          'ملخص آخر ' + items.length + ' مهمة في فريق العوامي:\n' + (lines.join('\n') || 'لا توجد مهام حتى الآن.'));
       } else {
         const selected = command.command === 'proposals'
           ? items.filter(task => task.source === 'scheduled_proposal' && task.status === 'pending_review').slice(0, 3)
@@ -5340,7 +5342,7 @@ async function handleElaWamyWhatsAppMessage(message) {
                   'الحالة: ' + String(task.status || ''),
                   'المعرّف: ' + task.id
                 ].join('\n');
-            if (task.status === 'pending_review') {
+            if (task.status === 'pending_review' && ['scheduled_proposal', 'whatsapp_request'].includes(String(task.source || ''))) {
               await sendElaWamyWhatsAppTaskButtons(config.adminPhone, {
                 id: task.id,
                 proposal: {
@@ -5367,8 +5369,7 @@ async function handleElaWamyWhatsAppMessage(message) {
         body: 'جهّز فريق العوامي تقرير المهمة وأرسل لك قرار المراجعة على واتساب.',
         recipientUid: config.adminUid,
         tag: 'elawamy-whatsapp-task-' + created.id,
-        category: 'proposals',
-        actionTaskId: created.id
+        category: 'taskUpdates'
       });
     } else if (command.command === 'decision') {
       const outcome = await decideElaWamyWhatsAppTask({
