@@ -29,6 +29,8 @@ const proposal = parseElaWamyProactiveProposal(JSON.stringify({
   benefit: 'تجربة إدارة أكثر ثباتًا وتقليل طلبات الشبكة وإعادة رسم عناصر لم تتغير.',
   whySelected: 'هذا الحل يعالج التحديث غير الضروري في نفس موضع عرض المهام ويظل ضمن نطاق واجهة الأدمن.',
   alternativesConsidered: ['إيقاف التحديث الدوري بالكامل؛ لكنه قد يخفي التحديثات الجديدة.', 'إعادة بناء كل البطاقات دائمًا؛ لكنه لا يقلل العمل أو الطلبات.'],
+  candidateIdeas: ['تحسين حفظ فلاتر البحث بين الزيارات.', 'إضافة مقارنة واضحة بين الخدمات المحفوظة.', 'تسهيل تتبع حالة طلب الخدمة من لوحة العميل.'],
+  priorityScore: { userImpact: 4, novelty: 3, feasibility: 5, confidence: 4 },
   assumptions: ['معرّف المهمة وبصمتها يحددان التغييرات المرئية.'],
   tradeoffs: ['يتطلب الاحتفاظ ببصمة لكل بطاقة وتحديثها مع البيانات.'],
   riskLevel: 'low',
@@ -45,6 +47,9 @@ assert.equal(proposal.files.includes('.env'), false);
 assert.deepEqual(proposal.files, ['public/js/ai-team-admin.js', 'public/js/app.js']);
 assert.equal(proposal.steps.length, 3);
 assert.equal(proposal.alternativesConsidered.length, 2);
+assert.equal(proposal.candidateIdeas.length, 3);
+assert.equal(proposal.priorityScore.total, 80);
+assert.equal(proposal.priorityScore.novelty, 3);
 assert.match(proposal.whySelected, /نفس موضع/);
 assert.equal(proposal.assumptions.length, 1);
 assert.equal(proposal.tradeoffs.length, 1);
@@ -57,6 +62,8 @@ const featureOnlyProposal = parseElaWamyProactiveProposal(JSON.stringify({
   benefit: 'تسهّل على المستخدم مقارنة الخدمات والعودة إليها دون البحث عنها من جديد.',
   whySelected: 'قائمة المفضلة توسع رحلة موجودة بالفعل وتضيف وصولًا مباشرًا للمحفوظات.',
   alternativesConsidered: ['إرسال تنبيه دوري؛ لكنه قد يزعج المستخدم.', 'إضافة صفحة بحث مستقلة؛ لكنها لا تحفظ تفضيلات المستخدم.'],
+  candidateIdeas: ['عرض الخدمات المتاحة حسب الميزانية.', 'إضافة مقارنة بين مقدمي الخدمات.', 'تذكير المستخدم بمسودات الطلبات غير المكتملة.'],
+  priorityScore: { userImpact: 5, novelty: 4, feasibility: 4, confidence: 4 },
   assumptions: ['آلية المفضلة الحالية تحفظ العناصر لكل مستخدم.'],
   tradeoffs: ['تحتاج القائمة إلى معالجة حالة عدم وجود عناصر محفوظة.'],
   riskLevel: 'low',
@@ -93,6 +100,8 @@ const filteredProposal = parseElaWamyProactiveProposal(JSON.stringify({
   benefit: 'يساعد ذلك الأدمن على قراءة المعلومات بسرعة أكبر ويقلل الالتباس.',
   whySelected: 'التحسين يستهدف لوحة قائمة ويستند إلى عناصر موجودة بدل إضافة صفحة جديدة.',
   alternativesConsidered: ['إعادة تصميم كل اللوحة؛ لكنه أوسع من المطلوب.', 'إضافة تعليمات مساعدة؛ لكنها لا تحسن ترتيب المعلومات.'],
+  candidateIdeas: ['تحسين البحث عن المهام السابقة.', 'إضافة مرشحات لحالة طلبات الأدمن.', 'تلخيص تحديثات المهام في أعلى اللوحة.'],
+  priorityScore: { userImpact: 3, novelty: 3, feasibility: 5, confidence: 4 },
   assumptions: ['العناصر الحالية كافية لتنفيذ تحسين عرض محدود.'],
   tradeoffs: ['قد يتطلب اختبار العرض على أكثر من حجم شاشة.'],
   riskLevel: 'low',
@@ -108,6 +117,24 @@ const filteredProposal = parseElaWamyProactiveProposal(JSON.stringify({
 }), reviewedPaths);
 assert.deepEqual(filteredProposal.files, ['public/js/ai-team-admin.js']);
 assert.deepEqual(filteredProposal.evidence.map(item => item.path), ['public/js/ai-team-admin.js']);
+
+assert.throws(() => parseElaWamyProactiveProposal(JSON.stringify({
+  recommendationAvailable: true,
+  title: 'مقترح دون تحليل فرص بديلة',
+  opportunity: 'توجد فرصة يمكن دراستها لكن مخرجات المقارنة والتقييم لم تكتمل.',
+  benefit: 'قد تقلل الخطوات على المستخدم وتحسن وضوح الرحلة.',
+  whySelected: 'هذا الاختيار مناسب للمسار الحالي لكنه يحتاج مقارنة موضوعية قبل اعتماده.',
+  alternativesConsidered: ['حل أول يضيف خطوات كثيرة.', 'حل ثانٍ يحتاج اعتماديات جديدة.'],
+  assumptions: ['المسار الحالي متاح في الملفات المقروءة.'],
+  tradeoffs: ['يحتاج اختبارًا على الهاتف.'],
+  riskLevel: 'low',
+  files: ['public/js/app.js'],
+  evidence: [{ path: 'public/js/app.js', detail: 'موضع واجهة متعلق بالرحلة.' }],
+  steps: ['مراجعة المسار الحالي.', 'اقتراح التغيير.'],
+  acceptanceCriteria: ['تظهر النتيجة.', 'لا تتأثر الوظائف الحالية.'],
+  testPlan: ['اختبار المسار الجديد.']
+}), reviewedPaths), /AI_TEAM_PROPOSAL_DEPTH_INCOMPLETE/);
+
 const task = buildElaWamyProactiveProposalTask(proposal);
 const report = buildElaWamyProactiveProposalReport(proposal, {
   repository: 'owner/Elawamy', baseBranch: 'main', headSha: 'a'.repeat(40),
@@ -131,6 +158,8 @@ assert.throws(() => parseElaWamyProactiveProposal(JSON.stringify({
   recommendationAvailable: true, title: 'تغيير قواعد Firestore', problem: 'x'.repeat(40), benefit: 'y'.repeat(30),
   whySelected: 'هذا النص يختبر رفض التغيير عالي المخاطر بعد اكتمال بيانات التحليل.',
   alternativesConsidered: ['تأجيل التغيير؛ لتجنب توسيع الصلاحيات.', 'طلب مراجعة أمنية بشرية قبل التنفيذ.'],
+  candidateIdeas: ['إضافة فحص قراءة للقواعد.', 'توسيع لوحة المراقبة دون تغيير الصلاحيات.', 'توثيق حالات الوصول الحالية.'],
+  priorityScore: { userImpact: 3, novelty: 2, feasibility: 4, confidence: 4 },
   assumptions: ['توجد حاجة أمنية مؤكدة غير موثقة هنا.'],
   tradeoffs: ['أي تعديل للقواعد قد يؤثر في وصول المستخدمين.'],
   riskLevel: 'high', files: ['firestore.rules'], evidence: [{ path: 'firestore.rules', detail: 'rule block' }],
