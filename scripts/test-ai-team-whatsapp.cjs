@@ -72,7 +72,22 @@ const assert = require('node:assert/strict');
   assert.match(proposalText, /لا تدمج أو تنشر/);
   assert.ok(proposalText.length <= 1024);
 
-  console.log('AI Team WhatsApp tests passed: signature validation, message extraction, Arabic commands, safe proposal actions and message formatting.');
+  assert.equal(normalizeElaWamyWhatsAppPhone('۰۰۲۰ ١٠ ١٢٣٤ ٥٦٧٨'), '201012345678');
+  assert.deepEqual(parseElaWamyWhatsAppCommand({ text: 'وافق على abcdefghij123' }), {
+    command: 'decision', action: 'approve', taskId: 'abcdefghij123', note: ''
+  });
+
+  const serverScript = require('node:fs').readFileSync(require('node:path').join(__dirname, '../server/server.js'), 'utf8');
+  assert.match(serverScript, /app\.get\('\/api\/webhooks\/whatsapp'/);
+  assert.match(serverScript, /app\.post\('\/api\/webhooks\/whatsapp'/);
+  assert.match(serverScript, /verifyElaWamyWhatsAppWebhookSignature/);
+  assert.match(serverScript, /message\.from !== config\.adminPhone/);
+  assert.match(serverScript, /user\.customClaims\?\.admin !== true/);
+  assert.match(serverScript, /\['scheduled_proposal', 'whatsapp_request'\]/);
+  assert.match(serverScript, /8 \* 60_000/);
+  assert.match(serverScript, /sendElaWamyAiTeamWhatsAppProposalIfSessionOpen/);
+
+  console.log('AI Team WhatsApp tests passed: signature validation, message extraction, Arabic commands, admin allowlist, idempotent handling and safe proposal actions.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
