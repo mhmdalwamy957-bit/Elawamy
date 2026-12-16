@@ -1,4 +1,4 @@
-const FREQUENCIES = [1, 2, 3, 4];
+const PROPOSAL_COUNTS = [5, 10];
 const NOTIFICATION_TYPES = ['proposals', 'taskUpdates', 'deploymentUpdates'];
 const DEFAULT_NOTIFICATIONS = Object.freeze({
   proposals: true,
@@ -7,8 +7,9 @@ const DEFAULT_NOTIFICATIONS = Object.freeze({
 });
 
 export function normalizeElaWamyAiTeamSettings(value = {}) {
-  const rawFrequency = Number(value.frequencyPerDay);
-  const frequencyPerDay = FREQUENCIES.includes(rawFrequency) ? rawFrequency : 1;
+  const rawCount = Number(value.proposalsPerDay ?? value.frequencyPerDay);
+  // Older saved settings used 1–4 review slots. Migrate them safely to the new 5-idea default.
+  const proposalsPerDay = PROPOSAL_COUNTS.includes(rawCount) ? rawCount : 5;
   const rawNotifications = value.notifications && typeof value.notifications === 'object'
     ? value.notifications
     : {};
@@ -16,15 +17,20 @@ export function normalizeElaWamyAiTeamSettings(value = {}) {
     type,
     typeof rawNotifications[type] === 'boolean' ? rawNotifications[type] : DEFAULT_NOTIFICATIONS[type]
   ]));
-  return { frequencyPerDay, notifications };
+  return { proposalsPerDay, notifications };
 }
 
 export function validateElaWamyAiTeamSettings(value = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('AI_TEAM_SETTINGS_INVALID');
   }
-  const frequencyPerDay = Number(value.frequencyPerDay);
-  if (!FREQUENCIES.includes(frequencyPerDay)) throw new Error('AI_TEAM_SETTINGS_FREQUENCY_INVALID');
+  const rawCount = Number(value.proposalsPerDay ?? value.frequencyPerDay);
+  const proposalsPerDay = PROPOSAL_COUNTS.includes(rawCount)
+    ? rawCount
+    : [1, 2, 3, 4].includes(rawCount) && value.proposalsPerDay === undefined
+      ? 5
+      : NaN;
+  if (!PROPOSAL_COUNTS.includes(proposalsPerDay)) throw new Error('AI_TEAM_SETTINGS_COUNT_INVALID');
   if (!value.notifications || typeof value.notifications !== 'object' || Array.isArray(value.notifications)) {
     throw new Error('AI_TEAM_SETTINGS_NOTIFICATIONS_INVALID');
   }
@@ -33,19 +39,14 @@ export function validateElaWamyAiTeamSettings(value = {}) {
       throw new Error('AI_TEAM_SETTINGS_NOTIFICATIONS_INVALID');
     }
   }
-  return normalizeElaWamyAiTeamSettings({ frequencyPerDay, notifications: value.notifications });
+  return normalizeElaWamyAiTeamSettings({ proposalsPerDay, notifications: value.notifications });
 }
 
-// GitHub Actions calls four Cairo-friendly daily slots. Two runs are spaced across the day.
-export function getElaWamyEnabledProposalSlots(frequencyPerDay) {
-  const slotsByFrequency = {
-    1: [0],
-    2: [0, 2],
-    3: [0, 1, 2],
-    4: [0, 1, 2, 3]
-  };
-  const count = Number(frequencyPerDay);
-  return [...(slotsByFrequency[count] || slotsByFrequency[1])];
+// Ten Cairo-day slots are available. Five proposals use alternating slots for even spacing.
+export function getElaWamyEnabledProposalSlots(proposalsPerDay) {
+  const count = Number(proposalsPerDay);
+  if (count === 10) return Array.from({ length: 10 }, (_, index) => index);
+  return [0, 2, 4, 6, 8];
 }
 
 export function getElaWamyCairoDateKey(date = new Date()) {
