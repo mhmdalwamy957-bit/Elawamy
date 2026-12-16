@@ -153,7 +153,7 @@ function addTeamNotification(title, body, { showSystem = true, category = 'taskU
     }).catch(error => {
       console.error('ELAWAMY SYSTEM NOTIFICATION DISPLAY ERROR:', error?.message || error);
       if (notificationStatus) {
-        notificationStatus.textContent = 'وصل التحديث إلى لوحة الفريق، لكن تعذر إظهار إشعار أندرويد. تأكد من السماح بإشعارات Chrome وتفعيل إشعارات الموقع من إعدادات أندرويد، ثم جرّب تجديد ربط إشعارات الهاتف.';
+        notificationStatus.textContent = 'وصل التحديث إلى لوحة الفريق، لكن تعذر إظهار إشعار أندرويد. تأكد من السماح بإشعارات Chrome وتفعيل إشعارات الموقع من إعدادات أندرويد، ثم أعد فتح اللوحة ليُجدّد الموقع الربط تلقائيًا.';
       }
     });
   }
