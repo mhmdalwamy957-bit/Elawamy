@@ -54,11 +54,17 @@ const path = require('node:path');
   assert.match(adminScript, /showElaWamySystemNotification/);
   assert.doesNotMatch(adminScript, /new\s+Notification\s*\(/);
 
+  assert.match(adminScript, /markTeamNotificationsEnabled\(\)/);
+  assert.match(adminScript, /notifyEnableButton\.disabled = true/);
+  assert.match(adminScript, /enableTeamPushNotifications\(\{ askPermission: false, sendTest: false \}\)/);
+  assert.match(adminScript, /الإشعارات مفعّلة تلقائيًا/);
+  assert.doesNotMatch(adminScript, /تجديد ربط إشعارات الهاتف/);
+
   const workerScript = fs.readFileSync(path.join(__dirname, '../public/firebase-messaging-sw.js'), 'utf8');
   assert.match(workerScript, /self\.registration\.showNotification/);
   assert.match(workerScript, /notificationclick/);
 
-  console.log('AI Team notification tests passed: Android service-worker display, permission guard, failure handling, and notification click routing.');
+  console.log('AI Team notification tests passed: Android service-worker display, permission guard, failure handling, click routing, and one-time activation with automatic renewal.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
