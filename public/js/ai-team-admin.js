@@ -86,6 +86,7 @@ let initializedAdminUid = '';
 let foregroundMessageUnsubscribe = null;
 let messagingInstance = null;
 let fcmVapidKey = '';
+let teamPushNotificationsRegistered = false;
 let observedTaskStatuses = new Map();
 let teamNotificationHistory = [];
 let cachedAdminUsers = null;
@@ -152,7 +153,7 @@ function addTeamNotification(title, body, { showSystem = true, category = 'taskU
     }).catch(error => {
       console.error('ELAWAMY SYSTEM NOTIFICATION DISPLAY ERROR:', error?.message || error);
       if (notificationStatus) {
-        notificationStatus.textContent = 'وصل التحديث إلى لوحة الفريق، لكن تعذر إظهار إشعار أندرويد. تأكد من السماح بإشعارات Chrome وتفعيل إشعارات الموقع من إعدادات أندرويد، ثم جرّب تجديد ربط إشعارات الهاتف.';
+        notificationStatus.textContent = 'وصل التحديث إلى لوحة الفريق، لكن تعذر إظهار إشعار أندرويد. تأكد من السماح بإشعارات Chrome وتفعيل إشعارات الموقع من إعدادات أندرويد، ثم أعد فتح اللوحة ليُجدّد الموقع الربط تلقائيًا.';
       }
     });
   }
@@ -868,10 +869,13 @@ settingsSaveButton?.addEventListener('click', async () => {
   }
 });
 notifyEnableButton?.addEventListener('click', async () => {
+  if (teamPushNotificationsRegistered) return;
+  notifyEnableButton.disabled = true;
   try {
     await enableTeamPushNotifications({ askPermission: true, sendTest: true });
   } catch (error) {
     notificationStatus.textContent = error.message || 'تعذر تفعيل إشعارات الهاتف.';
+    if (!teamPushNotificationsRegistered) notifyEnableButton.disabled = false;
   }
 });
 userSearchButton?.addEventListener('click', loadAdminUsers);
@@ -911,18 +915,27 @@ async function refreshTeamNotificationDiagnostics() {
     registeredDevices = Number(status.registeredDevices || 0);
   } catch {}
   if (permission === 'denied') {
-    notificationStatus.textContent = 'إشعارات Chrome محظورة لهذا الموقع. افتح إعدادات Chrome في أندرويد > إعدادات المواقع > الإشعارات > elawamy-8d7e9.web.app، ثم اختر سماح، وبعدها ارجع واضغط «تجديد ربط إشعارات الهاتف».';
+    notificationStatus.textContent = 'إشعارات Chrome محظورة لهذا الموقع. افتح إعدادات Chrome في أندرويد > إعدادات المواقع > الإشعارات > elawamy-8d7e9.web.app، ثم اختر سماح، وبعدها ارجع واضغط «تفعيل إشعارات الهاتف مرة واحدة».';
   } else if (permission === 'default') {
-    notificationStatus.textContent = 'لم تمنح الموقع إذن الإشعارات بعد. اضغط «تفعيل إشعارات الهاتف وإرسال تجربة» واسمح بالطلب الذي يظهر من Chrome.';
+    notificationStatus.textContent = 'لم تمنح الموقع إذن الإشعارات بعد. اضغط «تفعيل إشعارات الهاتف مرة واحدة وإرسال تجربة» واسمح بالطلب الذي يظهر من Chrome.';
   } else if (permission === 'unsupported') {
     notificationStatus.textContent = 'المتصفح الحالي لا يوفر واجهة إشعارات النظام. افتح لوحة الفريق في Chrome على HTTPS.';
   } else if (registeredDevices === null) {
-    notificationStatus.textContent = 'إذن Chrome مسموح، لكن تعذر فحص تسجيل Firebase الآن. اضغط «تجديد ربط إشعارات الهاتف» لإعادة التسجيل وإرسال تجربة.';
+    notificationStatus.textContent = 'إذن Chrome مسموح، لكن تعذر فحص تسجيل Firebase الآن. اضغط «تفعيل إشعارات الهاتف مرة واحدة وإرسال تجربة» لإكمال التسجيل.';
   } else if (registeredDevices === 0) {
-    notificationStatus.textContent = 'إذن Chrome مسموح، لكن Firebase لا يجد اشتراكًا مسجلًا لهذا الحساب على جهازك. اضغط «تجديد ربط إشعارات الهاتف» لإعادة التسجيل وإرسال تجربة.';
+    notificationStatus.textContent = 'إذن Chrome مسموح، لكن Firebase لا يجد اشتراكًا مسجلًا لهذا الحساب على جهازك. اضغط «تفعيل إشعارات الهاتف مرة واحدة وإرسال تجربة» لإكمال التسجيل.';
   } else {
-    notificationStatus.textContent = 'إذن Chrome مسموح وFirebase يجد ' + registeredDevices + ' جهازًا مسجلًا لهذا الحساب. استخدم زر التجربة للتأكد من عرض أندرويد للإشعار.';
+    notificationStatus.textContent = 'إذن Chrome مسموح وFirebase يجد ' + registeredDevices + ' جهازًا مسجلًا لهذا الحساب. الإشعارات مفعّلة تلقائيًا ولا تحتاج إلى الضغط مرة أخرى.';
+    markTeamNotificationsEnabled();
   }
+}
+
+function markTeamNotificationsEnabled() {
+  teamPushNotificationsRegistered = true;
+  if (!notifyEnableButton) return;
+  notifyEnableButton.textContent = 'الإشعارات مفعّلة تلقائيًا';
+  notifyEnableButton.disabled = true;
+  notifyEnableButton.setAttribute('aria-label', 'إشعارات الهاتف مفعّلة تلقائيًا على هذا الجهاز');
 }
 
 async function enableTeamPushNotifications({ askPermission = false, sendTest = false } = {}) {
@@ -955,6 +968,9 @@ async function enableTeamPushNotifications({ askPermission = false, sendTest = f
     method: 'POST',
     body: JSON.stringify({ token })
   });
+  // The subscription is saved; the browser permission and token are reused automatically.
+  // No repeated user tap is required on later visits.
+  markTeamNotificationsEnabled();
 
   if (!foregroundMessageUnsubscribe) {
     foregroundMessageUnsubscribe = messagingSdk.onMessage(messagingInstance, payload => {
@@ -978,8 +994,10 @@ async function enableTeamPushNotifications({ askPermission = false, sendTest = f
   } else {
     notificationStatus.textContent = 'تم تجديد اشتراك إشعارات هذا الجهاز.';
   }
-  notifyEnableButton.textContent = 'تجديد ربط إشعارات الهاتف';
-  if (!sendTest) await refreshTeamNotificationDiagnostics();
+  if (!sendTest) {
+    notificationStatus.textContent = 'تم تفعيل إشعارات الهاتف لهذا الجهاز. ستصل التنبيهات تلقائيًا دون الضغط على الزر مرة أخرى.';
+    await refreshTeamNotificationDiagnostics();
+  }
   return true;
 }
 
