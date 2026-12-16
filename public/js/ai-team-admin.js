@@ -915,9 +915,9 @@ async function refreshTeamNotificationDiagnostics() {
     registeredDevices = Number(status.registeredDevices || 0);
   } catch {}
   if (permission === 'denied') {
-    notificationStatus.textContent = 'إشعارات Chrome محظورة لهذا الموقع. افتح إعدادات Chrome في أندرويد > إعدادات المواقع > الإشعارات > elawamy-8d7e9.web.app، ثم اختر سماح، وبعدها ارجع واضغط «تجديد ربط إشعارات الهاتف».';
+    notificationStatus.textContent = 'إشعارات Chrome محظورة لهذا الموقع. افتح إعدادات Chrome في أندرويد > إعدادات المواقع > الإشعارات > elawamy-8d7e9.web.app، ثم اختر سماح، وبعدها ارجع واضغط «تفعيل إشعارات الهاتف مرة واحدة».';
   } else if (permission === 'default') {
-    notificationStatus.textContent = 'لم تمنح الموقع إذن الإشعارات بعد. اضغط «تفعيل إشعارات الهاتف وإرسال تجربة» واسمح بالطلب الذي يظهر من Chrome.';
+    notificationStatus.textContent = 'لم تمنح الموقع إذن الإشعارات بعد. اضغط «تفعيل إشعارات الهاتف مرة واحدة وإرسال تجربة» واسمح بالطلب الذي يظهر من Chrome.';
   } else if (permission === 'unsupported') {
     notificationStatus.textContent = 'المتصفح الحالي لا يوفر واجهة إشعارات النظام. افتح لوحة الفريق في Chrome على HTTPS.';
   } else if (registeredDevices === null) {
