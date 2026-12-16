@@ -1,5 +1,6 @@
 // Register custom notification-click handling before Firebase Messaging, which may add its own listener.
 self.addEventListener('notificationclick', event => {
+  event.stopImmediatePropagation();
   event.notification.close();
   const notificationData = event.notification?.data || {};
   const fcmData = notificationData.FCM_MSG?.data || notificationData.data || {};
