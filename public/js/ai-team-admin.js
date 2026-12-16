@@ -330,9 +330,18 @@ function appendProposalPlan(card, proposal) {
     block.append(title, text);
     panel.appendChild(block);
   };
-  addLine('المشكلة التي رصدها الفريق', proposal.problem);
+  addLine('فرصة التطوير التي رصدها الفريق', proposal.opportunity || proposal.problem);
   addLine('الفائدة المتوقعة', proposal.benefit);
+  addLine('لماذا اختير هذا الاقتراح', proposal.whySelected);
   addLine('مستوى المخاطر المقترح', proposal.riskLevel === 'low' ? 'منخفض' : 'متوسط');
+  const score = proposal.priorityScore || {};
+  addLine('تقييم الأولوية (من 5)', [
+    'قيمة للمستخدم: ' + (score.userImpact || '—'),
+    'الجِدّة: ' + (score.novelty || '—'),
+    'قابلية التنفيذ: ' + (score.feasibility || '—'),
+    'قوة الدليل: ' + (score.confidence || '—'),
+    'المجموع: ' + (score.total || '—') + '/100'
+  ].join(' · '));
 
   const addList = (label, items) => {
     if (!Array.isArray(items) || !items.length) return;
@@ -349,8 +358,11 @@ function appendProposalPlan(card, proposal) {
     block.append(title, list);
     panel.appendChild(block);
   };
+  addList('أفكار أخرى قارنها الفريق قبل الاختيار', proposal.candidateIdeas);
   addList('خطوات التنفيذ بالتحديد', proposal.steps);
   addList('الملفات التي راجعها الفريق', proposal.files);
+  addList('الافتراضات التي تحتاج تحققًا', proposal.assumptions);
+  addList('المقايضات والآثار المحتملة', proposal.tradeoffs);
   addList('الأدلة من الكود', proposal.evidence);
   addList('شروط قبول التحديث', proposal.acceptanceCriteria);
   addList('الاختبارات المطلوبة', proposal.testPlan);
@@ -862,8 +874,8 @@ userSearchInput?.addEventListener('keydown', event => {
 
 
 function applyAiTeamSettings(settings = {}) {
-  const frequency = Number(settings.frequencyPerDay || 1);
-  if (proposalFrequencySelect) proposalFrequencySelect.value = String([1, 2, 3, 4].includes(frequency) ? frequency : 1);
+  const dailyCount = Number(settings.proposalsPerDay ?? settings.frequencyPerDay ?? 5);
+  if (proposalFrequencySelect) proposalFrequencySelect.value = String([5, 10].includes(dailyCount) ? dailyCount : 5);
   const incoming = settings.notifications || {};
   notificationPreferences = {
     proposals: typeof incoming.proposals === 'boolean' ? incoming.proposals : true,
@@ -877,7 +889,7 @@ function applyAiTeamSettings(settings = {}) {
 
 function readAiTeamSettingsForm() {
   return {
-    frequencyPerDay: Number(proposalFrequencySelect?.value || 1),
+    proposalsPerDay: Number(proposalFrequencySelect?.value || 5),
     notifications: Object.fromEntries(Object.entries(notificationPreferenceInputs).map(([key, input]) => [
       key, Boolean(input?.checked)
     ]))
