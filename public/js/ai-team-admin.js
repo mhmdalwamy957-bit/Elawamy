@@ -921,9 +921,9 @@ async function refreshTeamNotificationDiagnostics() {
   } else if (permission === 'unsupported') {
     notificationStatus.textContent = 'المتصفح الحالي لا يوفر واجهة إشعارات النظام. افتح لوحة الفريق في Chrome على HTTPS.';
   } else if (registeredDevices === null) {
-    notificationStatus.textContent = 'إذن Chrome مسموح، لكن تعذر فحص تسجيل Firebase الآن. اضغط «تجديد ربط إشعارات الهاتف» لإعادة التسجيل وإرسال تجربة.';
+    notificationStatus.textContent = 'إذن Chrome مسموح، لكن تعذر فحص تسجيل Firebase الآن. اضغط «تفعيل إشعارات الهاتف مرة واحدة وإرسال تجربة» لإكمال التسجيل.';
   } else if (registeredDevices === 0) {
-    notificationStatus.textContent = 'إذن Chrome مسموح، لكن Firebase لا يجد اشتراكًا مسجلًا لهذا الحساب على جهازك. اضغط «تجديد ربط إشعارات الهاتف» لإعادة التسجيل وإرسال تجربة.';
+    notificationStatus.textContent = 'إذن Chrome مسموح، لكن Firebase لا يجد اشتراكًا مسجلًا لهذا الحساب على جهازك. اضغط «تفعيل إشعارات الهاتف مرة واحدة وإرسال تجربة» لإكمال التسجيل.';
   } else {
     notificationStatus.textContent = 'إذن Chrome مسموح وFirebase يجد ' + registeredDevices + ' جهازًا مسجلًا لهذا الحساب. الإشعارات مفعّلة تلقائيًا ولا تحتاج إلى الضغط مرة أخرى.';
     markTeamNotificationsEnabled();
