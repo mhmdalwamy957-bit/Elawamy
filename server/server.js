@@ -5392,8 +5392,8 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     const normalizeProposalTitle = value => String(value || '')
       .normalize('NFKC')
       .toLowerCase()
-      .replace(/[\\u064B-\\u065F\\u0670]/g, '')
-      .replace(/[^\\p{L}\\p{N}]+/gu, '');
+      .replace(/[\u064B-\u065F\u0670]/g, '')
+      .replace(/[^\p{L}\p{N}]+/gu, '');
     const selectedTitleKey = normalizeProposalTitle(proposal.title);
     const matchingRecentTitle = recentProposalDocs.find(doc =>
       normalizeProposalTitle(doc.data()?.proposal?.title || '') === selectedTitleKey
