@@ -5,16 +5,14 @@ import crypto from 'node:crypto';
 const TASK_ID_PATTERN = /^[A-Za-z0-9_-]{10,150}$/;
 
 export function normalizeElaWamyWhatsAppPhone(value) {
-  const arabicDigits = String(value || '').replace(/[٠-٩۰-۹]/g, digit => {
-    const map = '٠١٢٣٤٥٦٧٨٩';
-    const persianMap = '۰۱۲۳۴۵۶۷۸۹';
-    const char = String(digit);
-    const arabicIndex = map.indexOf(char);
-    if (arabicIndex >= 0) return String(arabicIndex);
-    const persianIndex = persianMap.indexOf(char);
-    return persianIndex >= 0 ? String(persianIndex) : char;
-  });
-  return arabicDigits.replace(/\D/g, '').replace(/^00/, '').slice(0, 20);
+  return String(value || '')
+    .replace(/[٠-٩۰-۹]/g, digit => {
+      const code = digit.codePointAt(0);
+      return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);
+    })
+    .replace(/\D/g, '')
+    .replace(/^00/, '')
+    .slice(0, 20);
 }
 
 export function verifyElaWamyWhatsAppWebhookSignature(rawBody, signatureHeader, appSecret) {
@@ -79,17 +77,17 @@ export function parseElaWamyWhatsAppCommand(message = {}) {
   if (/^(اقتراحات|المقترحات|proposals|pending)$/i.test(lower)) return { command: 'proposals' };
   if (/^(المهام|مهام|tasks)$/i.test(lower)) return { command: 'tasks' };
 
-  const approve = source.match(/^(?:وافق|موافق|نفذ|نفّذ|approve)(?:\\s+(?:على\\s+)?)([A-Za-z0-9_-]{10,150})$/i);
+  const approve = source.match(/^(?:وافق|موافق|نفذ|نفّذ|approve)\s+(?:على\s+)?([A-Za-z0-9_-]{10,150})$/i);
   if (approve && TASK_ID_PATTERN.test(approve[1])) {
     return { command: 'decision', action: 'approve', taskId: approve[1], note: '' };
   }
 
-  const reject = source.match(/^(?:ارفض|رفض|لا|reject)(?:\\s+(?:المهمة\\s+)?)([A-Za-z0-9_-]{10,150})(?:\\s+(.{4,300}))?$/i);
+  const reject = source.match(/^(?:ارفض|رفض|لا|reject)\s+(?:المهمة\s+)?([A-Za-z0-9_-]{10,150})(?:\s+(.{4,300}))?$/i);
   if (reject && TASK_ID_PATTERN.test(reject[1])) {
     return { command: 'decision', action: 'reject', taskId: reject[1], note: String(reject[2] || 'رفض الأدمن من واتساب؛ لا تنفذ.').slice(0, 500) };
   }
 
-  const task = source.match(/^(?:مهمة|task)\\s*[:：-]\\s*(.{8,3000})$/is);
+  const task = source.match(/^(?:مهمة|task)\s*[:：-]\s*(.{8,3000})$/is);
   if (task) return { command: 'create_task', task: task[1].trim() };
 
   if (/^(راجع فريق|راجع الفريق|راجع العوامي|review team)$/i.test(source)) {
