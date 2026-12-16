@@ -86,6 +86,7 @@ let initializedAdminUid = '';
 let foregroundMessageUnsubscribe = null;
 let messagingInstance = null;
 let fcmVapidKey = '';
+let teamPushNotificationsRegistered = false;
 let observedTaskStatuses = new Map();
 let teamNotificationHistory = [];
 let cachedAdminUsers = null;
@@ -868,10 +869,13 @@ settingsSaveButton?.addEventListener('click', async () => {
   }
 });
 notifyEnableButton?.addEventListener('click', async () => {
+  if (teamPushNotificationsRegistered) return;
+  notifyEnableButton.disabled = true;
   try {
     await enableTeamPushNotifications({ askPermission: true, sendTest: true });
   } catch (error) {
     notificationStatus.textContent = error.message || 'تعذر تفعيل إشعارات الهاتف.';
+    if (!teamPushNotificationsRegistered) notifyEnableButton.disabled = false;
   }
 });
 userSearchButton?.addEventListener('click', loadAdminUsers);
@@ -921,8 +925,17 @@ async function refreshTeamNotificationDiagnostics() {
   } else if (registeredDevices === 0) {
     notificationStatus.textContent = 'إذن Chrome مسموح، لكن Firebase لا يجد اشتراكًا مسجلًا لهذا الحساب على جهازك. اضغط «تجديد ربط إشعارات الهاتف» لإعادة التسجيل وإرسال تجربة.';
   } else {
-    notificationStatus.textContent = 'إذن Chrome مسموح وFirebase يجد ' + registeredDevices + ' جهازًا مسجلًا لهذا الحساب. استخدم زر التجربة للتأكد من عرض أندرويد للإشعار.';
+    notificationStatus.textContent = 'إذن Chrome مسموح وFirebase يجد ' + registeredDevices + ' جهازًا مسجلًا لهذا الحساب. الإشعارات مفعّلة تلقائيًا ولا تحتاج إلى الضغط مرة أخرى.';
+    markTeamNotificationsEnabled();
   }
+}
+
+function markTeamNotificationsEnabled() {
+  teamPushNotificationsRegistered = true;
+  if (!notifyEnableButton) return;
+  notifyEnableButton.textContent = 'الإشعارات مفعّلة تلقائيًا';
+  notifyEnableButton.disabled = true;
+  notifyEnableButton.setAttribute('aria-label', 'إشعارات الهاتف مفعّلة تلقائيًا على هذا الجهاز');
 }
 
 async function enableTeamPushNotifications({ askPermission = false, sendTest = false } = {}) {
@@ -955,6 +968,9 @@ async function enableTeamPushNotifications({ askPermission = false, sendTest = f
     method: 'POST',
     body: JSON.stringify({ token })
   });
+  // The subscription is saved; the browser permission and token are reused automatically.
+  // No repeated user tap is required on later visits.
+  markTeamNotificationsEnabled();
 
   if (!foregroundMessageUnsubscribe) {
     foregroundMessageUnsubscribe = messagingSdk.onMessage(messagingInstance, payload => {
@@ -978,8 +994,10 @@ async function enableTeamPushNotifications({ askPermission = false, sendTest = f
   } else {
     notificationStatus.textContent = 'تم تجديد اشتراك إشعارات هذا الجهاز.';
   }
-  notifyEnableButton.textContent = 'تجديد ربط إشعارات الهاتف';
-  if (!sendTest) await refreshTeamNotificationDiagnostics();
+  if (!sendTest) {
+    notificationStatus.textContent = 'تم تفعيل إشعارات الهاتف لهذا الجهاز. ستصل التنبيهات تلقائيًا دون الضغط على الزر مرة أخرى.';
+    await refreshTeamNotificationDiagnostics();
+  }
   return true;
 }
 
