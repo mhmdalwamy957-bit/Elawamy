@@ -5389,6 +5389,27 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       return res.json({ ok: true, created: false, reason: proposal.reason });
     }
 
+    const normalizeProposalTitle = value => String(value || '')
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/[\\u064B-\\u065F\\u0670]/g, '')
+      .replace(/[^\\p{L}\\p{N}]+/gu, '');
+    const selectedTitleKey = normalizeProposalTitle(proposal.title);
+    const matchingRecentTitle = recentProposalDocs.find(doc =>
+      normalizeProposalTitle(doc.data()?.proposal?.title || '') === selectedTitleKey
+    );
+    if (matchingRecentTitle) {
+      await runRef.set({
+        status: 'no_proposal',
+        reason: 'duplicate_recent_title',
+        duplicateTaskId: matchingRecentTitle.id,
+        sourceCommit: repository.headSha,
+        proposalReviewStage: 'duplicate_guard',
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      return res.json({ ok: true, created: false, reason: 'duplicate_recent_title' });
+    }
+
     const task = buildElaWamyProactiveProposalTask(proposal);
     const report = buildElaWamyProactiveProposalReport(proposal, repository);
     const taskRef = db.collection('aiTeamTasks').doc();
