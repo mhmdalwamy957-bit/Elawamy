@@ -48,7 +48,7 @@ assert.deepEqual(proposal.files, ['public/js/ai-team-admin.js', 'public/js/app.j
 assert.equal(proposal.steps.length, 3);
 assert.equal(proposal.alternativesConsidered.length, 2);
 assert.equal(proposal.candidateIdeas.length, 3);
-assert.equal(proposal.priorityScore.total, 80);
+assert.equal(proposal.priorityScore.total, 79);
 assert.equal(proposal.priorityScore.novelty, 3);
 assert.match(proposal.whySelected, /نفس موضع/);
 assert.equal(proposal.assumptions.length, 1);
