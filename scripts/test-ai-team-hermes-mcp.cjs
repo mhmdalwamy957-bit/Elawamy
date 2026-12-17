@@ -110,7 +110,7 @@ async function invoke(handler, body, token = 'a'.repeat(64)) {
   assert.equal(record.status, 'pending_review');
   assert.equal(record.createdBy, 'hermes-agent');
   assert.equal(record.createdAt, timestamp);
-  assert.match(record.report, /لا يبدأ أي تنفيذ/);
+  assert.match(record.report, /لم يبدأ أي تنفيذ/);
   assert.equal(record.decision, null);
   assert.equal(record.pullRequestNumber, 0);
   assert.throws(() => buildElaWamyHermesTaskRecord({
@@ -168,6 +168,17 @@ async function invoke(handler, body, token = 'a'.repeat(64)) {
   assert.equal(duplicateData.created, false);
   assert.equal(duplicateData.alreadySubmitted, true);
   assert.equal(duplicateData.taskId, submittedData.taskId);
+  assert.equal(notifications.length, 1);
+
+  const conflictingRetry = await invoke(handler, {
+    jsonrpc: '2.0', id: 41, method: 'tools/call',
+    params: {
+      name: 'submit_task_request',
+      arguments: { task: 'مهمة مختلفة بنفس المعرف', requestId: 'hermes-request-0001' }
+    }
+  });
+  assert.equal(conflictingRetry.payload.result.isError, true);
+  assert.match(conflictingRetry.payload.result.content[0].text, /different task/);
   assert.equal(notifications.length, 1);
 
   const getTask = await invoke(handler, {
