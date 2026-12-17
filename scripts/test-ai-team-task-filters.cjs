@@ -7,7 +7,7 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../public/js/ai-team-admin.js'), 'utf8');
 const start = source.indexOf('function filterTeamTaskItems(');
 assert.ok(start >= 0, 'The admin UI must define its pure task-filter function.');
-const endMarker = '\\n}\\n\\nfunction filterAndRenderTeamTasks';
+const endMarker = '\n}\n\nfunction filterAndRenderTeamTasks';
 const markerIndex = source.indexOf(endMarker, start);
 assert.ok(markerIndex > start, 'The filter function must have a complete body.');
 const functionSource = source.slice(start, markerIndex + 2);
@@ -28,6 +28,6 @@ assert.deepEqual(filterTeamTaskItems(items, { status: 'pending_review', source: 
 assert.deepEqual(filterTeamTaskItems(items, { query: 'not-found' }), []);
 assert.deepEqual(filterTeamTaskItems(null), []);
 
-assert.match(source, /allTeamTasks = Array\\.isArray\\(tasks\\) \\? tasks\\.slice\\(\\) : \\[\\]/);
-assert.match(source, /filterAndRenderTeamTasks\\(\\);/);
+assert.match(source, /allTeamTasks = Array\.isArray\(tasks\) \? tasks\.slice\(\) : \[\]/);
+assert.match(source, /filterAndRenderTeamTasks\(\);/);
 console.log('AI Team task filtering tests passed: Arabic title, task ID, status, source, combined filters and empty states.');
