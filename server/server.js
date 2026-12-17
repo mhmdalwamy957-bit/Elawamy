@@ -4184,7 +4184,7 @@ async function requestElaWamyGeminiText({ apiKey, model, systemInstruction, prom
 
   const result = await providerResponse.json().catch(() => ({}));
   if (!providerResponse.ok) {
-    const details = String(result?.error?.message || result?.message || '').replace(/\\s+/g, ' ').slice(0, 180);
+    const details = String(result?.error?.message || result?.message || '').replace(/\s+/g, ' ').slice(0, 180);
     const error = new Error(`Gemini provider returned ${providerResponse.status}${details ? ': ' + details : ''}`);
     error.status = providerResponse.status;
     error.retryAfter = String(providerResponse.headers.get('retry-after') || '');
@@ -4342,7 +4342,7 @@ async function reviewElaWamyAiOutput({ apiKey, model, originalPrompt, draft, pur
     });
     const reason = zdrUnavailable
       ? 'لا يوجد نموذج/endpoint مجاني متاح يطابق سياسة Zero Data Retention الحالية في OpenRouter.'
-      : String(error?.message || 'OpenRouter review unavailable').replace(/\\s+/g, ' ').slice(0, 220);
+      : String(error?.message || 'OpenRouter review unavailable').replace(/\s+/g, ' ').slice(0, 220);
     console.warn('ELAWAMY OPENROUTER INDEPENDENT REVIEW UNAVAILABLE:', reason);
     return {
       text: String(draft || ''),
