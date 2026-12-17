@@ -78,6 +78,7 @@ const assert = require('node:assert/strict');
   assert.equal(getElaWamyAiProviderRetryDelayMs({ attempt: 2 }), 1800);
   assert.equal(getElaWamyAiProviderRetryDelayMs({ attempt: 3 }), 3600);
   assert.equal(getElaWamyAiProviderRetryDelayMs({ attempt: 1, retryAfter: '3' }), 3000);
+  assert.equal(getElaWamyAiProviderRetryDelayMs({ attempt: 1, retryAfter: '1.5' }), 1500);
   assert.equal(getElaWamyAiProviderRetryDelayMs({ attempt: 1, retryAfter: '999' }), 8000);
   assert.equal(isElaWamyOpenRouterZdrPolicyUnavailable({
     status: 404,
