@@ -30,8 +30,50 @@ const notificationPreferenceInputs = {
   taskUpdates: document.getElementById('teamNotifyTaskUpdates'),
   deploymentUpdates: document.getElementById('teamNotifyDeploymentUpdates')
 };
+const taskSearchInput = document.getElementById('teamTaskSearchInput');
+const taskStatusFilter = document.getElementById('teamTaskStatusFilter');
 let notificationPreferences = { proposals: true, taskUpdates: true, deploymentUpdates: true };
 let currentUser = null;
+let cachedTeamTasks = [];
+
+if (taskSearchInput) taskSearchInput.addEventListener('input', () => filterAndRenderTeamTasks());
+if (taskStatusFilter) taskStatusFilter.addEventListener('change', () => filterAndRenderTeamTasks());
+
+function filterAndRenderTeamTasks() {
+  if (!tasksList) return;
+  const query = String(taskSearchInput?.value || '').trim().toLowerCase();
+  const filterVal = String(taskStatusFilter?.value || 'all');
+  const list = Array.isArray(cachedTeamTasks) ? cachedTeamTasks : [];
+  
+  const filtered = list.filter(task => {
+    const titleText = String(task.proposal?.title || task.task || '').toLowerCase();
+    const statusVal = String(task.status || '');
+    const sourceVal = String(task.source || '');
+    
+    const matchesQuery = !query || titleText.includes(query) || statusVal.includes(query) || sourceVal.includes(query);
+    
+    if (!matchesQuery) return false;
+    
+    if (filterVal === 'all') return true;
+    if (filterVal === 'pending_review') return statusVal === 'pending_review';
+    if (filterVal === 'approved') return statusVal === 'approved' || /^publish_|deployed/i.test(statusVal);
+    if (filterVal === 'scheduled_proposal') return sourceVal === 'scheduled_proposal';
+    if (filterVal === 'admin_request') return sourceVal === 'admin_request';
+    return true;
+  });
+  
+  tasksList.replaceChildren();
+  if (!filtered.length) {
+    const emptyDiv = document.createElement('div');
+    emptyDiv.className = 'team-muted';
+    emptyDiv.textContent = 'لا توجد مهام أو اقتراحات مطابقة لبحثك.';
+    tasksList.appendChild(emptyDiv);
+    return;
+  }
+  for (const task of filtered) {
+    tasksList.appendChild(makeTaskCard(task));
+  }
+}
 let busy = false;
 
 async function copyTextToClipboard(text, buttonEl) {
