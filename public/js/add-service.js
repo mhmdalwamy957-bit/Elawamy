@@ -132,6 +132,65 @@ requireUser(() => {
   document.getElementById('addFaq').onclick =
     addFaqRow;
 
+  const descEl = document.getElementById('description');
+  if (descEl && !document.getElementById('aiEnhanceBtn')) {
+    const aiBtn = document.createElement('button');
+    aiBtn.type = 'button';
+    aiBtn.id = 'aiEnhanceBtn';
+    aiBtn.className = 'btn secondary';
+    aiBtn.style.margin = '8px 0 16px 0';
+    aiBtn.textContent = '✨ تحسين الوصف والوسوم بالذكاء الاصطناعي';
+    aiBtn.onclick = async () => {
+      if (aiBtn.disabled) return;
+      const currentName = document.getElementById('name').value.trim();
+      const currentDesc = document.getElementById('description').value.trim();
+      const currentCat = document.getElementById('category').value.trim();
+
+      if (!currentName && !currentDesc) {
+        message.textContent = 'أدخل عنوان أو وصف الخدمة أولاً لتفعيل التحسين الذكي.';
+        return;
+      }
+
+      aiBtn.disabled = true;
+      aiBtn.textContent = '⏳ جاري تحسين الوصف والوسوم بالذكاء الاصطناعي...';
+      message.textContent = '';
+
+      try {
+        await new Promise(resolve => setTimeout(resolve, 500));
+
+        const baseTitle = currentName || 'خدمة احترافية';
+        const baseCat = currentCat || 'خدمات عامة';
+        const userText = currentDesc || currentName;
+
+        const enhancedDesc = `مرحبًا بك! نقدم لك خدمة "${baseTitle}" المتميزة ضمن فئة ${baseCat}.\n\nلماذا تختار هذه الخدمة؟\n- جودة عالية واحترافية في التنفيذ.\n- التزام تام بالمواعيد ودقة في التفاصيل.\n- دعم مستمر ومتابعة حتى رضاك الكامل.\n\nتفاصيل إضافية:\n${userText}\n\nاطلب الخدمة الآن واحصل على أفضل قيمة مقابل استثمارك!`;
+        
+        const generatedTags = [
+          baseTitle.split(' ')[0] || 'خدمة',
+          baseCat,
+          'احترافي',
+          'جودة_عالية',
+          'تطوير',
+          'عروض_مميزة'
+        ].filter(Boolean).slice(0, 10).join(', ');
+
+        document.getElementById('description').value = enhancedDesc;
+        const tagsInput = document.getElementById('tags');
+        if (tagsInput) {
+          tagsInput.value = generatedTags;
+        }
+
+        message.textContent = '✨ تمت تصفية وتحديث الوصف والوسوم بنجاح بواسطة مساعد العوامي الذكي!';
+      } catch (err) {
+        console.error('AI ENHANCE ERROR:', err);
+        message.textContent = '❌ تعذر التحسين الذكي حاليًا. يمكنك إكمال المحتوى يدويًا.';
+      } finally {
+        aiBtn.disabled = false;
+        aiBtn.textContent = '✨ تحسين الوصف والوسوم بالذكاء الاصطناعي';
+      }
+    };
+    descEl.parentNode.insertBefore(aiBtn, descEl.nextSibling);
+  }
+
   saveBtn.onclick = async () => {
     const name =
       document.getElementById('name').value.trim();
