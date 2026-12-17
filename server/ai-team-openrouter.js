@@ -50,3 +50,32 @@ export function buildElaWamyOpenRouterModelFallbacks(primaryModel = 'meta/muse-e
 export function getElaWamyOpenRouterFreeFallbackDefaults() {
   return [...DEFAULT_FREE_FALLBACK_MODELS];
 }
+
+const RETRYABLE_AI_PROVIDER_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+
+export function isElaWamyAiProviderRetryableStatus(status) {
+  return RETRYABLE_AI_PROVIDER_STATUSES.has(Number(status));
+}
+
+export function getElaWamyAiProviderRetryDelayMs({
+  attempt = 1,
+  retryAfter = '',
+  baseDelayMs = 900,
+  maxDelayMs = 8_000
+} = {}) {
+  const raw = String(retryAfter || '').trim();
+  let requestedMs = 0;
+  if (/^\\d+(?:\\.\\d+)?$/.test(raw)) requestedMs = Number(raw) * 1000;
+  else if (raw) {
+    const parsedAt = Date.parse(raw);
+    if (Number.isFinite(parsedAt)) requestedMs = Math.max(0, parsedAt - Date.now());
+  }
+  const safeAttempt = Math.max(1, Math.min(8, Math.floor(Number(attempt) || 1)));
+  const fallback = Math.max(250, Number(baseDelayMs) || 900) * (2 ** (safeAttempt - 1));
+  return Math.max(250, Math.min(Math.max(250, Number(maxDelayMs) || 8_000), requestedMs || fallback));
+}
+
+export function isElaWamyOpenRouterZdrPolicyUnavailable({ status = 0, message = '' } = {}) {
+  return Number(status) === 404 &&
+    /no endpoints found matching your data policy/i.test(String(message || ''));
+}
