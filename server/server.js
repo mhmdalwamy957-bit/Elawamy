@@ -38,6 +38,7 @@ import {
 } from './ai-team-proposal.js';
 import { buildElaWamyAutoRevisionPlan } from './ai-team-review-revision.js';
 import { isElaWamyTaskDecisionAlreadyApplied } from './ai-team-task-state.js';
+import { createElaWamyHermesMcpHandler, ELAWAMY_HERMES_MCP_PATH } from './ai-team-hermes-mcp.js';
 import {
   normalizeElaWamyAiTeamSettings,
   validateElaWamyAiTeamSettings,
@@ -4953,6 +4954,17 @@ async function getElaWamyOpenRouterFreeQuota() {
     return { configured: true, available: false };
   }
 }
+
+// Hermes Agent receives a narrowly scoped MCP bridge: read team tasks and submit requests only.
+// It cannot approve, execute, merge, or publish any task.
+app.post(
+  ELAWAMY_HERMES_MCP_PATH,
+  createElaWamyHermesMcpHandler({
+    getDb: () => admin.firestore(),
+    serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+    sendNotification: payload => sendElaWamyAiTeamPush(payload)
+  })
+);
 
 // Admin-only AI team. Repository content is read through the server-side GitHub token.
 app.get(

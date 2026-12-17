@@ -447,13 +447,16 @@ function makeTaskCard(task) {
   card.dataset.source = String(task.source || 'admin_request');
   if (teamActionInFlight.has(String(task.id || ''))) card.setAttribute('aria-busy', 'true');
   const isProactiveProposal = task.source === 'scheduled_proposal';
+  const isHermesRequest = task.source === 'hermes_agent';
   const title = document.createElement('h3');
   title.textContent = task.proposal?.title || task.task || 'مهمة بدون عنوان';
   const meta = document.createElement('p');
   meta.className = 'team-meta';
   let [label, stateClass] = statusLabel(task.status);
   if (isProactiveProposal && task.status === 'pending_review') label = 'اقتراح تلقائي — بانتظار قرارك';
-  meta.textContent = `${isProactiveProposal ? 'اقتراح استباقي من الفريق' : 'مهمة أدمن'} · ${new Date(task.createdAt || Date.now()).toLocaleString('ar-EG')} · ${task.reviewer || 'لا توجد مراجعة ثانية'}`;
+  if (isHermesRequest && task.status === 'pending_review') label = 'طلب Hermes — بانتظار قرارك';
+  const sourceLabel = isProactiveProposal ? 'اقتراح استباقي من الفريق' : isHermesRequest ? 'طلب من Hermes Agent' : 'مهمة أدمن';
+  meta.textContent = `${sourceLabel} · ${new Date(task.createdAt || Date.now()).toLocaleString('ar-EG')} · ${task.reviewer || 'لا توجد مراجعة ثانية'}`;
   const chip = document.createElement('span');
   chip.className = `team-chip ${stateClass}`;
   chip.textContent = label;
