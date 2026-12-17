@@ -169,6 +169,8 @@ function addTeamNotification(title, body, { showSystem = true, category = 'taskU
 }
 
 function trackTeamNotifications(tasks) {
+  latestTeamTasks = Array.isArray(tasks) ? tasks : [];
+  filterAndRenderTeamTasks();
   const next = new Map();
   const list = Array.isArray(tasks) ? tasks : [];
   if (!notificationBaselineReady) {
@@ -391,6 +393,44 @@ function appendProposalPlan(card, proposal) {
   note.textContent = 'لم يتم تعديل أي ملف حتى الآن. زر الموافقة سينشئ فرعًا وPull Request مسودة فقط؛ الدمج والنشر يحتاجان موافقتك النهائية المنفصلة.';
   panel.appendChild(note);
   card.appendChild(panel);
+}
+
+let latestTeamTasks = [];
+const taskSearchInput = document.getElementById('teamTaskSearchInput');
+const taskStatusFilter = document.getElementById('teamTaskStatusFilter');
+
+function filterAndRenderTeamTasks() {
+  if (!tasksList) return;
+  const query = String(taskSearchInput?.value || '').trim().toLowerCase();
+  const statusFilter = String(taskStatusFilter?.value || '');
+
+  const filtered = latestTeamTasks.filter(task => {
+    const taskTitle = String(task.proposal?.title || task.task || '').toLowerCase();
+    const taskStatus = String(task.status || '');
+    const matchesQuery = !query || taskTitle.includes(query) || taskStatus.includes(query);
+    const matchesStatus = !statusFilter || taskStatus === statusFilter;
+    return matchesQuery && matchesStatus;
+  });
+
+  tasksList.replaceChildren();
+  if (!filtered.length) {
+    const emptyEl = document.createElement('div');
+    emptyEl.className = 'team-muted';
+    emptyEl.textContent = 'لا توجد مهام أو اقتراحات مطابقة لبحثك.';
+    tasksList.appendChild(emptyEl);
+    return;
+  }
+
+  for (const task of filtered) {
+    tasksList.appendChild(makeTaskCard(task));
+  }
+}
+
+if (taskSearchInput) {
+  taskSearchInput.addEventListener('input', filterAndRenderTeamTasks);
+}
+if (taskStatusFilter) {
+  taskStatusFilter.addEventListener('change', filterAndRenderTeamTasks);
 }
 
 function makeTaskCard(task) {
