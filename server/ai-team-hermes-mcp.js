@@ -334,6 +334,9 @@ export function createElaWamyHermesMcpHandler({
 
   return async function handleElaWamyHermesMcp(req, res) {
     const token = String(getToken() || '');
+    if (Buffer.byteLength(token, 'utf8') < 48) {
+      return res.status(503).json({ error: 'HERMES_MCP_NOT_CONFIGURED' });
+    }
     if (!authorizeElaWamyHermesMcpRequest(req.headers?.authorization, token)) {
       res.set('WWW-Authenticate', 'Bearer');
       return res.status(401).json({ error: 'Unauthorized' });
