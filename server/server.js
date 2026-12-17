@@ -4122,11 +4122,11 @@ function extractElaWamyGeminiText(result) {
 async function requestElaWamyGeminiText({ apiKey, model, systemInstruction, prompt, maxOutputTokens = 1100, maxTextChars = 18_000, thinkingLevel = 'low' }) {
   let providerResponse = null;
   let lastNetworkError = null;
-  const maxAttempts = 3;
+  const maxAttempts = 2;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 55_000);
+    const timeout = setTimeout(() => controller.abort(), 35_000);
     try {
       providerResponse = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
         method: 'POST',
@@ -4218,12 +4218,12 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900, reasoni
     temperature: 0.15,
     provider: { data_collection: 'deny', zdr: true }
   });
-  const maxAttempts = 3;
+  const maxAttempts = 2;
   let lastError = null;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 38_000);
+    const timeout = setTimeout(() => controller.abort(), 30_000);
     try {
       const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
