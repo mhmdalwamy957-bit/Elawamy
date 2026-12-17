@@ -141,6 +141,7 @@ export function buildElaWamyHermesTaskRecord({ task, requestId, serverTimestamp 
     createdBy: 'hermes-agent',
     createdByLabel: 'Hermes Agent',
     externalRequestIdHash: createHash('sha256').update(safeRequestId, 'utf8').digest('hex'),
+    externalRequestTaskHash: createHash('sha256').update(cleanedTask, 'utf8').digest('hex'),
     status: 'pending_review',
     decision: null,
     decisionBy: null,
@@ -295,6 +296,12 @@ async function callHermesTool(name, args, { db, sendNotification, serverTimestam
       transaction.create(taskRef, record);
       created = true;
     });
+
+    if (!created && existing?.externalRequestTaskHash !== record.externalRequestTaskHash) {
+      const error = new Error('REQUEST_ID_CONFLICT');
+      error.code = 'REQUEST_ID_CONFLICT';
+      throw error;
+    }
 
     if (created && typeof sendNotification === 'function') {
       try {
