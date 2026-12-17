@@ -98,6 +98,12 @@ function scorePath(path, tokens, task) {
   const lower = path.toLowerCase();
   let score = 0;
   for (const token of tokens) if (lower.includes(token)) score += 8;
+  const nativeCppTask = /(?:c\+\+|\bcpp\b|\bg\+\+|\bcmake\b)/i.test(String(task || ''));
+  if (nativeCppTask && (
+    lower.startsWith('cpp/') ||
+    /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|ipp|tpp)$/i.test(lower) ||
+    /(^|\/)(?:makefile|gnumakefile|meson\.build|cmakelists\.txt)$/i.test(lower)
+  )) score += 90;
   if (lower === 'server/server.js' && /ai|فريق|خادم|backend|api|github|تطوير/i.test(task)) score += 45;
   if (lower === 'firestore.rules') score += 18;
   if (lower === 'package.json' || lower === 'server/package.json') score += 14;
