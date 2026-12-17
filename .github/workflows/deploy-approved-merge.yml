@@ -83,6 +83,7 @@ jobs:
           npm run check
           npm run test:ai-team
           npm run test:barber
+          npm run test:cpp
           node --check server/server.js
           node --check server/ai-team-github.js
 
