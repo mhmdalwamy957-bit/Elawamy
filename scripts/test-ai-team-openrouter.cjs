@@ -7,7 +7,10 @@ const assert = require('node:assert/strict');
     buildElaWamyOpenRouterModelFallbacks,
     getElaWamyOpenRouterFreeFallbackDefaults,
     isElaWamyOpenRouterRetryableStatus,
-    getElaWamyOpenRouterRetryDelayMs
+    getElaWamyOpenRouterRetryDelayMs,
+    isElaWamyAiProviderRetryableStatus,
+    getElaWamyAiProviderRetryDelayMs,
+    isElaWamyOpenRouterZdrPolicyUnavailable
   } = await import('../server/ai-team-openrouter.js');
 
   assert.equal(isElaWamyOpenRouterRetryableStatus(429), true);
@@ -64,6 +67,39 @@ const assert = require('node:assert/strict');
     () => buildElaWamyOpenRouterModelFallbacks('openai/gpt-5'),
     /must be openrouter\/free or a :free model ID/
   );
+
+
+  assert.equal(isElaWamyAiProviderRetryableStatus(408), true);
+  assert.equal(isElaWamyAiProviderRetryableStatus(429), true);
+  assert.equal(isElaWamyAiProviderRetryableStatus(503), true);
+  assert.equal(isElaWamyAiProviderRetryableStatus(504), true);
+  assert.equal(isElaWamyAiProviderRetryableStatus(401), false);
+  assert.equal(getElaWamyAiProviderRetryDelayMs({ attempt: 1 }), 900);
+  assert.equal(getElaWamyAiProviderRetryDelayMs({ attempt: 2 }), 1800);
+  assert.equal(getElaWamyAiProviderRetryDelayMs({ attempt: 3 }), 3600);
+  assert.equal(getElaWamyAiProviderRetryDelayMs({ attempt: 1, retryAfter: '3' }), 3000);
+  assert.equal(getElaWamyAiProviderRetryDelayMs({ attempt: 1, retryAfter: '999' }), 8000);
+  assert.equal(isElaWamyOpenRouterZdrPolicyUnavailable({
+    status: 404,
+    message: 'No endpoints found matching your data policy (Zero data retention).'
+  }), true);
+  assert.equal(isElaWamyOpenRouterZdrPolicyUnavailable({
+    status: 404,
+    message: 'Repository not found'
+  }), false);
+  assert.equal(isElaWamyOpenRouterZdrPolicyUnavailable({
+    status: 503,
+    message: 'No endpoints found matching your data policy'
+  }), false);
+
+
+
+  const serverSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../server/server.js'), 'utf8');
+  assert.match(serverSource, /isElaWamyAiProviderRetryableStatus\(providerResponse\.status\)/);
+  assert.match(serverSource, /batchStart \+= 4/);
+  assert.match(serverSource, /OPENROUTER_ZDR_ENDPOINTS_UNAVAILABLE/);
+  assert.match(serverSource, /OpenRouter independent review unavailable/);
+  assert.doesNotMatch(serverSource, /Gemini remains the no-payment fallback/);
 
   console.log('AI Team OpenRouter fallback tests passed: free-only model chain and paid-model rejection.');
 })().catch(error => {
