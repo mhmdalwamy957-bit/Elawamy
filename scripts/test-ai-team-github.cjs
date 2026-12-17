@@ -101,8 +101,8 @@ const assert = require('node:assert/strict');
     } else if (path.startsWith('/repos/owner/repo/contents/cpp/') && method === 'PUT') {
       const body = JSON.parse(options.body);
       const updated = Buffer.from(body.content, 'base64').toString('utf8');
-      assert.match(path, /\\.cpp$/);
-      assert.match(updated, /int main\\s*\\(/);
+      assert.match(path, /\.cpp$/);
+      assert.match(updated, /int main\s*\(/);
       latestCommitSha = (++nextCommitNumber).toString(16).padStart(40, '0');
       payload = { commit: { sha: latestCommitSha } };
     } else if (
@@ -189,15 +189,15 @@ const assert = require('node:assert/strict');
     task: 'Create a minimal C++20 source file in cpp/',
     report: 'The admin approved adding a native C++ source file.',
     generateText: async prompt => {
-      assert.match(prompt, /C\\+\\+20/);
-      assert.match(prompt, /cpp\\//);
+      assert.match(prompt, /C\+\+20/);
+      assert.match(prompt, /cpp\//);
       return JSON.stringify({
         summary: 'Add a C++ native entry point',
         test_plan: ['npm run test:cpp'],
         changes: [{
           path: 'cpp/generated.cpp',
           summary: 'Add C++20 example source',
-          create: '#include <iostream>\\nint main() { std::cout << "ok\\\\n"; return 0; }\\n'
+          create: '#include <iostream>\nint main() { std::cout << "ok\\n"; return 0; }\n'
         }]
       });
     }
