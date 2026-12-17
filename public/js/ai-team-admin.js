@@ -25,6 +25,10 @@ const settingsSaveButton = document.getElementById('teamSettingsSave');
 const settingsStatus = document.getElementById('teamSettingsStatus');
 const proposalNowButton = document.getElementById('teamProposalRunNow');
 const proposalNowStatus = document.getElementById('teamProposalNowStatus');
+const teamTaskSearchInput = document.getElementById('teamTaskSearchInput');
+const teamTaskStatusFilter = document.getElementById('teamTaskStatusFilter');
+const teamTaskSourceFilter = document.getElementById('teamTaskSourceFilter');
+let allTeamTasks = [];
 const notificationPreferenceInputs = {
   proposals: document.getElementById('teamNotifyProposals'),
   taskUpdates: document.getElementById('teamNotifyTaskUpdates'),
@@ -32,6 +36,43 @@ const notificationPreferenceInputs = {
 };
 let notificationPreferences = { proposals: true, taskUpdates: true, deploymentUpdates: true };
 let currentUser = null;
+
+function filterAndRenderTeamTasks() {
+  if (!tasksList) return;
+  const query = String(teamTaskSearchInput?.value || '').trim().toLowerCase();
+  const statusVal = String(teamTaskStatusFilter?.value || 'all');
+  const sourceVal = String(teamTaskSourceFilter?.value || 'all');
+
+  const filtered = allTeamTasks.filter(task => {
+    const title = String(task.proposal?.title || task.task || '').toLowerCase();
+    const id = String(task.id || '').toLowerCase();
+    const status = String(task.status || '');
+    const source = String(task.source || 'admin_request');
+
+    const matchesQuery = !query || title.includes(query) || id.includes(query);
+    const matchesStatus = statusVal === 'all' || status === statusVal;
+    const matchesSource = sourceVal === 'all' || source === sourceVal;
+
+    return matchesQuery && matchesStatus && matchesSource;
+  });
+
+  tasksList.replaceChildren();
+  if (!filtered.length) {
+    const emptyEl = document.createElement('div');
+    emptyEl.className = 'team-muted';
+    emptyEl.textContent = 'لا توجد مهام أو اقتراحات مطابقة لخيارات البحث والتصفية.';
+    tasksList.appendChild(emptyEl);
+    return;
+  }
+
+  for (const task of filtered) {
+    tasksList.appendChild(makeTaskCard(task));
+  }
+}
+
+if (teamTaskSearchInput) teamTaskSearchInput.addEventListener('input', filterAndRenderTeamTasks);
+if (teamTaskStatusFilter) teamTaskStatusFilter.addEventListener('change', filterAndRenderTeamTasks);
+if (teamTaskSourceFilter) teamTaskSourceFilter.addEventListener('change', filterAndRenderTeamTasks);
 let busy = false;
 
 async function copyTextToClipboard(text, buttonEl) {
