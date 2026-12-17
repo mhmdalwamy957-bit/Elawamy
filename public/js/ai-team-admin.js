@@ -37,30 +37,36 @@ const notificationPreferenceInputs = {
 let notificationPreferences = { proposals: true, taskUpdates: true, deploymentUpdates: true };
 let currentUser = null;
 
+function filterTeamTaskItems(tasks, { query = '', status = 'all', source = 'all' } = {}) {
+  const normalizedQuery = String(query || '').trim().toLocaleLowerCase();
+  const normalizedStatus = String(status || 'all');
+  const normalizedSource = String(source || 'all');
+  return (Array.isArray(tasks) ? tasks : []).filter(task => {
+    const title = String(task?.proposal?.title || task?.task || '').toLocaleLowerCase();
+    const id = String(task?.id || '').toLocaleLowerCase();
+    const taskStatus = String(task?.status || '');
+    const taskSource = String(task?.source || 'admin_request');
+    return (!normalizedQuery || title.includes(normalizedQuery) || id.includes(normalizedQuery)) &&
+      (normalizedStatus === 'all' || taskStatus === normalizedStatus) &&
+      (normalizedSource === 'all' || taskSource === normalizedSource);
+  });
+}
+
 function filterAndRenderTeamTasks() {
   if (!tasksList) return;
-  const query = String(teamTaskSearchInput?.value || '').trim().toLowerCase();
-  const statusVal = String(teamTaskStatusFilter?.value || 'all');
-  const sourceVal = String(teamTaskSourceFilter?.value || 'all');
-
-  const filtered = allTeamTasks.filter(task => {
-    const title = String(task.proposal?.title || task.task || '').toLowerCase();
-    const id = String(task.id || '').toLowerCase();
-    const status = String(task.status || '');
-    const source = String(task.source || 'admin_request');
-
-    const matchesQuery = !query || title.includes(query) || id.includes(query);
-    const matchesStatus = statusVal === 'all' || status === statusVal;
-    const matchesSource = sourceVal === 'all' || source === sourceVal;
-
-    return matchesQuery && matchesStatus && matchesSource;
+  const filtered = filterTeamTaskItems(allTeamTasks, {
+    query: teamTaskSearchInput?.value || '',
+    status: teamTaskStatusFilter?.value || 'all',
+    source: teamTaskSourceFilter?.value || 'all'
   });
 
   tasksList.replaceChildren();
   if (!filtered.length) {
     const emptyEl = document.createElement('div');
     emptyEl.className = 'team-muted';
-    emptyEl.textContent = 'لا توجد مهام أو اقتراحات مطابقة لخيارات البحث والتصفية.';
+    emptyEl.textContent = allTeamTasks.length
+      ? 'لا توجد مهام أو اقتراحات مطابقة لخيارات البحث والتصفية.'
+      : 'لا توجد مهام أو اقتراحات حتى الآن.';
     tasksList.appendChild(emptyEl);
     return;
   }
@@ -693,35 +699,8 @@ function requestTaskRevision(taskId) {
 }
 
 function renderTaskCards(tasks) {
-  const list = Array.isArray(tasks) ? tasks : [];
-  const existing = new Map(
-    [...tasksList.querySelectorAll('[data-task-id]')].map(card => [card.dataset.taskId, card])
-  );
-  if (!tasksLoaded) tasksList.textContent = '';
-  if (list.length && !tasksList.querySelector('[data-task-id]')) tasksList.textContent = '';
-
-  list.forEach((task, index) => {
-    const id = String(task.id || '');
-    if (!id) return;
-    const fingerprint = JSON.stringify(task);
-    let card = existing.get(id);
-    if (!card || card.dataset.fingerprint !== fingerprint) {
-      const previousCard = card;
-      card = makeTaskCard(task);
-      card.dataset.fingerprint = fingerprint;
-      if (previousCard) previousCard.replaceWith(card);
-    }
-    const position = tasksList.children[index] || null;
-    if (position !== card) tasksList.insertBefore(card, position);
-    existing.delete(id);
-  });
-
-  for (const staleCard of existing.values()) staleCard.remove();
-
-  if (!list.length) {
-    if (tasksList.querySelector('[data-task-id]')) tasksList.querySelectorAll('[data-task-id]').forEach(card => card.remove());
-    tasksList.textContent = 'لا توجد مهام أو اقتراحات حتى الآن.';
-  }
+  allTeamTasks = Array.isArray(tasks) ? tasks.slice() : [];
+  filterAndRenderTeamTasks();
   tasksLoaded = true;
   if (tasksLastUpdated) tasksLastUpdated.textContent = 'آخر تحديث: ' + new Date().toLocaleTimeString('ar-EG');
 }
