@@ -24,6 +24,14 @@ const assert = require('node:assert/strict');
   const creatorBlob = Buffer.from(creatorSource, 'utf8').toString('base64');
   const targetSource = '<!doctype html>\n<html><body>Target page</body></html>\n';
   const targetBlob = Buffer.from(targetSource, 'utf8').toString('base64');
+  const cppMainSource = '#include <iostream>\nint main() { std::cout << "native ok\\n"; return 0; }\n';
+  const cppHeaderSource = '#pragma once\nint nativeValue();\n';
+  const cppCmakeSource = 'cmake_minimum_required(VERSION 3.20)\nproject(ElawamyNative LANGUAGES CXX)\n';
+  const cppMakefileSource = 'all:\n\tg++ -std=c++20 -fsyntax-only src/main.cpp\n';
+  const cppMainBlob = Buffer.from(cppMainSource, 'utf8').toString('base64');
+  const cppHeaderBlob = Buffer.from(cppHeaderSource, 'utf8').toString('base64');
+  const cppCmakeBlob = Buffer.from(cppCmakeSource, 'utf8').toString('base64');
+  const cppMakefileBlob = Buffer.from(cppMakefileSource, 'utf8').toString('base64');
   const targetEntries = Array.from({ length: 16 }, (_, index) => {
     const suffix = String(index + 1).padStart(2, '0');
     return { path: 'public/d-target-' + suffix + '.html', type: 'blob', sha: 'target-sha-' + suffix, size: Buffer.byteLength(targetSource) };
@@ -52,6 +60,10 @@ const assert = require('node:assert/strict');
         { path: 'public/js/example.js', type: 'blob', sha: 'blob-sha', size: Buffer.byteLength(source) },
         ...targetEntries,
         { path: 'public/creator.html', type: 'blob', sha: 'creator-sha', size: Buffer.byteLength(creatorSource) },
+        { path: 'cpp/main.cpp', type: 'blob', sha: 'cpp-main-sha', size: Buffer.byteLength(cppMainSource) },
+        { path: 'cpp/include/native.hpp', type: 'blob', sha: 'cpp-header-sha', size: Buffer.byteLength(cppHeaderSource) },
+        { path: 'cpp/CMakeLists.txt', type: 'blob', sha: 'cpp-cmake-sha', size: Buffer.byteLength(cppCmakeSource) },
+        { path: 'cpp/Makefile', type: 'blob', sha: 'cpp-makefile-sha', size: Buffer.byteLength(cppMakefileSource) },
         { path: 'firebase-config.generated.json', type: 'blob', sha: 'config-sha', size: 469 },
         { path: 'firestore.rules', type: 'blob', sha: 'rules-sha', size: 300 }
       ] };
@@ -59,6 +71,14 @@ const assert = require('node:assert/strict');
       payload = { encoding: 'base64', content: blob };
     } else if (path === '/repos/owner/repo/git/blobs/creator-sha' && method === 'GET') {
       payload = { encoding: 'base64', content: creatorBlob };
+    } else if (path === '/repos/owner/repo/git/blobs/cpp-main-sha' && method === 'GET') {
+      payload = { encoding: 'base64', content: cppMainBlob };
+    } else if (path === '/repos/owner/repo/git/blobs/cpp-header-sha' && method === 'GET') {
+      payload = { encoding: 'base64', content: cppHeaderBlob };
+    } else if (path === '/repos/owner/repo/git/blobs/cpp-cmake-sha' && method === 'GET') {
+      payload = { encoding: 'base64', content: cppCmakeBlob };
+    } else if (path === '/repos/owner/repo/git/blobs/cpp-makefile-sha' && method === 'GET') {
+      payload = { encoding: 'base64', content: cppMakefileBlob };
     } else if (path === '/repos/owner/repo/git/blobs/rules-sha' && method === 'GET') {
       payload = { encoding: 'base64', content: Buffer.from("rules_version = '2';").toString('base64') };
     } else if (path.startsWith('/repos/owner/repo/git/blobs/target-sha-') && method === 'GET') {
@@ -76,6 +96,13 @@ const assert = require('node:assert/strict');
       const updated = Buffer.from(body.content, 'base64').toString('utf8');
       assert.equal(body.sha, 'creator-sha');
       assert.match(updated, /Creator (?:page|layout) updated/);
+      latestCommitSha = (++nextCommitNumber).toString(16).padStart(40, '0');
+      payload = { commit: { sha: latestCommitSha } };
+    } else if (path.startsWith('/repos/owner/repo/contents/cpp/') && method === 'PUT') {
+      const body = JSON.parse(options.body);
+      const updated = Buffer.from(body.content, 'base64').toString('utf8');
+      assert.match(path, /\.cpp$/);
+      assert.match(updated, /int main\s*\(/);
       latestCommitSha = (++nextCommitNumber).toString(16).padStart(40, '0');
       payload = { commit: { sha: latestCommitSha } };
     } else if (
@@ -123,14 +150,18 @@ const assert = require('node:assert/strict');
 
   const status = await getElaWamyGitHubConnectionStatus();
   assert.equal(status.connected, true);
-  assert.equal(status.totalFiles, 20);
-  assert.equal(status.textFiles, 19);
+  assert.equal(status.totalFiles, 24);
+  assert.equal(status.textFiles, 23);
   assert.equal(status.baseBranch, 'main');
 
-  const snapshot = await getElaWamyGitHubRepositorySnapshot({ task: 'change flag', includeContents: true, maxFiles: 20 });
-  assert.equal(snapshot.reviewedFiles, 19);
+  const snapshot = await getElaWamyGitHubRepositorySnapshot({ task: 'change flag and inspect C++ native module', includeContents: true, maxFiles: 16 });
+  assert.equal(snapshot.reviewedFiles, 16);
   assert.ok(snapshot.contextText.includes('public/js/example.js'));
   assert.ok(snapshot.contextText.includes('public/creator.html'));
+  assert.ok(snapshot.contextText.includes('cpp/main.cpp'));
+  assert.ok(snapshot.contextText.includes('cpp/include/native.hpp'));
+  assert.ok(snapshot.contextText.includes('cpp/CMakeLists.txt'));
+  assert.ok(snapshot.contextText.includes('cpp/Makefile'));
   assert.ok(!snapshot.contextText.includes('firebase-config.generated.json'));
 
   const pr = await createElaWamyGitHubDraftPullRequest({
@@ -152,6 +183,27 @@ const assert = require('node:assert/strict');
   assert.equal(pr.baseBranch, 'main');
   assert.equal(pr.testsStatus, 'not_run');
   assert.ok(calls.some(call => call.path.endsWith('/pulls') && call.method === 'POST'));
+
+  const cppPr = await createElaWamyGitHubDraftPullRequest({
+    taskId: 'cpp-source-create',
+    task: 'Create a minimal C++20 source file in cpp/',
+    report: 'The admin approved adding a native C++ source file.',
+    generateText: async prompt => {
+      assert.match(prompt, /C\+\+20/);
+      assert.match(prompt, /cpp\//);
+      return JSON.stringify({
+        summary: 'Add a C++ native entry point',
+        test_plan: ['npm run test:cpp'],
+        changes: [{
+          path: 'cpp/generated.cpp',
+          summary: 'Add C++20 example source',
+          create: '#include <iostream>\nint main() { std::cout << "ok\\n"; return 0; }\n'
+        }]
+      });
+    }
+  });
+  assert.equal(cppPr.pullRequestDraft, true);
+  assert.deepEqual(cppPr.changedFiles.map(file => file.path), ['cpp/generated.cpp']);
 
   // A create collision should trigger one corrective generation using current file contents.
   let existingFileAttempts = 0;
