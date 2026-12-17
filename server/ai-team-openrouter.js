@@ -98,7 +98,6 @@ async function fetchElaWamyOpenRouterFreeZdrCatalog({ apiKey, fetchImpl, timeout
   const url = new URL(OPENROUTER_MODELS_API);
   url.searchParams.set('zdr', 'true');
   url.searchParams.set('max_price', '0');
-  url.searchParams.set('max_output_price', '0');
   url.searchParams.set('input_modalities', 'text');
   url.searchParams.set('output_modalities', 'text');
   url.searchParams.set('endpoints', '/api/v1/chat/completions');
