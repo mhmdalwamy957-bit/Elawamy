@@ -65,7 +65,7 @@ export function getElaWamyAiProviderRetryDelayMs({
 } = {}) {
   const raw = String(retryAfter || '').trim();
   let requestedMs = 0;
-  if (/^\\d+(?:\\.\\d+)?$/.test(raw)) requestedMs = Number(raw) * 1000;
+  if (/^\d+(?:\.\d+)?$/.test(raw)) requestedMs = Number(raw) * 1000;
   else if (raw) {
     const parsedAt = Date.parse(raw);
     if (Number.isFinite(parsedAt)) requestedMs = Math.max(0, parsedAt - Date.now());
