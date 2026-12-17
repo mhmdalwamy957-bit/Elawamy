@@ -23,6 +23,7 @@ import {
 } from './ai-team-github.js';
 import {
   buildElaWamyOpenRouterModelFallbacks,
+  discoverElaWamyOpenRouterFreeZdrModels,
   isElaWamyOpenRouterRetryableStatus,
   getElaWamyOpenRouterRetryDelayMs,
   isElaWamyAiProviderRetryableStatus,
@@ -4200,10 +4201,14 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900, reasoni
   if (!apiKey) return null;
 
   const model = String(process.env.OPENROUTER_REVIEW_MODEL || 'meta/muse-ember-1.1:free').trim();
-  const fallbackModels = buildElaWamyOpenRouterModelFallbacks(
+  const preferredModels = buildElaWamyOpenRouterModelFallbacks(
     model,
     process.env.OPENROUTER_FREE_FALLBACK_MODELS
   );
+  const fallbackModels = await discoverElaWamyOpenRouterFreeZdrModels({
+    apiKey,
+    preferredModels
+  });
   const safeReasoningEffort = ['minimal', 'low', 'medium', 'high'].includes(String(reasoningEffort).toLowerCase())
     ? String(reasoningEffort).toLowerCase()
     : 'low';
