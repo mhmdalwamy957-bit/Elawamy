@@ -6,6 +6,8 @@ const assert = require('node:assert/strict');
   const {
     buildElaWamyOpenRouterModelFallbacks,
     getElaWamyOpenRouterFreeFallbackDefaults,
+    selectElaWamyOpenRouterFreeZdrModels,
+    discoverElaWamyOpenRouterFreeZdrModels,
     isElaWamyOpenRouterRetryableStatus,
     getElaWamyOpenRouterRetryDelayMs,
     isElaWamyAiProviderRetryableStatus,
@@ -95,9 +97,126 @@ const assert = require('node:assert/strict');
 
 
 
+
+  const makeCatalogModel = (id, overrides = {}) => ({
+    id,
+    pricing: { prompt: '0', completion: '0' },
+    architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+    endpoints: ['/api/v1/chat/completions'],
+    supported_parameters: ['max_tokens', 'temperature', 'reasoning'],
+    ...overrides
+  });
+
+  const catalogModels = [
+    makeCatalogModel('provider/popular-zdr:free'),
+    makeCatalogModel('provider/preferred-zdr:free'),
+    makeCatalogModel('provider/second-zdr:free'),
+    makeCatalogModel('provider/paid-zero-model'),
+    makeCatalogModel('provider/paid-prompt-model:free', {
+      pricing: { prompt: '0.000001', completion: '0' }
+    }),
+    makeCatalogModel('provider/no-reasoning:free', {
+      supported_parameters: ['max_tokens', 'temperature']
+    }),
+    makeCatalogModel('provider/no-chat-api:free', {
+      endpoints: ['/api/v1/responses']
+    }),
+    makeCatalogModel('provider/image-only:free', {
+      architecture: { input_modalities: ['image'], output_modalities: ['text'] }
+    })
+  ];
+
+  assert.deepEqual(
+    selectElaWamyOpenRouterFreeZdrModels(catalogModels, {
+      preferredModels: ['provider/preferred-zdr:free', 'provider/missing:free']
+    }),
+    ['provider/preferred-zdr:free', 'provider/popular-zdr:free', 'provider/second-zdr:free'],
+    'Only free, zero-priced, text chat models supporting the request parameters may be selected.'
+  );
+
+  let discoveryCalls = 0;
+  const fakeCatalogFetch = async (requestUrl, options) => {
+    discoveryCalls += 1;
+    const parsedUrl = new URL(requestUrl);
+    assert.equal(parsedUrl.origin, 'https://openrouter.ai');
+    assert.equal(parsedUrl.pathname, '/api/v1/models');
+    assert.equal(parsedUrl.searchParams.get('zdr'), 'true');
+    assert.equal(parsedUrl.searchParams.get('max_price'), '0');
+    assert.equal(parsedUrl.searchParams.get('input_modalities'), 'text');
+    assert.equal(parsedUrl.searchParams.get('output_modalities'), 'text');
+    assert.equal(parsedUrl.searchParams.get('endpoints'), '/api/v1/chat/completions');
+    assert.equal(parsedUrl.searchParams.get('supported_parameters'), 'max_tokens,temperature,reasoning');
+    assert.equal(parsedUrl.searchParams.get('limit'), '1000');
+    assert.equal(options.headers.Authorization, 'Bearer test-openrouter-key');
+    return { ok: true, status: 200, json: async () => ({ data: catalogModels }) };
+  };
+
+  const discoveredModels = await discoverElaWamyOpenRouterFreeZdrModels({
+    apiKey: 'test-openrouter-key',
+    preferredModels: ['provider/preferred-zdr:free'],
+    fetchImpl: fakeCatalogFetch,
+    cacheTtlMs: 0
+  });
+  assert.deepEqual(discoveredModels, [
+    'provider/preferred-zdr:free',
+    'provider/popular-zdr:free',
+    'provider/second-zdr:free'
+  ]);
+
+  const cachedFirst = await discoverElaWamyOpenRouterFreeZdrModels({
+    apiKey: 'test-openrouter-key',
+    fetchImpl: fakeCatalogFetch,
+    cacheTtlMs: 60_000
+  });
+  const cachedSecond = await discoverElaWamyOpenRouterFreeZdrModels({
+    apiKey: 'test-openrouter-key',
+    fetchImpl: async () => { throw new Error('Cache should avoid another catalog request.'); },
+    cacheTtlMs: 60_000
+  });
+  assert.deepEqual(cachedFirst, cachedSecond);
+  assert.equal(discoveryCalls, 2, 'The dynamic ZDR catalog should be cached between requests.');
+
+  await assert.rejects(
+    discoverElaWamyOpenRouterFreeZdrModels({
+      apiKey: 'test-openrouter-key',
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ data: [] }) }),
+      cacheTtlMs: 0
+    }),
+    error => error.code === 'OPENROUTER_ZDR_ENDPOINTS_UNAVAILABLE' &&
+      error.status === 404 &&
+      /No endpoints found matching your data policy/.test(error.message)
+  );
+
+  await assert.rejects(
+    discoverElaWamyOpenRouterFreeZdrModels({
+      apiKey: 'test-openrouter-key',
+      fetchImpl: async () => ({
+        ok: false,
+        status: 503,
+        json: async () => ({ error: { message: 'temporarily unavailable' } })
+      }),
+      cacheTtlMs: 0
+    }),
+    error => error.code === 'OPENROUTER_ZDR_CATALOG_UNAVAILABLE' && error.status === 503
+  );
+
+  await assert.rejects(
+    discoverElaWamyOpenRouterFreeZdrModels({
+      apiKey: 'test-openrouter-key',
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ data: [makeCatalogModel('provider/paid-only')] }) }),
+      cacheTtlMs: 0
+    }),
+    error => error.code === 'OPENROUTER_ZDR_ENDPOINTS_UNAVAILABLE'
+  );
+
   const serverSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../server/server.js'), 'utf8');
   assert.match(serverSource, /isElaWamyAiProviderRetryableStatus\(providerResponse\.status\)/);
   assert.match(serverSource, /batchStart \+= 4/);
+  assert.match(serverSource, /await discoverElaWamyOpenRouterFreeZdrModels/);
+  assert.match(serverSource, /data_collection:\s*'deny'/);
+  assert.match(serverSource, /zdr:\s*true/);
+  assert.match(serverSource, /require_parameters:\s*true/);
+  assert.match(serverSource, /max_price:\s*\{\s*prompt:\s*0,\s*completion:\s*0\s*\}/);
   assert.match(serverSource, /OPENROUTER_ZDR_ENDPOINTS_UNAVAILABLE/);
   assert.match(serverSource, /OpenRouter independent review unavailable/);
   assert.doesNotMatch(serverSource, /Gemini remains the no-payment fallback/);
