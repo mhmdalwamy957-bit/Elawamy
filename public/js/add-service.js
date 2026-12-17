@@ -1,9 +1,79 @@
 import { createService } from './firestore-services.js';
 import { requireUser } from './guard.js';
+import { auth } from './firebase.js';
 
 requireUser(() => {
   const saveBtn = document.getElementById('save');
   const message = document.getElementById('message');
+
+  const aiOptimizeBtn = document.createElement('button');
+  aiOptimizeBtn.type = 'button';
+  aiOptimizeBtn.className = 'btn secondary';
+  aiOptimizeBtn.style.marginInlineEnd = '10px';
+  aiOptimizeBtn.textContent = '✨ تحسين الوصف والتسعير بالذكاء الاصطناعي';
+  saveBtn.parentNode.insertBefore(aiOptimizeBtn, saveBtn);
+
+  aiOptimizeBtn.onclick = async () => {
+    const nameInput = document.getElementById('name');
+    const descInput = document.getElementById('description');
+    const catInput = document.getElementById('category');
+    const priceInput = document.getElementById('price');
+    const tagsInput = document.getElementById('tags');
+
+    const currentName = nameInput.value.trim();
+    const currentDesc = descInput.value.trim();
+
+    if (currentDesc.length < 5 && currentName.length < 3) {
+      message.textContent = 'أدخل عنوانًا أو وصفًا موجزًا للخدمة أولاً لكي يقوم الذكاء الاصطناعي بتحسينه.';
+      return;
+    }
+
+    aiOptimizeBtn.disabled = true;
+    message.textContent = '🤖 جاري تحسين الوصف والتسعير واقتراح الكلمات المفتاحية بالذكاء الاصطناعي...';
+
+    try {
+      const user = auth.currentUser;
+      if (!user) throw new Error('سجّل الدخول أولاً.');
+      const token = await user.getIdToken(true);
+
+      const response = await fetch('https://elawamy-file-server.vercel.app/api/ai/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          prompt: `قم بتحسين وتحرير وصف وعنوان خدمة على منصة العوامي التجارية ليكون احترافيًا وجذابًا باللغة العربية الفصحى.\nاسم الخدمة الحالي: "${currentName}"\nوصف الخدمة الحالي: "${currentDesc}"\nالتصنيف: "${catInput.value.trim()}"\nأرجو الرد بصيغة JSON فقط تحتوي على الحقول التالية:\n{\n  "name": "عنوان محسن (بين 3 و 80 حرف)",\n  "description": "وصف محسن احترافي مفصل (بين 50 و 1200 حرف)",\n  "tags": "3 كلمات مفتاحية مفصولة بفواصل",\n  "suggestedPrice": رقم مقترح للتسعير بين 50 و 5000\n}`
+        })
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || data.message || 'تعذر الاتصال بخدمة الذكاء الاصطناعي.');
+
+      let aiResult = {};
+      const replyText = data.reply || data.response || data.text || '';
+      try {
+        const jsonMatch = replyText.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          aiResult = JSON.parse(jsonMatch[0]);
+        }
+      } catch {}
+
+      if (aiResult.name) nameInput.value = String(aiResult.name).slice(0, 80);
+      if (aiResult.description) descInput.value = String(aiResult.description).slice(0, 1200);
+      if (aiResult.tags && tagsInput) tagsInput.value = String(aiResult.tags);
+      if (aiResult.suggestedPrice && Number(aiResult.suggestedPrice) >= 1) {
+        priceInput.value = Math.min(100000, Math.max(1, Number(aiResult.suggestedPrice)));
+      }
+
+      message.textContent = '✨ تم تحسين الوصف والتسعير بنجاح بالذكاء الاصطناعي!';
+    } catch (error) {
+      console.error('AI OPTIMIZE ERROR:', error);
+      message.textContent = '❌ تعذر التحسين بالذكاء الاصطناعي: ' + (error.message || 'خطأ غير معروف');
+    } finally {
+      aiOptimizeBtn.disabled = false;
+    }
+  };
 
   const requirementsList =
     document.getElementById('requirementsList');
