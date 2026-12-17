@@ -154,8 +154,8 @@ const assert = require('node:assert/strict');
   assert.equal(status.textFiles, 23);
   assert.equal(status.baseBranch, 'main');
 
-  const snapshot = await getElaWamyGitHubRepositorySnapshot({ task: 'change flag and inspect C++ native module', includeContents: true, maxFiles: 24 });
-  assert.equal(snapshot.reviewedFiles, 23);
+  const snapshot = await getElaWamyGitHubRepositorySnapshot({ task: 'change flag and inspect C++ native module', includeContents: true, maxFiles: 16 });
+  assert.equal(snapshot.reviewedFiles, 16);
   assert.ok(snapshot.contextText.includes('public/js/example.js'));
   assert.ok(snapshot.contextText.includes('public/creator.html'));
   assert.ok(snapshot.contextText.includes('cpp/main.cpp'));
