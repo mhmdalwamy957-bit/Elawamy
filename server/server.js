@@ -24,7 +24,10 @@ import {
 import {
   buildElaWamyOpenRouterModelFallbacks,
   isElaWamyOpenRouterRetryableStatus,
-  getElaWamyOpenRouterRetryDelayMs
+  getElaWamyOpenRouterRetryDelayMs,
+  isElaWamyAiProviderRetryableStatus,
+  getElaWamyAiProviderRetryDelayMs,
+  isElaWamyOpenRouterZdrPolicyUnavailable
 } from './ai-team-openrouter.js';
 import {
   verifyElaWamyProposalRequest,
@@ -4117,11 +4120,14 @@ function extractElaWamyGeminiText(result) {
 }
 
 async function requestElaWamyGeminiText({ apiKey, model, systemInstruction, prompt, maxOutputTokens = 1100, maxTextChars = 18_000, thinkingLevel = 'low' }) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 55_000);
-  try {
-    let providerResponse;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
+  let providerResponse = null;
+  let lastNetworkError = null;
+  const maxAttempts = 2;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 35_000);
+    try {
       providerResponse = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
         method: 'POST',
         headers: {
@@ -4144,22 +4150,49 @@ async function requestElaWamyGeminiText({ apiKey, model, systemInstruction, prom
         }),
         signal: controller.signal
       });
-      if (providerResponse.status !== 503 || attempt === 2) break;
-      await new Promise(resolve => setTimeout(resolve, 700 * (2 ** attempt)));
+
+      if (providerResponse.ok || !isElaWamyAiProviderRetryableStatus(providerResponse.status) || attempt >= maxAttempts) {
+        break;
+      }
+    } catch (error) {
+      lastNetworkError = error;
+      const retryableNetworkError = ['AbortError', 'TimeoutError', 'TypeError'].includes(String(error?.name || ''));
+      if (!retryableNetworkError || attempt >= maxAttempts) throw error;
+    } finally {
+      clearTimeout(timeout);
     }
 
-    const result = await providerResponse.json().catch(() => ({}));
-    if (!providerResponse.ok) {
-      const error = new Error(`Gemini provider returned ${providerResponse.status}`);
-      error.status = providerResponse.status;
-      throw error;
-    }
-    const text = extractElaWamyGeminiText(result);
-    if (!text) throw new Error('Gemini returned an empty response');
-    return text.slice(0, Math.max(1_000, Math.min(Number(maxTextChars) || 18_000, 140_000)));
-  } finally {
-    clearTimeout(timeout);
+    const retryAfter = String(providerResponse?.headers?.get('retry-after') || '');
+    const delayMs = getElaWamyAiProviderRetryDelayMs({
+      attempt,
+      retryAfter,
+      baseDelayMs: 900,
+      maxDelayMs: 8_000
+    }) + Math.floor(Math.random() * 350);
+    console.warn('ELAWAMY GEMINI RETRY:', JSON.stringify({
+      attempt,
+      maxAttempts,
+      status: Number(providerResponse?.status || 0) || null,
+      delayMs
+    }));
+    await new Promise(resolve => setTimeout(resolve, delayMs));
   }
+
+  if (!providerResponse) {
+    throw lastNetworkError || new Error('Gemini provider request failed without a response');
+  }
+
+  const result = await providerResponse.json().catch(() => ({}));
+  if (!providerResponse.ok) {
+    const details = String(result?.error?.message || result?.message || '').replace(/\s+/g, ' ').slice(0, 180);
+    const error = new Error(`Gemini provider returned ${providerResponse.status}${details ? ': ' + details : ''}`);
+    error.status = providerResponse.status;
+    error.retryAfter = String(providerResponse.headers.get('retry-after') || '');
+    throw error;
+  }
+  const text = extractElaWamyGeminiText(result);
+  if (!text) throw new Error('Gemini returned an empty response');
+  return text.slice(0, Math.max(1_000, Math.min(Number(maxTextChars) || 18_000, 140_000)));
 }
 
 async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900, reasoningEffort = 'low' }) {
@@ -4185,12 +4218,12 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900, reasoni
     temperature: 0.15,
     provider: { data_collection: 'deny', zdr: true }
   });
-  const maxAttempts = 3;
+  const maxAttempts = 2;
   let lastError = null;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 38_000);
+    const timeout = setTimeout(() => controller.abort(), 30_000);
     try {
       const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
@@ -4289,7 +4322,7 @@ async function reviewElaWamyAiOutput({ apiKey, model, originalPrompt, draft, pur
     'راجع الادعاءات والافتراضات والاتساق الداخلي والآثار الجانبية والحالات الحدية. ابحث عن نقطة ضعف في المسودة وحسمها بالدليل قبل إعادة النتيجة.',
     'افصل الحقائق المثبتة عن الاستنتاجات، ولا تضف ادعاء غير موجود في المهمة أو الأدلة.',
     'أعد النسخة النهائية فقط. إذا كانت المسودة سليمة، حسّن الوضوح دون إضافة ادعاءات.'
-  ].join('\n\n');
+  ].join('\\n\\n');
 
   try {
     const reviewed = await requestElaWamyOpenRouterReview({
@@ -4297,25 +4330,24 @@ async function reviewElaWamyAiOutput({ apiKey, model, originalPrompt, draft, pur
       maxTokens: purpose === 'development' ? 2800 : 850,
       reasoningEffort: purpose === 'development' ? 'high' : 'low'
     });
-    if (reviewed) return { text: reviewed, reviewer: 'OpenRouter free reviewer' };
+    if (reviewed) return { text: reviewed, reviewer: 'OpenRouter independent review' };
+    return {
+      text: String(draft || ''),
+      reviewer: 'OpenRouter independent review unavailable: OPENROUTER_API_KEY is missing'
+    };
   } catch (error) {
-    // The free reviewer is optional. Gemini remains the no-payment fallback.
-    console.warn('ELAWAMY OPENROUTER REVIEW SKIPPED:', error?.message || error);
-  }
-
-  try {
-    const reviewed = await requestElaWamyGeminiText({
-      apiKey,
-      model,
-      systemInstruction: 'أنت مراجع جودة ثانٍ لفريق العوامي. لا تخترع معلومات. راجع المسودة وصحح الأخطاء والنواقص مع الحفاظ على التحذيرات والقيود.',
-      prompt: reviewerPrompt,
-      maxOutputTokens: purpose === 'development' ? 3000 : 850,
-      thinkingLevel: purpose === 'development' ? 'high' : 'low'
+    const zdrUnavailable = isElaWamyOpenRouterZdrPolicyUnavailable({
+      status: error?.status,
+      message: error?.message
     });
-    return { text: reviewed, reviewer: 'Gemini second review' };
-  } catch (error) {
-    console.warn('ELAWAMY GEMINI SECOND REVIEW SKIPPED:', error?.message || error);
-    return { text: String(draft || ''), reviewer: 'review unavailable' };
+    const reason = zdrUnavailable
+      ? 'لا يوجد نموذج/endpoint مجاني متاح يطابق سياسة Zero Data Retention الحالية في OpenRouter.'
+      : String(error?.message || 'OpenRouter review unavailable').replace(/\s+/g, ' ').slice(0, 220);
+    console.warn('ELAWAMY OPENROUTER INDEPENDENT REVIEW UNAVAILABLE:', reason);
+    return {
+      text: String(draft || ''),
+      reviewer: 'OpenRouter independent review unavailable: ' + reason
+    };
   }
 }
 
@@ -4382,7 +4414,9 @@ async function reviewElaWamyPullRequestWith80Roles({ apiKey, model, task, headSh
     file.patch || '[لم يوفّر GitHub patch لهذا الملف؛ يلزم فحص إضافي.]'
   ].join('\n')).join('\n\n').slice(0, 56_000);
 
-  const geminiReports = await Promise.all(ELAWAMY_AI_TEAM_GROUPS.map(async group => {
+  const geminiReports = [];
+  for (let batchStart = 0; batchStart < ELAWAMY_AI_TEAM_GROUPS.length; batchStart += 4) {
+    const batchReports = await Promise.all(ELAWAMY_AI_TEAM_GROUPS.slice(batchStart, batchStart + 4).map(async group => {
     const roles = group.roles.map(([id, name, focus]) => '- ' + name + ' (' + id + '): ' + focus).join('\n');
     const prompt = [
       'مراجعة أمنية وبرمجية عميقة ومستقلة لتغيير مقترح في موقع العوامي. لا تكتفِ بالفحص السطحي أو تنسيق الكود.',
@@ -4417,7 +4451,9 @@ async function reviewElaWamyPullRequestWith80Roles({ apiKey, model, task, headSh
     } catch (error) {
       return { groupId: group.id, groupName: group.name, verdict: 'UNSURE', summary: 'تعذر إكمال مراجعة المجموعة: ' + String(error?.message || 'خطأ غير معروف').slice(0, 300), findings: [] };
     }
-  }));
+    }));
+    geminiReports.push(...batchReports);
+  }
 
   const openRouterGroup = {
     groupId: 'openrouter-independent-review',
@@ -4461,8 +4497,15 @@ async function reviewElaWamyPullRequestWith80Roles({ apiKey, model, task, headSh
     const parsed = parseElaWamyStructuredReview(raw);
     Object.assign(openRouterGroup, parsed);
   } catch (error) {
+    const zdrUnavailable = isElaWamyOpenRouterZdrPolicyUnavailable({
+      status: error?.status,
+      message: error?.message
+    });
     openRouterGroup.verdict = 'UNSURE';
-    openRouterGroup.summary = 'تعذرت مراجعة OpenRouter المستقلة: ' + String(error?.message || 'خطأ غير معروف').slice(0, 280);
+    openRouterGroup.errorCode = zdrUnavailable ? 'OPENROUTER_ZDR_ENDPOINTS_UNAVAILABLE' : 'OPENROUTER_REVIEW_UNAVAILABLE';
+    openRouterGroup.summary = zdrUnavailable
+      ? 'لم يجد OpenRouter أي endpoint متوافق مع سياسة Zero Data Retention للترشيحات الحالية. لم يتم تخفيف سياسة الخصوصية أو تجاوز المراجع المستقل؛ اختر نموذجًا يدعم ZDR أو أعد المحاولة بعد تحديث قائمة النماذج.'
+      : 'تعذرت مراجعة OpenRouter المستقلة: ' + String(error?.message || 'خطأ غير معروف').slice(0, 280);
     openRouterGroup.findings = [];
   }
 
