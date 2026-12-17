@@ -612,7 +612,7 @@ export async function createElaWamyGitHubDraftPullRequest({ taskId, task, report
       if (change.replace != null) throw new Error(`The AI mixed create and replace operations for ${path}`);
       if (snapshot.allPaths.has(path)) throw new Error(`The AI tried to create a file that already exists: ${path}`);
       content = change.create;
-      if (!path.startsWith('.github/workflows/') && !path.startsWith('server/') && !path.startsWith('public/') && !path.startsWith('scripts/') && !ALLOWED_ROOT_FILES.has(path)) {
+      if (!path.startsWith('.github/workflows/') && !path.startsWith('server/') && !path.startsWith('public/') && !path.startsWith('scripts/') && !path.startsWith('cpp/') && !ALLOWED_ROOT_FILES.has(path)) {
         throw new Error(`New file location is not allowed: ${path}`);
       }
     } else {
