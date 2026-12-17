@@ -423,7 +423,9 @@ export function createElaWamyHermesMcpHandler({
               ? 'Invalid task ID.'
               : error?.message === 'REQUEST_ID_REQUIRED'
                 ? 'Use a requestId containing 8 to 100 letters, digits, dots, underscores, colons, or hyphens.'
-                : error?.message === 'TASK_REQUIRED'
+                : error?.message === 'REQUEST_ID_CONFLICT'
+                  ? 'This requestId was already used for a different task. Choose a new requestId.'
+                  : error?.message === 'TASK_REQUIRED'
                   ? 'Task text must contain between 1 and 5000 characters.'
                   : 'The requested tool could not be completed.';
         return jsonRpc(res, id, toolTextResult({ error: messageText }, true));
