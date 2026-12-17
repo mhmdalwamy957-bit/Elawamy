@@ -102,6 +102,9 @@ const assert = require('node:assert/strict');
   assert.match(serverSource, /OpenRouter independent review unavailable/);
   assert.doesNotMatch(serverSource, /Gemini remains the no-payment fallback/);
 
+  assert.match(serverSource, /const maxAttempts = 2;[\s\S]*?35_000/);
+  assert.match(serverSource, /const maxAttempts = 2;[\s\S]*?30_000/);
+
   console.log('AI Team OpenRouter fallback tests passed: free-only model chain and paid-model rejection.');
 })().catch(error => {
   console.error(error);
