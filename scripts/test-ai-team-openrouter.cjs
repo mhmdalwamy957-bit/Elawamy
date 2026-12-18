@@ -201,6 +201,19 @@ const assert = require('node:assert/strict');
     error => error.code === 'OPENROUTER_ZDR_CATALOG_UNAVAILABLE' && error.status === 503
   );
 
+  const routerOnCatalogOutage = await discoverElaWamyOpenRouterFreeZdrModels({
+    apiKey: 'test-openrouter-key',
+    preferredModels: ['openrouter/free'],
+    fetchImpl: async () => ({
+      ok: false,
+      status: 503,
+      json: async () => ({ error: { message: 'temporarily unavailable' } })
+    }),
+    cacheTtlMs: 0
+  });
+  assert.deepEqual(routerOnCatalogOutage, ['openrouter/free'],
+    'Use the constrained adaptive router when model discovery is unavailable; the live request still enforces ZDR and zero pricing.');
+
   await assert.rejects(
     discoverElaWamyOpenRouterFreeZdrModels({
       apiKey: 'test-openrouter-key',
