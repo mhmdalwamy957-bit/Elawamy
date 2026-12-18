@@ -4201,7 +4201,7 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900, reasoni
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) return null;
 
-  const model = String(process.env.OPENROUTER_REVIEW_MODEL || 'meta/muse-ember-1.1:free').trim();
+  const model = String(process.env.OPENROUTER_REVIEW_MODEL || 'openrouter/free').trim();
   const preferredModels = buildElaWamyOpenRouterModelFallbacks(
     model,
     process.env.OPENROUTER_FREE_FALLBACK_MODELS
