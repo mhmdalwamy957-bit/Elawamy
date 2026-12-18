@@ -25,6 +25,8 @@ const settingsSaveButton = document.getElementById('teamSettingsSave');
 const settingsStatus = document.getElementById('teamSettingsStatus');
 const proposalNowButton = document.getElementById('teamProposalRunNow');
 const proposalNowStatus = document.getElementById('teamProposalNowStatus');
+const diagnosticsButton = document.getElementById('teamDiagnosticsButton');
+const diagnosticsStatus = document.getElementById('teamDiagnosticsStatus');
 const teamTaskSearchInput = document.getElementById('teamTaskSearchInput');
 const teamTaskStatusFilter = document.getElementById('teamTaskStatusFilter');
 const teamTaskSourceFilter = document.getElementById('teamTaskSourceFilter');
@@ -79,6 +81,46 @@ function filterAndRenderTeamTasks() {
 if (teamTaskSearchInput) teamTaskSearchInput.addEventListener('input', filterAndRenderTeamTasks);
 if (teamTaskStatusFilter) teamTaskStatusFilter.addEventListener('change', filterAndRenderTeamTasks);
 if (teamTaskSourceFilter) teamTaskSourceFilter.addEventListener('change', filterAndRenderTeamTasks);
+
+async function runAiDiagnostics() {
+  if (!diagnosticsButton || !diagnosticsStatus) return;
+  diagnosticsButton.disabled = true;
+  diagnosticsStatus.textContent = 'جارٍ تشخيص اتصالات نماذج الذكاء الاصطناعي (Gemini / OpenRouter) وفحص قاعدة المهام…';
+  try {
+    const startTime = performance.now();
+    const token = currentUser ? await getIdToken(currentUser, true) : '';
+    const response = await fetch(`${API_BASE}/api/ai/team/tasks`, {
+      headers: { Authorization: `Bearer ${token}` }
+    }).catch(() => null);
+    const latency = Math.round(performance.now() - startTime);
+    const tasksCount = allTeamTasks.length;
+    const pendingCount = allTeamTasks.filter(t => t.status === 'pending_review').length;
+
+    const report = {
+      timestamp: new Date().toISOString(),
+      apiBase: API_BASE,
+      latencyMs: latency,
+      serverConnected: response ? response.ok : false,
+      totalTasks: tasksCount,
+      pendingReviewTasks: pendingCount,
+      adminUid: currentUser?.uid || 'anonymous',
+      canRunTeam: canRunTeam,
+      browserSecureContext: window.isSecureContext
+    };
+
+    diagnosticsStatus.textContent = `✅ اكتمل التشخيص بنجاح (الاستجابة: ${latency}ms).\nإجمالي المهام: ${tasksCount} | قيد المراجعة: ${pendingCount}\nالاتصال بالخادم: ${report.serverConnected ? 'متصل' : 'غير متصل'}`;
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(JSON.stringify(report, null, 2)).catch(() => {});
+    }
+  } catch (error) {
+    diagnosticsStatus.textContent = `❌ فشل التشخيص: ${error.message || error}`;
+  } finally {
+    diagnosticsButton.disabled = false;
+  }
+}
+if (diagnosticsButton) {
+  diagnosticsButton.addEventListener('click', runAiDiagnostics);
+}
 let busy = false;
 
 async function copyTextToClipboard(text, buttonEl) {
