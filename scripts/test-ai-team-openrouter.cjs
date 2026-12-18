@@ -225,6 +225,7 @@ const assert = require('node:assert/strict');
   assert.deepEqual(routerOnly, ['openrouter/free'],
     'The adaptive free router should remain available even when the pinned free-model catalogue is empty.');
 
+  const openRouterSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../server/ai-team-openrouter.js'), 'utf8');
   const serverSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../server/server.js'), 'utf8');
   assert.match(serverSource, /isElaWamyAiProviderRetryableStatus\(providerResponse\.status\)/);
   assert.match(serverSource, /batchStart \+= 4/);
