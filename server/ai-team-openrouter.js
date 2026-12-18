@@ -51,17 +51,6 @@ export function getElaWamyOpenRouterFreeFallbackDefaults() {
   return [...DEFAULT_FREE_FALLBACK_MODELS];
 }
 
-const OPENROUTER_MODELS_API = 'https://openrouter.ai/api/v1/models';
-const OPENROUTER_ZDR_MODEL_CACHE_TTL_MS = 5 * 60_000;
-let openRouterZdrModelCache = null;
-let openRouterZdrModelDiscoveryInFlight = null;
-
-function isZeroModelPrice(value) {
-  if (typeof value === 'number') return Number.isFinite(value) && value === 0;
-  if (typeof value !== 'string' || !value.trim()) return false;
-  return Number.isFinite(Number(value)) && Number(value) === 0;
-}
-
 const OPENROUTER_ZDR_ENDPOINTS_API = 'https://openrouter.ai/api/v1/endpoints/zdr';
 const OPENROUTER_USER_MODELS_API = 'https://openrouter.ai/api/v1/models/user';
 const OPENROUTER_ZDR_MODEL_CACHE_TTL_MS = 5 * 60_000;
