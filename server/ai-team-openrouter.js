@@ -174,7 +174,7 @@ async function fetchElaWamyOpenRouterFreeZdrCatalog({ apiKey, fetchImpl, timeout
     ),
     fetchOpenRouterCatalog(
       OPENROUTER_ZDR_ENDPOINTS_API,
-      { fetchImpl, timeoutMs, catalogName: 'strict ZDR endpoint' }
+      { apiKey, fetchImpl, timeoutMs, catalogName: 'strict ZDR endpoint' }
     )
   ]);
   return { models: userModels, endpoints: zdrEndpoints };
@@ -236,7 +236,7 @@ export async function discoverElaWamyOpenRouterFreeZdrModels({
   });
   if (!selected.length) {
     const error = new Error(
-      'No free text model is currently available to this OpenRouter key with strict ZDR-only endpoints and the required review parameters.'
+      'No endpoints found matching your data policy (Zero data retention): no free text model is currently available to this OpenRouter key with strict ZDR-only endpoints and the required review parameters.'
     );
     error.status = 404;
     error.code = 'OPENROUTER_ZDR_ENDPOINTS_UNAVAILABLE';
