@@ -197,7 +197,14 @@ export async function discoverElaWamyOpenRouterFreeZdrModels({
         openRouterZdrModelDiscoveryInFlight = null;
       });
     }
-    catalog = await openRouterZdrModelDiscoveryInFlight;
+    try {
+      catalog = await openRouterZdrModelDiscoveryInFlight;
+    } catch (error) {
+      const hasAdaptiveFreeRouter = Array.isArray(preferredModels) &&
+        preferredModels.map(value => String(value || '').trim()).includes('openrouter/free');
+      if (hasAdaptiveFreeRouter) return ['openrouter/free'];
+      throw error;
+    }
   }
 
   const selected = selectElaWamyOpenRouterFreeZdrModels(catalog, { preferredModels, maxModels: 3 });
