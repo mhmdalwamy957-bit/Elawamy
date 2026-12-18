@@ -1,4 +1,5 @@
 const DEFAULT_FREE_FALLBACK_MODELS = Object.freeze([
+  'openrouter/free',
   'nvidia/nemotron-3.5-lightning:free',
   'google/gemma-4-31b-it:free'
 ]);
@@ -22,8 +23,8 @@ export function getElaWamyOpenRouterRetryDelayMs({ attempt = 1, retryAfter = '' 
   return Math.max(250, Math.min(10_000, requestedMs || fallback));
 }
 
-export function buildElaWamyOpenRouterModelFallbacks(primaryModel = 'meta/muse-ember-1.1:free', configuredModels) {
-  const primary = String(primaryModel || 'meta/muse-ember-1.1:free').trim();
+export function buildElaWamyOpenRouterModelFallbacks(primaryModel = 'openrouter/free', configuredModels) {
+  const primary = String(primaryModel || 'openrouter/free').trim();
   if (primary !== 'openrouter/free' && !FREE_MODEL_PATTERN.test(primary)) {
     throw new Error('OPENROUTER_REVIEW_MODEL must be openrouter/free or a :free model ID');
   }
@@ -39,7 +40,7 @@ export function buildElaWamyOpenRouterModelFallbacks(primaryModel = 'meta/muse-e
     .filter(Boolean);
 
   for (const candidate of fallbacks) {
-    if (!FREE_MODEL_PATTERN.test(candidate)) {
+    if (candidate !== 'openrouter/free' && !FREE_MODEL_PATTERN.test(candidate)) {
       throw new Error('OPENROUTER_FREE_FALLBACK_MODELS accepts only model IDs ending in :free');
     }
   }
@@ -83,10 +84,10 @@ export function selectElaWamyOpenRouterFreeZdrModels(models, { preferredModels =
   const safeModels = Array.isArray(models) ? models.filter(isFreeZdrChatModel) : [];
   const available = new Set(safeModels.map(model => model.id));
   const preferred = Array.isArray(preferredModels)
-    ? preferredModels.map(value => String(value || '').trim()).filter(id => FREE_MODEL_PATTERN.test(id))
+    ? preferredModels.map(value => String(value || '').trim()).filter(id => id === 'openrouter/free' || FREE_MODEL_PATTERN.test(id))
     : [];
   const ordered = [
-    ...preferred.filter(id => available.has(id)),
+    ...preferred.filter(id => id === 'openrouter/free' || available.has(id)),
     ...safeModels.map(model => model.id)
   ];
   const unique = [...new Set(ordered)];
@@ -98,6 +99,7 @@ async function fetchElaWamyOpenRouterFreeZdrCatalog({ apiKey, fetchImpl, timeout
   const url = new URL(OPENROUTER_MODELS_API);
   url.searchParams.set('zdr', 'true');
   url.searchParams.set('max_price', '0');
+  url.searchParams.set('max_output_price', '0');
   url.searchParams.set('input_modalities', 'text');
   url.searchParams.set('output_modalities', 'text');
   url.searchParams.set('endpoints', '/api/v1/chat/completions');
@@ -195,7 +197,14 @@ export async function discoverElaWamyOpenRouterFreeZdrModels({
         openRouterZdrModelDiscoveryInFlight = null;
       });
     }
-    catalog = await openRouterZdrModelDiscoveryInFlight;
+    try {
+      catalog = await openRouterZdrModelDiscoveryInFlight;
+    } catch (error) {
+      const hasAdaptiveFreeRouter = Array.isArray(preferredModels) &&
+        preferredModels.map(value => String(value || '').trim()).includes('openrouter/free');
+      if (hasAdaptiveFreeRouter) return ['openrouter/free'];
+      throw error;
+    }
   }
 
   const selected = selectElaWamyOpenRouterFreeZdrModels(catalog, { preferredModels, maxModels: 3 });

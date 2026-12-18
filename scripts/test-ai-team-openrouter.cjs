@@ -26,10 +26,10 @@ const assert = require('node:assert/strict');
 
   const defaults = getElaWamyOpenRouterFreeFallbackDefaults();
   assert.ok(defaults.length >= 2);
-  assert.ok(defaults.every(model => model.endsWith(':free')));
+  assert.ok(defaults.every(model => model === 'openrouter/free' || model.endsWith(':free')));
 
   const chain = buildElaWamyOpenRouterModelFallbacks();
-  assert.equal(chain[0], 'meta/muse-ember-1.1:free');
+  assert.equal(chain[0], 'openrouter/free');
   assert.equal(chain.length, 3, 'OpenRouter accepts no more than three total model entries.');
   assert.ok(chain.length > 1);
   assert.ok(chain.slice(1).every(model => model.endsWith(':free')));
@@ -57,8 +57,8 @@ const assert = require('node:assert/strict');
 
   assert.equal(
     buildElaWamyOpenRouterModelFallbacks()[0],
-    'meta/muse-ember-1.1:free',
-    'The default primary model must be the specifically selected free model, not the random free router.'
+    'openrouter/free',
+    'The default primary model uses OpenRouter free routing so it can adapt to currently eligible free endpoints.'
   );
 
   assert.throws(
@@ -128,10 +128,10 @@ const assert = require('node:assert/strict');
 
   assert.deepEqual(
     selectElaWamyOpenRouterFreeZdrModels(catalogModels, {
-      preferredModels: ['provider/preferred-zdr:free', 'provider/missing:free']
+      preferredModels: ['openrouter/free', 'provider/preferred-zdr:free', 'provider/missing:free']
     }),
-    ['provider/preferred-zdr:free', 'provider/popular-zdr:free', 'provider/second-zdr:free'],
-    'Only free, zero-priced, text chat models supporting the request parameters may be selected.'
+    ['openrouter/free', 'provider/preferred-zdr:free', 'provider/popular-zdr:free'],
+    'The adaptive free router is preferred before free text models proven by the ZDR-filtered catalogue.'
   );
 
   let discoveryCalls = 0;
@@ -142,6 +142,7 @@ const assert = require('node:assert/strict');
     assert.equal(parsedUrl.pathname, '/api/v1/models');
     assert.equal(parsedUrl.searchParams.get('zdr'), 'true');
     assert.equal(parsedUrl.searchParams.get('max_price'), '0');
+    assert.equal(parsedUrl.searchParams.get('max_output_price'), '0');
     assert.equal(parsedUrl.searchParams.get('input_modalities'), 'text');
     assert.equal(parsedUrl.searchParams.get('output_modalities'), 'text');
     assert.equal(parsedUrl.searchParams.get('endpoints'), '/api/v1/chat/completions');
@@ -200,6 +201,19 @@ const assert = require('node:assert/strict');
     error => error.code === 'OPENROUTER_ZDR_CATALOG_UNAVAILABLE' && error.status === 503
   );
 
+  const routerOnCatalogOutage = await discoverElaWamyOpenRouterFreeZdrModels({
+    apiKey: 'test-openrouter-key',
+    preferredModels: ['openrouter/free'],
+    fetchImpl: async () => ({
+      ok: false,
+      status: 503,
+      json: async () => ({ error: { message: 'temporarily unavailable' } })
+    }),
+    cacheTtlMs: 0
+  });
+  assert.deepEqual(routerOnCatalogOutage, ['openrouter/free'],
+    'Use the constrained adaptive router when model discovery is unavailable; the live request still enforces ZDR and zero pricing.');
+
   await assert.rejects(
     discoverElaWamyOpenRouterFreeZdrModels({
       apiKey: 'test-openrouter-key',
@@ -209,14 +223,32 @@ const assert = require('node:assert/strict');
     error => error.code === 'OPENROUTER_ZDR_ENDPOINTS_UNAVAILABLE'
   );
 
+  const routerOnly = await discoverElaWamyOpenRouterFreeZdrModels({
+    apiKey: 'test-openrouter-key',
+    preferredModels: ['openrouter/free'],
+    fetchImpl: async requestUrl => {
+      const parsedUrl = new URL(requestUrl);
+      assert.equal(parsedUrl.searchParams.get('zdr'), 'true');
+      assert.equal(parsedUrl.searchParams.get('max_price'), '0');
+      assert.equal(parsedUrl.searchParams.get('max_output_price'), '0');
+      return { ok: true, status: 200, json: async () => ({ data: [] }) };
+    },
+    cacheTtlMs: 0
+  });
+  assert.deepEqual(routerOnly, ['openrouter/free'],
+    'The adaptive free router should remain available even when the pinned free-model catalogue is empty.');
+
+  const openRouterSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../server/ai-team-openrouter.js'), 'utf8');
   const serverSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../server/server.js'), 'utf8');
   assert.match(serverSource, /isElaWamyAiProviderRetryableStatus\(providerResponse\.status\)/);
   assert.match(serverSource, /batchStart \+= 4/);
   assert.match(serverSource, /await discoverElaWamyOpenRouterFreeZdrModels/);
+  assert.match(serverSource, /process\.env\.OPENROUTER_REVIEW_MODEL \|\| 'openrouter\/free'/);
   assert.match(serverSource, /data_collection:\s*'deny'/);
   assert.match(serverSource, /zdr:\s*true/);
   assert.match(serverSource, /require_parameters:\s*true/);
   assert.match(serverSource, /max_price:\s*\{\s*prompt:\s*0,\s*completion:\s*0\s*\}/);
+  assert.match(openRouterSource, /max_output_price/);
   assert.match(serverSource, /OPENROUTER_ZDR_ENDPOINTS_UNAVAILABLE/);
   assert.match(serverSource, /OpenRouter independent review unavailable/);
   assert.doesNotMatch(serverSource, /Gemini remains the no-payment fallback/);
@@ -224,7 +256,7 @@ const assert = require('node:assert/strict');
   assert.match(serverSource, /const maxAttempts = 2;[\s\S]*?35_000/);
   assert.match(serverSource, /const maxAttempts = 2;[\s\S]*?30_000/);
 
-  console.log('AI Team OpenRouter fallback tests passed: free-only model chain and paid-model rejection.');
+  console.log('AI Team OpenRouter fallback tests passed: adaptive free routing, ZDR-filtered catalogue, input/output price caps, and safe fallback behavior.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
