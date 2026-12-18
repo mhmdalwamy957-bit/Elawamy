@@ -183,7 +183,7 @@ const assert = require('node:assert/strict');
     if (parsedUrl.pathname === '/api/v1/endpoints/zdr') {
       zdrEndpointCalls += 1;
       assert.equal(parsedUrl.origin, 'https://openrouter.ai');
-      assert.equal(options.headers.Authorization, undefined, 'The public ZDR endpoint list must not receive an API key.');
+      assert.equal(options.headers.Authorization, 'Bearer test-openrouter-key', 'Authenticate the ZDR endpoint catalogue request.');
       return { ok: true, status: 200, json: async () => ({ data: zdrEndpoints }) };
     }
     throw new Error('Unexpected OpenRouter catalog URL: ' + requestUrl);
