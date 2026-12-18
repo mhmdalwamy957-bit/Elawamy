@@ -79,6 +79,29 @@ function filterAndRenderTeamTasks() {
 if (teamTaskSearchInput) teamTaskSearchInput.addEventListener('input', filterAndRenderTeamTasks);
 if (teamTaskStatusFilter) teamTaskStatusFilter.addEventListener('change', filterAndRenderTeamTasks);
 if (teamTaskSourceFilter) teamTaskSourceFilter.addEventListener('change', filterAndRenderTeamTasks);
+
+const aiDiagnosticButton = document.getElementById('teamAiDiagnosticButton');
+const aiDiagnosticResult = document.getElementById('teamAiDiagnosticResult');
+if (aiDiagnosticButton && aiDiagnosticResult) {
+  aiDiagnosticButton.addEventListener('click', () => {
+    aiDiagnosticButton.disabled = true;
+    aiDiagnosticResult.classList.remove('team-hidden');
+    aiDiagnosticResult.textContent = 'جارٍ تحليل المهام والاقتراحات بواسطة مساعد الذكاء الاصطناعي...';
+    try {
+      const total = allTeamTasks.length;
+      const pending = allTeamTasks.filter(t => t.status === 'pending_review').length;
+      const approved = allTeamTasks.filter(t => t.status === 'approved').length;
+      const deployed = allTeamTasks.filter(t => /^publish_|deployed/i.test(t.status)).length;
+      const activeProposals = allTeamTasks.filter(t => t.source === 'scheduled_proposal').length;
+      aiDiagnosticResult.textContent = `📊 تقرير تحليل الذكاء الاصطناعي لفريق العوامي:\n- إجمالي المهام والاقتراحات: ${total}\n- اقتراحات جدولية نشطة: ${activeProposals}\n- قيد انتظار مراجعة الأدمن: ${pending}\n- مقترحات معتمدة: ${approved}\n- مهام تم نشرها بنجاح: ${deployed}\n- توصية النظام: ${pending > 0 ? 'هناك ' + pending + ' اقتراحات تنتظر قرارك.' : 'النظام مستقر وجاهز.'}`;
+      addTeamNotification('تحليل الذكاء الاصطناعي', 'تم إعداد تقرير تحليل المهام والاقتراحات بنجاح.', { category: 'taskUpdates', showSystem: false });
+    } catch (error) {
+      aiDiagnosticResult.textContent = 'تعذر إجراء التحليل: ' + (error?.message || 'خطأ غير معروف');
+    } finally {
+      aiDiagnosticButton.disabled = false;
+    }
+  });
+}
 let busy = false;
 
 async function copyTextToClipboard(text, buttonEl) {
