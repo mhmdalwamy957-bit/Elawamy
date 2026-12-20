@@ -48,7 +48,7 @@ assert.match(
 );
 assert.match(readRule(css, '.team-form input'), /min-height:\s*48px/);
 assert.match(readRule(css, '.team-insights-grid'), /repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
-assert.match(readRule(css, '.team-code'), /overflow-x:\s*auto/);
-assert.match(readRule(css, '.team-account-row'), /flex-direction:\s*column/);
+assert.match(readRule(css, '.team-code {'), /overflow-x:\s*auto/);
+assert.match(readRule(css, '.team-account-row {'), /flex-direction:\s*column/);
 
 console.log('AI Team Oppo A15 mobile layout tests passed.');
