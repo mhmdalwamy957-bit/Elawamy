@@ -4,27 +4,51 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const htmlPath = path.join(__dirname, '..', 'public', 'ai-team-admin.html');
-const html = fs.readFileSync(htmlPath, 'utf8');
+const html = fs.readFileSync(
+  path.join(__dirname, '..', 'public', 'ai-team-admin.html'),
+  'utf8'
+);
 
-assert.match(html, /name="viewport" content="width=device-width,initial-scale=1"/, 'admin page must use the device viewport');
-assert.match(html, /Oppo A15 \/ compact Android phones/, 'dedicated compact-phone responsive rules must be present');
+assert.match(html, /name="viewport" content="width=device-width,initial-scale=1"/);
+const marker = '/* Oppo A15 / compact Android phones';
+const markerIndex = html.indexOf(marker);
+assert.notEqual(markerIndex, -1, 'dedicated compact-phone responsive rules must be present');
 
-const mobileBlock = html.match(/@media\s*\(max-width:\s*600px\)\s*\{([\s\S]*?)\n\s*\}\s*@media\s*\(max-width:\s*380px\)/);
-assert.ok(mobileBlock, 'mobile layout rules for screens up to 600px must exist');
-const css = mobileBlock[1];
+const mediaStart = html.indexOf('@media (max-width: 600px)', markerIndex);
+const mediaOpen = html.indexOf('{', mediaStart);
+assert.ok(mediaStart > markerIndex && mediaOpen > mediaStart, 'mobile media query must exist');
 
-for (const [pattern, message] of [
-  [/overflow-x:\s*clip/, 'the page must not scroll horizontally'],
-  [/\.site-header nav\s*\{[\s\S]*?display:\s*flex\s*!important/, 'mobile navigation must remain visible and usable'],
-  [/\.team-shell\s*\{[\s\S]*?width:\s*100%/, 'the dashboard shell must fit the phone width'],
-  [/\.team-row,[\s\S]*?\.team-card-actions,[\s\S]*?\.team-account-search\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\)/, 'actions and search controls must stack on phones'],
-  [/\.team-form input,[\s\S]*?min-height:\s*48px/, 'form controls must have comfortable touch height'],
-  [/\.team-insights-grid\s*\{[\s\S]*?repeat\(2,\s*minmax\(0,\s*1fr\)\)/, 'insight cards must use a compact two-column grid'],
-  [/\.team-code\s*\{[\s\S]*?overflow-x:\s*auto/, 'long code must scroll inside its own panel'],
-  [/\.team-account-row\s*\{[\s\S]*?flex-direction:\s*column/, 'account cards must stack vertically']
-]) {
-  assert.match(css, pattern, message);
+function readBalancedBlock(source, openIndex) {
+  let depth = 0;
+  for (let index = openIndex; index < source.length; index += 1) {
+    if (source[index] === '{') depth += 1;
+    if (source[index] === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(openIndex + 1, index);
+    }
+  }
+  throw new Error('Unclosed CSS block');
 }
+
+function readRule(css, selector) {
+  const index = css.indexOf(selector);
+  assert.notEqual(index, -1, 'Missing responsive rule: ' + selector);
+  const open = css.indexOf('{', index);
+  assert.ok(open > index, 'Missing declaration block for: ' + selector);
+  return readBalancedBlock(css, open);
+}
+
+const css = readBalancedBlock(html, mediaOpen);
+assert.match(readRule(css, 'html,\n      body'), /overflow-x:\s*clip/);
+assert.match(readRule(css, '.site-header nav'), /display:\s*flex\s*!important/);
+assert.match(readRule(css, '.team-shell'), /width:\s*100%/);
+assert.match(
+  readRule(css, '.team-row,\n      .team-card-actions,\n      .team-account-search'),
+  /grid-template-columns:\s*minmax\(0,\s*1fr\)/
+);
+assert.match(readRule(css, '.team-form input'), /min-height:\s*48px/);
+assert.match(readRule(css, '.team-insights-grid'), /repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+assert.match(readRule(css, '.team-code'), /overflow-x:\s*auto/);
+assert.match(readRule(css, '.team-account-row'), /flex-direction:\s*column/);
 
 console.log('AI Team Oppo A15 mobile layout tests passed.');
