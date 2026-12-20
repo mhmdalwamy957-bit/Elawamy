@@ -120,7 +120,8 @@ function renderTeamInsights(tasks) {
     ['اقتراحات بأولوية عالية', summary.highPriorityPending],
     ['متوسط الأولوية', summary.averagePriority === null ? '—' : summary.averagePriority + '/100'],
     ['تحديثات منشورة', summary.publishedTasks],
-    ['قرارات متأخرة (+24 ساعة)', summary.overduePendingProposals]
+    ['قرارات متأخرة (+24 ساعة)', summary.overduePendingProposals],
+    ['متوسط الانتظار (ساعة)', summary.averagePendingWaitHours === null ? '—' : summary.averagePendingWaitHours]
   ];
   for (const [labelText, value] of metrics) {
     const tile = document.createElement('div');
