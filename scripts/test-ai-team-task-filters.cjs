@@ -23,9 +23,9 @@ const items = [
 
 assert.deepEqual(filterTeamTaskItems(items, { query: 'الإشعارات' }).map(x => x.id), ['task-2']);
 assert.deepEqual(filterTeamTaskItems(items, { query: 'TASK-3' }).map(x => x.id), ['task-3']);
-assert.deepEqual(filterTeamTaskItems(items, { status: 'pending_review' }).map(x => x.id), ['task-1', 'task-2']);
-assert.deepEqual(filterTeamTaskItems(items, { source: 'scheduled_proposal' }).map(x => x.id), ['task-2', 'task-4']);
-assert.deepEqual(filterTeamTaskItems(items, { status: 'pending_review', source: 'scheduled_proposal' }).map(x => x.id), ['task-2']);
+assert.deepEqual(filterTeamTaskItems(items, { status: 'pending_review' }).map(x => x.id), ['task-1', 'task-2', 'task-5']);
+assert.deepEqual(filterTeamTaskItems(items, { source: 'scheduled_proposal' }).map(x => x.id), ['task-2', 'task-4', 'task-5']);
+assert.deepEqual(filterTeamTaskItems(items, { status: 'pending_review', source: 'scheduled_proposal' }).map(x => x.id), ['task-2', 'task-5']);
 assert.deepEqual(filterTeamTaskItems(items, { query: 'not-found' }), []);
 assert.deepEqual(filterTeamTaskItems(null), []);
 const now = Date.parse('2026-12-20T12:00:00.000Z');
