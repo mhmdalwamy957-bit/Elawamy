@@ -26,13 +26,43 @@ function isProposal(task) {
   return task?.source === 'scheduled_proposal' || readProposalScore(task) !== null;
 }
 
+function isPendingProposal(task) {
+  return task?.status === 'pending_review' && isProposal(task);
+}
+
+function getPendingWaitHours(task, nowMs) {
+  if (!isPendingProposal(task)) return null;
+  const createdAt = readCreatedAt(task);
+  if (!createdAt) return null;
+  return Math.max(0, (nowMs - createdAt) / 3600000);
+}
+
+function normalizeNow(now) {
+  if (now instanceof Date) return now.getTime();
+  const value = Number(now);
+  return Number.isFinite(value) ? value : Date.now();
+}
+
 export function sortElaWamyTeamTasks(tasks, mode = 'newest') {
   const source = Array.isArray(tasks) ? tasks : [];
   const decorated = source.map((task, index) => ({ task, index, score: readProposalScore(task) }));
-  const safeMode = ['priority_high', 'priority_low'].includes(mode) ? mode : 'newest';
+  const safeMode = ['priority_high', 'priority_low', 'waiting_longest'].includes(mode) ? mode : 'newest';
 
   decorated.sort((a, b) => {
-    if (safeMode !== 'newest') {
+    if (safeMode === 'waiting_longest') {
+      const aPending = isPendingProposal(a.task);
+      const bPending = isPendingProposal(b.task);
+      if (aPending !== bPending) return aPending ? -1 : 1;
+      if (aPending && bPending) {
+        const aCreated = readCreatedAt(a.task);
+        const bCreated = readCreatedAt(b.task);
+        if (aCreated && bCreated && aCreated !== bCreated) return aCreated - bCreated;
+        if (aCreated && !bCreated) return -1;
+        if (!aCreated && bCreated) return 1;
+      }
+    }
+
+    if (safeMode === 'priority_high' || safeMode === 'priority_low') {
       if (a.score === null && b.score !== null) return 1;
       if (a.score !== null && b.score === null) return -1;
       if (a.score !== null && b.score !== null && a.score !== b.score) {
@@ -46,8 +76,9 @@ export function sortElaWamyTeamTasks(tasks, mode = 'newest') {
   return decorated.map(item => item.task);
 }
 
-export function summarizeElaWamyTeamTasks(tasks) {
+export function summarizeElaWamyTeamTasks(tasks, now = Date.now()) {
   const list = Array.isArray(tasks) ? tasks.filter(task => task && typeof task === 'object') : [];
+  const nowMs = normalizeNow(now);
   const proposals = list.filter(isProposal);
   const scored = proposals
     .map(task => ({ task, score: readProposalScore(task) }))
@@ -57,6 +88,10 @@ export function summarizeElaWamyTeamTasks(tasks) {
     .map(task => ({ task, score: readProposalScore(task) }))
     .filter(item => item.score !== null)
     .sort((a, b) => b.score - a.score || readCreatedAt(b.task) - readCreatedAt(a.task));
+  const pendingAges = pending
+    .map(task => ({ task, waitHours: getPendingWaitHours(task, nowMs) }))
+    .filter(item => item.waitHours !== null)
+    .sort((a, b) => b.waitHours - a.waitHours);
   const publishedCount = list.filter(task =>
     ['deployed', 'publish_deployed'].includes(String(task.status || ''))
   ).length;
@@ -70,6 +105,16 @@ export function summarizeElaWamyTeamTasks(tasks) {
       ? Math.round(scored.reduce((sum, item) => sum + item.score, 0) / scored.length)
       : null,
     publishedTasks: publishedCount,
+    overduePendingProposals: pendingAges.filter(item => item.waitHours >= 24).length,
+    averagePendingWaitHours: pendingAges.length
+      ? Math.round(pendingAges.reduce((sum, item) => sum + item.waitHours, 0) / pendingAges.length)
+      : null,
+    oldestPendingProposal: pendingAges.length ? {
+      id: String(pendingAges[0].task.id || ''),
+      title: String(pendingAges[0].task.proposal?.title || pendingAges[0].task.task || 'اقتراح بدون عنوان'),
+      waitHours: Math.round(pendingAges[0].waitHours * 10) / 10,
+      createdAt: readCreatedAt(pendingAges[0].task)
+    } : null,
     topPendingProposal: pendingScored.length ? {
       id: String(pendingScored[0].task.id || ''),
       title: String(pendingScored[0].task.proposal?.title || pendingScored[0].task.task || 'اقتراح بدون عنوان'),

@@ -61,16 +61,29 @@ const assert = require('node:assert/strict');
     sortElaWamyTeamTasks(tasks, 'newest').map(task => task.id),
     ['task-ordinary', 'proposal-low', 'proposal-high', 'proposal-done']
   );
+  assert.deepEqual(
+    sortElaWamyTeamTasks(tasks, 'waiting_longest').map(task => task.id),
+    ['proposal-high', 'proposal-low', 'task-ordinary', 'proposal-done']
+  );
   assert.deepEqual(sortElaWamyTeamTasks(tasks, 'unknown'), sortElaWamyTeamTasks(tasks, 'newest'));
   assert.deepEqual(tasks.map(task => task.id), ['proposal-low', 'task-ordinary', 'proposal-high', 'proposal-done']);
 
-  const summary = summarizeElaWamyTeamTasks(tasks);
+  const now = Date.parse('2026-12-20T12:00:00.000Z');
+  const summary = summarizeElaWamyTeamTasks(tasks, now);
   assert.equal(summary.totalTasks, 4);
   assert.equal(summary.totalProposals, 3);
   assert.equal(summary.pendingProposals, 2);
   assert.equal(summary.highPriorityPending, 1);
   assert.equal(summary.averagePriority, 81);
   assert.equal(summary.publishedTasks, 1);
+  assert.equal(summary.overduePendingProposals, 1);
+  assert.equal(summary.averagePendingWaitHours, 14);
+  assert.deepEqual(summary.oldestPendingProposal, {
+    id: 'proposal-high',
+    title: 'اقتراح عالي القيمة',
+    waitHours: 26,
+    createdAt: Date.parse('2026-12-19T10:00:00.000Z')
+  });
   assert.deepEqual(summary.topPendingProposal, {
     id: 'proposal-high',
     title: 'اقتراح عالي القيمة',
@@ -80,12 +93,14 @@ const assert = require('node:assert/strict');
     riskLevel: 'low'
   });
 
-  assert.equal(summarizeElaWamyTeamTasks([]).averagePriority, null);
-  assert.equal(summarizeElaWamyTeamTasks([]).topPendingProposal, null);
-  assert.equal(summarizeElaWamyTeamTasks(null).totalTasks, 0);
+  assert.equal(summarizeElaWamyTeamTasks([], now).averagePriority, null);
+  assert.equal(summarizeElaWamyTeamTasks([], now).topPendingProposal, null);
+  assert.equal(summarizeElaWamyTeamTasks([], now).oldestPendingProposal, null);
+  assert.equal(summarizeElaWamyTeamTasks([], now).averagePendingWaitHours, null);
+  assert.equal(summarizeElaWamyTeamTasks(null, now).totalTasks, 0);
   assert.deepEqual(sortElaWamyTeamTasks(null), []);
 
-  console.log('AI Team priority center tests passed: sorting, weighted priority summaries, pending recommendation, and empty/invalid inputs.');
+  console.log('AI Team decision-aging tests passed: waiting-time metrics, overdue decisions, oldest pending proposal, and sorting.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
