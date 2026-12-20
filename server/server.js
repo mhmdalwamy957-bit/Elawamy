@@ -5343,6 +5343,9 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
         status: 'created',
         taskId: taskRef.id,
         sourceCommit: String(existingTask.repository?.headSha || ''),
+        errorCode: admin.firestore.FieldValue.delete(),
+        retryable: admin.firestore.FieldValue.delete(),
+        providerStatus: admin.firestore.FieldValue.delete(),
         recoveredExistingTask: true,
         proposalsPerDay: schedulerSettings.proposalsPerDay,
         slot,
@@ -5571,6 +5574,9 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     });
     await runRef.set({
       status: 'created', taskId: taskRef.id, sourceCommit: repository.headSha,
+      errorCode: admin.firestore.FieldValue.delete(),
+      retryable: admin.firestore.FieldValue.delete(),
+      providerStatus: admin.firestore.FieldValue.delete(),
       proposalsPerDay: schedulerSettings.proposalsPerDay, slot,
       updatedAt: admin.firestore.FieldValue.serverTimestamp()
     }, { merge: true });
