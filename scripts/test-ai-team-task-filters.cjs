@@ -7,7 +7,7 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../public/js/ai-team-admin.js'), 'utf8');
 const start = source.indexOf('function filterTeamTaskItems(');
 assert.ok(start >= 0, 'The admin UI must define its pure task-filter function.');
-const endMarker = '\n}\n\nfunction filterAndRenderTeamTasks';
+const endMarker = '\n}\n\nlet activeTeamQuickView';
 const markerIndex = source.indexOf(endMarker, start);
 assert.ok(markerIndex > start, 'The filter function must have a complete body.');
 const functionSource = source.slice(start, markerIndex + 2);
