@@ -349,6 +349,21 @@
       }
     }
 
+  
+    .team-daily-digest{margin:12px 0 16px;padding:14px;border:1px solid #dce5ee;border-radius:12px;background:#f8fbff}
+    .team-daily-digest h3{margin:0 0 10px;font-size:16px}
+    .team-quick-views{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+    .team-quick-view{min-height:42px;padding:8px 14px;border:1px solid #cbd6e2;border-radius:999px;background:#fff;color:#28445d;font:inherit;cursor:pointer;white-space:nowrap}
+    .team-quick-view[aria-pressed="true"]{background:#e8f1fb;border-color:#477aa5;color:#153c5c;font-weight:700}
+    .team-task-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:10px 0}
+    .team-task-tools .team-meta{margin:0}
+    @media(max-width:600px){
+      .team-quick-views{flex-wrap:nowrap;overflow-x:auto;padding:2px 1px 8px;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+      .team-task-tools{display:grid;grid-template-columns:minmax(0,1fr)}
+      #teamExportTasksButton{width:100%}
+      .team-quick-view{flex:0 0 auto}
+    }
+
   </style>
 </head>
 <body>
@@ -429,6 +444,17 @@
       <div id="teamInsightsPanel" aria-live="polite">
         <p class="team-muted">سيظهر ملخص الاقتراحات وأعلى فكرة من حيث الأولوية بعد تحميل المهام.</p>
       </div>
+      <div id="teamDailyDigestPanel" class="team-daily-digest" aria-live="polite">
+        <p class="team-muted">سيظهر هنا ملخص نشاط اليوم حسب توقيت القاهرة بعد تحميل المهام.</p>
+      </div>
+      <div class="team-quick-views" role="group" aria-label="تصفية سريعة لمهام فريق العوامي">
+        <button type="button" class="team-quick-view" data-team-quick-view="all" aria-pressed="true">كل المهام</button>
+        <button type="button" class="team-quick-view" data-team-quick-view="pending" aria-pressed="false">بانتظار القرار</button>
+        <button type="button" class="team-quick-view" data-team-quick-view="high" aria-pressed="false">أولوية عالية</button>
+        <button type="button" class="team-quick-view" data-team-quick-view="overdue" aria-pressed="false">متأخرة (+24 ساعة)</button>
+        <button type="button" class="team-quick-view" data-team-quick-view="published" aria-pressed="false">منشورة</button>
+        <button type="button" class="team-quick-view" data-team-quick-view="rejected" aria-pressed="false">مرفوضة</button>
+      </div>
       <div class="team-account-search">
         <input id="teamTaskSearchInput" type="search" autocomplete="off" placeholder="بحث في المهام والاقتراحات..." aria-label="بحث في مهام فريق العوامي">
         <select id="teamTaskStatusFilter" aria-label="تصفية حسب الحالة">
@@ -448,7 +474,13 @@
           <option value="newest">الأحدث أولًا</option>
           <option value="priority_high">الأعلى أولوية أولًا</option>
           <option value="priority_low">الأقل أولوية أولًا</option>
+          <option value="urgent_first">الأكثر إلحاحًا أولًا</option>
+          <option value="waiting_longest">الأكثر انتظارًا أولًا</option>
         </select>
+      </div>
+      <div class="team-task-tools">
+        <button id="teamExportTasksButton" class="team-button secondary" type="button">تنزيل النتائج الحالية CSV</button>
+        <span class="team-meta">يتم تصدير المهام المطابقة للبحث والتصفية فقط.</span>
       </div>
       <p id="teamTasksLastUpdated" class="team-meta">سيتم تحميل المهام والاقتراحات مرة واحدة عند فتح اللوحة.</p><div id="teamTasksList" class="team-muted">سيتم عرض التقارير هنا بعد التحقق من صلاحية حسابك.</div>
     </section>
