@@ -55,6 +55,31 @@ function filterTeamTaskItems(tasks, { query = '', status = 'all', source = 'all'
   });
 }
 
+function filterAndRenderTeamTasks() {
+  if (!tasksList) return;
+  renderTeamInsights(allTeamTasks);
+  const filtered = sortElaWamyTeamTasks(filterTeamTaskItems(allTeamTasks, {
+    query: teamTaskSearchInput?.value || '',
+    status: teamTaskStatusFilter?.value || 'all',
+    source: teamTaskSourceFilter?.value || 'all'
+  }), teamTaskSortSelect?.value || 'newest');
+
+  tasksList.replaceChildren();
+  if (!filtered.length) {
+    const emptyEl = document.createElement('div');
+    emptyEl.className = 'team-muted';
+    emptyEl.textContent = allTeamTasks.length
+      ? 'لا توجد مهام أو اقتراحات مطابقة لخيارات البحث والتصفية.'
+      : 'لا توجد مهام أو اقتراحات حتى الآن.';
+    tasksList.appendChild(emptyEl);
+    return;
+  }
+
+  for (const task of filtered) {
+    tasksList.appendChild(makeTaskCard(task));
+  }
+}
+
 function renderTeamInsights(tasks) {
   if (!teamInsightsPanel) return;
   const summary = summarizeElaWamyTeamTasks(tasks);
@@ -112,31 +137,6 @@ function renderTeamInsights(tasks) {
   });
   featured.append(heading, title, details, open);
   teamInsightsPanel.appendChild(featured);
-}
-
-function filterAndRenderTeamTasks() {
-  if (!tasksList) return;
-  renderTeamInsights(allTeamTasks);
-  const filtered = sortElaWamyTeamTasks(filterTeamTaskItems(allTeamTasks, {
-    query: teamTaskSearchInput?.value || '',
-    status: teamTaskStatusFilter?.value || 'all',
-    source: teamTaskSourceFilter?.value || 'all'
-  }), teamTaskSortSelect?.value || 'newest');
-
-  tasksList.replaceChildren();
-  if (!filtered.length) {
-    const emptyEl = document.createElement('div');
-    emptyEl.className = 'team-muted';
-    emptyEl.textContent = allTeamTasks.length
-      ? 'لا توجد مهام أو اقتراحات مطابقة لخيارات البحث والتصفية.'
-      : 'لا توجد مهام أو اقتراحات حتى الآن.';
-    tasksList.appendChild(emptyEl);
-    return;
-  }
-
-  for (const task of filtered) {
-    tasksList.appendChild(makeTaskCard(task));
-  }
 }
 
 if (teamTaskSearchInput) teamTaskSearchInput.addEventListener('input', filterAndRenderTeamTasks);
