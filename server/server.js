@@ -5339,13 +5339,6 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       if (existingTask.source !== 'scheduled_proposal' || existingTask.proposalRunId !== runRef.id) {
         throw new Error('AI_TEAM_PROPOSAL_IDEMPOTENCY_CONFLICT');
       }
-      await sendElaWamyAiTeamPush({
-        title: 'اقتراح جديد من فريق العوامي',
-        body: 'تحديث مقترح جديد: ' + String(existingTask.proposal?.title || 'اقتراح سابق') + ' — راجع الخطة ووافق أو ارفض.',
-        tag: 'elawamy-proposal-' + taskRef.id,
-        category: 'proposals',
-        actionTaskId: taskRef.id
-      });
       await runRef.set({
         status: 'created',
         taskId: taskRef.id,
