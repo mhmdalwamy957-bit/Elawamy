@@ -2,6 +2,60 @@ import crypto from 'node:crypto';
 
 const PROPOSAL_PATH = '/api/ai/team/proposals/generate';
 const MAX_CLOCK_SKEW_SECONDS = 5 * 60;
+
+export function buildElaWamyProactiveProposalTaskId({ dayKey, slot }) {
+  const dateKey = String(dayKey || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+    throw new Error('AI_TEAM_PROPOSAL_INVALID_DAY_KEY');
+  }
+  if (slot === 'manual') return `scheduled_${dateKey}_manual`;
+
+  const slotNumber = Number(slot);
+  if (!Number.isInteger(slotNumber) || slotNumber < 0 || slotNumber > 9) {
+    throw new Error('AI_TEAM_PROPOSAL_INVALID_SLOT');
+  }
+  return `scheduled_${dateKey}_slot-${slotNumber}`;
+}
+
+export function classifyElaWamyProactiveProposalError(error) {
+  const message = String(error?.message || error || '');
+  const name = String(error?.name || '');
+  const code = String(error?.code || '');
+
+  if (/OPENROUTER_FREE_DAILY_QUOTA_EXHAUSTED/.test(message)) {
+    return { errorCode: 'OPENROUTER_FREE_QUOTA_EXHAUSTED', retryable: false, providerStatus: null };
+  }
+  if (/DUAL_AI_PROVIDERS_NOT_CONFIGURED|AI_NOT_CONFIGURED|OPENROUTER_NOT_CONFIGURED/.test(message)) {
+    return { errorCode: 'AI_PROVIDER_CONFIGURATION_MISSING', retryable: false, providerStatus: null };
+  }
+  if (/INVALID_FREE_OPENROUTER_MODEL|INVALID_GEMINI_MODEL|INVALID_OPENROUTER_MODEL/.test(message)) {
+    return { errorCode: 'AI_PROVIDER_CONFIGURATION_INVALID', retryable: false, providerStatus: null };
+  }
+  if (/OPENROUTER_ZDR_ENDPOINTS_UNAVAILABLE|No endpoints found matching your data policy/i.test(message)) {
+    return { errorCode: 'OPENROUTER_ZDR_ENDPOINTS_UNAVAILABLE', retryable: false, providerStatus: 404 };
+  }
+
+  const statusMatch = message.match(/(?:Gemini provider returned|OpenRouter reviewer returned)\s+(\d{3})/i);
+  const providerStatus = Number(error?.status || statusMatch?.[1] || 0) || null;
+  const retryableStatuses = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
+  if (providerStatus) {
+    return {
+      errorCode: retryableStatuses.has(providerStatus)
+        ? `AI_PROVIDER_TRANSIENT_HTTP_${providerStatus}`
+        : `AI_PROVIDER_HTTP_${providerStatus}`,
+      retryable: retryableStatuses.has(providerStatus),
+      providerStatus
+    };
+  }
+
+  if (['AbortError', 'TimeoutError'].includes(name) ||
+      /timed? ?out|timeout|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|fetch failed|socket hang up/i.test(message) ||
+      ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN'].includes(code)) {
+    return { errorCode: 'AI_PROVIDER_NETWORK_OR_TIMEOUT', retryable: true, providerStatus: null };
+  }
+
+  return { errorCode: 'AI_TEAM_PROPOSAL_INTERNAL_ERROR', retryable: false, providerStatus: null };
+}
 const BLOCKED_PATH = /(^|\/)(?:\.env(?:\..*)?|\.github|\.git|\.vercel|\.firebase|node_modules|secrets?|credentials?)(?:\/|$)|(^|\/)(?:firestore\.rules|firebase\.json|firebase-config\.generated\.json|package\.json|package-lock\.json|vercel\.json|server\/(?:server\.js|finance\.js|xpay\.js|order-service\.js|ai-team-github\.js|ai-team-publish-result\.js|ai-team-proposal\.js)|public\/js\/firebase\.js|public\/firebase-messaging-sw\.js)$/i;
 
 function canonicalProposalRequest({ timestamp, nonce, body, method = 'POST', path = PROPOSAL_PATH }) {
