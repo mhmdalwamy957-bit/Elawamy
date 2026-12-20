@@ -13,6 +13,7 @@
 
     html{scroll-behavior:smooth}body{min-width:320px}.team-shell{width:100%;box-sizing:border-box}.team-panel,.team-head,.team-card{min-width:0;box-sizing:border-box}.team-button,.team-row button,.team-form input,.team-form textarea,.team-form select,.team-account-search input,.team-account-search button,.team-account-controls button{min-height:46px}.team-code{max-height:380px;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}.team-account-search{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.team-account-search input{flex:1 1 180px;min-width:0;padding:10px;border:1px solid #cbd6e2;border-radius:10px;font:inherit}.team-account-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px;border:1px solid #e0e7ef;border-radius:12px;margin:8px 0;min-width:0}.team-account-row>div{min-width:0;overflow-wrap:anywhere}.team-account-features{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin:12px 0}.team-account-feature{display:flex;align-items:center;gap:8px;padding:9px;border:1px solid #e1e8ef;border-radius:10px;min-height:44px}.team-account-feature input{width:20px;height:20px;flex:0 0 auto}.team-account-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:12px 0}.team-account-metric{padding:10px;border-radius:10px;background:#f3f6fa;overflow-wrap:anywhere}.team-notification{padding:10px 12px;border:1px solid #dce5ee;border-radius:10px;margin:8px 0;background:#f8fafc}.team-revision-editor{display:grid;gap:8px;margin-top:10px;padding:12px;border:1px solid #d8e2eb;border-radius:12px;background:#f7f9fc}.team-revision-editor textarea{width:100%;min-height:100px;box-sizing:border-box;padding:12px;border:1px solid #cbd6e2;border-radius:10px;font:inherit;resize:vertical}.team-revision-editor button{min-height:46px}@media(max-width:600px){.team-shell{margin:8px auto;padding:0 9px 28px}.team-head,.team-panel,.team-card{padding:12px;border-radius:13px;margin-bottom:12px}.team-head h1{font-size:22px;line-height:1.4}.team-muted{font-size:13px}.team-roles{grid-template-columns:1fr;gap:7px}.team-role{font-size:13px;line-height:1.65}.team-row{display:grid;grid-template-columns:1fr;gap:8px}.team-row button,.team-card-actions button,.team-account-search button{width:100%;min-height:48px}.team-code{font-size:11px;max-height:300px;padding:10px}.team-account-row{align-items:stretch;flex-direction:column}.team-account-row button{width:100%;min-height:46px}.team-account-features{grid-template-columns:1fr 1fr}.team-account-metrics{grid-template-columns:1fr 1fr}.team-report{font-size:13px;padding:11px}.team-preview-body{padding:8px}.site-header .header-inner{display:flex;flex-wrap:wrap;gap:8px}.site-header nav{max-width:100%;display:flex;gap:10px;overflow-x:auto;white-space:nowrap;padding-bottom:4px;-webkit-overflow-scrolling:touch}}@media(max-width:360px){.team-account-features,.team-account-metrics{grid-template-columns:1fr}.team-head h1{font-size:20px}}
 
+    .team-insights-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:9px;margin:12px 0}.team-insight-card{display:grid;gap:7px;padding:13px;border:1px solid #dce5ee;border-radius:12px;background:#f8fafc}.team-insight-card span{font-size:12px;color:#637487}.team-insight-card strong{font-size:25px;color:#153a5b;font-variant-numeric:tabular-nums}.team-insight-featured{display:grid;gap:8px;margin-top:12px;padding:14px;border:1px solid #c8d9e7;border-radius:12px;background:#f5f9fc}.team-insight-featured h3{margin:0;font-size:15px}.team-insight-featured>strong{line-height:1.7}.team-insight-featured p{margin:0;color:#637487;font-size:13px;line-height:1.7}.team-insight-featured button{width:fit-content;max-width:100%}@media(max-width:600px){.team-insights-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.team-insight-card{padding:10px}.team-insight-card strong{font-size:22px}.team-insight-featured button{width:100%}}
   </style>
 </head>
 <body>
@@ -90,6 +91,9 @@
     <section class="team-panel">
       <h2>تقارير الفريق وقرارات الأدمن</h2>
       <p class="team-muted">مراقبة الإنتاج تعمل في GitHub Actions كل 15 دقيقة وتفتح تنبيهًا مسندًا للأدمن عند تعطل الواجهة أو الخادم. المراقبة لا تغيّر الكود ولا تصلح الإنتاج تلقائيًا؛ يمكنك إرسال مهمة إصلاح للفريق، ثم تبقى موافقة الأدمن مطلوبة قبل الدمج والنشر.</p>
+      <div id="teamInsightsPanel" aria-live="polite">
+        <p class="team-muted">سيظهر ملخص الاقتراحات وأعلى فكرة من حيث الأولوية بعد تحميل المهام.</p>
+      </div>
       <div class="team-account-search">
         <input id="teamTaskSearchInput" type="search" autocomplete="off" placeholder="بحث في المهام والاقتراحات..." aria-label="بحث في مهام فريق العوامي">
         <select id="teamTaskStatusFilter" aria-label="تصفية حسب الحالة">
@@ -104,6 +108,11 @@
           <option value="scheduled_proposal">اقتراحات تلقائية</option>
           <option value="admin_request">طلبات الأدمن</option>
           <option value="hermes_agent">طلبات Hermes Agent</option>
+        </select>
+        <select id="teamTaskSortSelect" aria-label="ترتيب مهام واقتراحات الفريق">
+          <option value="newest">الأحدث أولًا</option>
+          <option value="priority_high">الأعلى أولوية أولًا</option>
+          <option value="priority_low">الأقل أولوية أولًا</option>
         </select>
       </div>
       <p id="teamTasksLastUpdated" class="team-meta">سيتم تحميل المهام والاقتراحات مرة واحدة عند فتح اللوحة.</p><div id="teamTasksList" class="team-muted">سيتم عرض التقارير هنا بعد التحقق من صلاحية حسابك.</div>
