@@ -31,6 +31,12 @@ const teamTaskStatusFilter = document.getElementById('teamTaskStatusFilter');
 const teamTaskSourceFilter = document.getElementById('teamTaskSourceFilter');
 const teamTaskSortSelect = document.getElementById('teamTaskSortSelect');
 const teamInsightsPanel = document.getElementById('teamInsightsPanel');
+if (teamTaskSortSelect && ![...teamTaskSortSelect.options].some(option => option.value === 'waiting_longest')) {
+  const waitingOption = document.createElement('option');
+  waitingOption.value = 'waiting_longest';
+  waitingOption.textContent = 'الأكثر انتظارًا أولًا';
+  teamTaskSortSelect.appendChild(waitingOption);
+}
 let allTeamTasks = [];
 const notificationPreferenceInputs = {
   proposals: document.getElementById('teamNotifyProposals'),
@@ -80,6 +86,28 @@ function filterAndRenderTeamTasks() {
   }
 }
 
+function focusTeamTask(taskId, sortMode = 'newest') {
+  if (teamTaskSearchInput) teamTaskSearchInput.value = '';
+  if (teamTaskStatusFilter) teamTaskStatusFilter.value = 'all';
+  if (teamTaskSourceFilter) teamTaskSourceFilter.value = 'all';
+  if (teamTaskSortSelect) teamTaskSortSelect.value = sortMode;
+  filterAndRenderTeamTasks();
+  const target = [...tasksList.querySelectorAll('[data-task-id]')]
+    .find(element => element.dataset.taskId === taskId);
+  if (target) {
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+  }
+}
+
+function formatTeamWaitDuration(waitHours) {
+  const safeHours = Math.max(0, Math.floor(Number(waitHours) || 0));
+  const days = Math.floor(safeHours / 24);
+  const hours = safeHours % 24;
+  return days ? `منذ ${days} يوم و${hours} ساعة` : `منذ ${hours} ساعة`;
+}
+
 function renderTeamInsights(tasks) {
   if (!teamInsightsPanel) return;
   const summary = summarizeElaWamyTeamTasks(tasks);
@@ -91,7 +119,8 @@ function renderTeamInsights(tasks) {
     ['اقتراحات تنتظر قرارك', summary.pendingProposals],
     ['اقتراحات بأولوية عالية', summary.highPriorityPending],
     ['متوسط الأولوية', summary.averagePriority === null ? '—' : summary.averagePriority + '/100'],
-    ['تحديثات منشورة', summary.publishedTasks]
+    ['تحديثات منشورة', summary.publishedTasks],
+    ['قرارات متأخرة (+24 ساعة)', summary.overduePendingProposals]
   ];
   for (const [labelText, value] of metrics) {
     const tile = document.createElement('div');
@@ -102,6 +131,22 @@ function renderTeamInsights(tasks) {
     grid.appendChild(tile);
   }
   teamInsightsPanel.appendChild(grid);
+
+  const oldest = summary.oldestPendingProposal;
+  if (oldest) {
+    const waiting = document.createElement('div');
+    waiting.className = 'team-insight-featured';
+    const heading = document.createElement('h3'); heading.textContent = 'أقدم اقتراح ينتظر قرارك';
+    const title = document.createElement('strong'); title.textContent = oldest.title;
+    const details = document.createElement('p');
+    details.textContent = formatTeamWaitDuration(oldest.waitHours) + ' · إجمالي الانتظار: ' + oldest.waitHours.toLocaleString('ar-EG') + ' ساعة';
+    const open = document.createElement('button');
+    open.type = 'button'; open.className = 'team-button secondary';
+    open.textContent = 'فتح أقدم اقتراح';
+    open.addEventListener('click', () => focusTeamTask(oldest.id, 'waiting_longest'));
+    waiting.append(heading, title, details, open);
+    teamInsightsPanel.appendChild(waiting);
+  }
 
   const top = summary.topPendingProposal;
   if (!top) {
@@ -121,20 +166,7 @@ function renderTeamInsights(tasks) {
   const open = document.createElement('button');
   open.type = 'button'; open.className = 'team-button secondary';
   open.textContent = 'عرض الاقتراح الأعلى أولوية';
-  open.addEventListener('click', () => {
-    if (teamTaskSearchInput) teamTaskSearchInput.value = '';
-    if (teamTaskStatusFilter) teamTaskStatusFilter.value = 'all';
-    if (teamTaskSourceFilter) teamTaskSourceFilter.value = 'all';
-    if (teamTaskSortSelect) teamTaskSortSelect.value = 'priority_high';
-    filterAndRenderTeamTasks();
-    const target = [...tasksList.querySelectorAll('[data-task-id]')]
-      .find(element => element.dataset.taskId === top.id);
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      target.tabIndex = -1;
-      target.focus({ preventScroll: true });
-    }
-  });
+  open.addEventListener('click', () => focusTeamTask(top.id, 'priority_high'));
   featured.append(heading, title, details, open);
   teamInsightsPanel.appendChild(featured);
 }
