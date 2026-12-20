@@ -43,8 +43,9 @@ function normalizeNow(now) {
   return Number.isFinite(value) ? value : Date.now();
 }
 
-export function sortElaWamyTeamTasks(tasks, mode = 'newest') {
+export function sortElaWamyTeamTasks(tasks, mode = 'newest', now = Date.now()) {
   const source = Array.isArray(tasks) ? tasks : [];
+  const nowMs = normalizeNow(now);
   const decorated = source.map((task, index) => ({ task, index, score: readProposalScore(task) }));
   const safeMode = ['priority_high', 'priority_low', 'waiting_longest', 'urgent_first'].includes(mode) ? mode : 'newest';
 
@@ -54,8 +55,8 @@ export function sortElaWamyTeamTasks(tasks, mode = 'newest') {
       const bPending = isPendingProposal(b.task);
       if (aPending !== bPending) return aPending ? -1 : 1;
       if (aPending && bPending) {
-        const aWait = getPendingWaitHours(a.task, Date.now()) ?? 0;
-        const bWait = getPendingWaitHours(b.task, Date.now()) ?? 0;
+        const aWait = getPendingWaitHours(a.task, nowMs) ?? 0;
+        const bWait = getPendingWaitHours(b.task, nowMs) ?? 0;
         const aUrgency = (a.score ?? 0) + Math.min(aWait, 48) * 0.75;
         const bUrgency = (b.score ?? 0) + Math.min(bWait, 48) * 0.75;
         if (aUrgency !== bUrgency) return bUrgency - aUrgency;
@@ -182,7 +183,7 @@ export function summarizeElaWamyDailyActivity(tasks, now = Date.now()) {
 }
 
 function briefText(value, maxLength = 700) {
-  return String(value ?? '').replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]/g, '').trim().slice(0, maxLength);
+  return String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, maxLength);
 }
 
 export function buildElaWamyTaskDecisionBrief(task = {}) {
@@ -239,15 +240,15 @@ export function buildElaWamyTaskDecisionBrief(task = {}) {
       return [path, detail].filter(Boolean).join(' — ');
     }).join('؛ '));
   }
-  if (task.pullRequestUrl && /^https:\/\/github\\.com\//i.test(String(task.pullRequestUrl))) {
+  if (task.pullRequestUrl && /^https:\/\/github\.com\//i.test(String(task.pullRequestUrl))) {
     lines.push('Pull Request: ' + String(task.pullRequestUrl));
   }
-  return lines.join('\\n').slice(0, 8000);
+  return lines.join('\n').slice(0, 8000);
 }
 
 function csvCell(value) {
-  let text = String(value ?? '').replace(/\\u0000/g, '');
-  if (/^[\\s]*[=+\\-@]/.test(text)) text = "'" + text;
+  let text = String(value ?? '').replace(/\u0000/g, '');
+  if (/^[\s]*[=+\-@]/.test(text)) text = "'" + text;
   return '"' + text.replace(/"/g, '""') + '"';
 }
 
@@ -275,5 +276,5 @@ export function buildElaWamyTeamTasksCsv(tasks) {
       task?.pullRequestUrl
     ]);
   }
-  return '\\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\\r\\n');
+  return '\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n');
 }
