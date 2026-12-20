@@ -1,6 +1,6 @@
 import { app, auth, onAuthStateChanged, getIdToken } from './firebase.js';
 import { showElaWamySystemNotification } from './ai-team-notifications.js';
-import { sortElaWamyTeamTasks, summarizeElaWamyTeamTasks } from './ai-team-dashboard.js';
+import { sortElaWamyTeamTasks, summarizeElaWamyTeamTasks, summarizeElaWamyDailyActivity, buildElaWamyTaskDecisionBrief, buildElaWamyTeamTasksCsv } from './ai-team-dashboard.js';
 
 const API_BASE = 'https://elawamy-file-server.vercel.app';
 const authStatus = document.getElementById('teamAuthStatus');
@@ -31,6 +31,9 @@ const teamTaskStatusFilter = document.getElementById('teamTaskStatusFilter');
 const teamTaskSourceFilter = document.getElementById('teamTaskSourceFilter');
 const teamTaskSortSelect = document.getElementById('teamTaskSortSelect');
 const teamInsightsPanel = document.getElementById('teamInsightsPanel');
+const teamDailyDigestPanel = document.getElementById('teamDailyDigestPanel');
+const teamExportTasksButton = document.getElementById('teamExportTasksButton');
+const teamQuickViewButtons = [...document.querySelectorAll('[data-team-quick-view]')];
 if (teamTaskSortSelect && ![...teamTaskSortSelect.options].some(option => option.value === 'waiting_longest')) {
   const waitingOption = document.createElement('option');
   waitingOption.value = 'waiting_longest';
@@ -46,29 +49,75 @@ const notificationPreferenceInputs = {
 let notificationPreferences = { proposals: true, taskUpdates: true, deploymentUpdates: true };
 let currentUser = null;
 
-function filterTeamTaskItems(tasks, { query = '', status = 'all', source = 'all' } = {}) {
+function filterTeamTaskItems(tasks, { query = '', status = 'all', source = 'all', quickView = 'all', now = Date.now() } = {}) {
   const normalizedQuery = String(query || '').trim().toLocaleLowerCase();
   const normalizedStatus = String(status || 'all');
   const normalizedSource = String(source || 'all');
+  const normalizedQuickView = String(quickView || 'all');
+  const nowMs = Number(now) || Date.now();
   return (Array.isArray(tasks) ? tasks : []).filter(task => {
     const title = String(task?.proposal?.title || task?.task || '').toLocaleLowerCase();
     const id = String(task?.id || '').toLocaleLowerCase();
     const taskStatus = String(task?.status || '');
     const taskSource = String(task?.source || 'admin_request');
-    return (!normalizedQuery || title.includes(normalizedQuery) || id.includes(normalizedQuery)) &&
+    const score = Number(task?.proposal?.priorityScore?.total);
+    const isProposal = taskSource === 'scheduled_proposal' || (Number.isFinite(score) && score >= 0 && score <= 100);
+    const isPendingProposal = taskStatus === 'pending_review' && isProposal;
+    const createdValue = task?.createdAt;
+    let createdAt = 0;
+    if (createdValue instanceof Date) createdAt = createdValue.getTime();
+    else if (typeof createdValue === 'number' && Number.isFinite(createdValue)) createdAt = createdValue;
+    else if (createdValue && typeof createdValue.toDate === 'function') {
+      const date = createdValue.toDate();
+      createdAt = date instanceof Date ? date.getTime() : 0;
+    } else if (createdValue && typeof createdValue === 'object') {
+      const seconds = Number(createdValue.seconds ?? createdValue._seconds);
+      if (Number.isFinite(seconds)) createdAt = seconds * 1000;
+    } else {
+      const parsed = Date.parse(String(createdValue || ''));
+      createdAt = Number.isFinite(parsed) ? parsed : 0;
+    }
+    const overdue = isPendingProposal && createdAt > 0 && nowMs - createdAt >= 24 * 60 * 60 * 1000;
+    const quickViewMatches =
+      normalizedQuickView === 'all' ||
+      (normalizedQuickView === 'pending' && taskStatus === 'pending_review') ||
+      (normalizedQuickView === 'high' && isPendingProposal && Number.isFinite(score) && score >= 75) ||
+      (normalizedQuickView === 'overdue' && overdue) ||
+      (normalizedQuickView === 'published' && ['deployed', 'publish_deployed'].includes(taskStatus)) ||
+      (normalizedQuickView === 'rejected' && taskStatus === 'rejected');
+    return quickViewMatches &&
+      (!normalizedQuery || title.includes(normalizedQuery) || id.includes(normalizedQuery)) &&
       (normalizedStatus === 'all' || taskStatus === normalizedStatus) &&
       (normalizedSource === 'all' || taskSource === normalizedSource);
   });
 }
 
+let activeTeamQuickView = 'all';
+
+function getFilteredTeamTasks() {
+  return sortElaWamyTeamTasks(filterTeamTaskItems(allTeamTasks, {
+    query: teamTaskSearchInput?.value || '',
+    status: teamTaskStatusFilter?.value || 'all',
+    source: teamTaskSourceFilter?.value || 'all',
+    quickView: activeTeamQuickView
+  }), teamTaskSortSelect?.value || 'newest');
+}
+
+function setTeamQuickView(view, render = true) {
+  const allowed = ['all', 'pending', 'high', 'overdue', 'published', 'rejected'];
+  activeTeamQuickView = allowed.includes(String(view)) ? String(view) : 'all';
+  if (teamTaskStatusFilter) teamTaskStatusFilter.value = 'all';
+  if (teamTaskSourceFilter) teamTaskSourceFilter.value = 'all';
+  for (const button of teamQuickViewButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.teamQuickView === activeTeamQuickView));
+  }
+  if (render) filterAndRenderTeamTasks();
+}
+
 function filterAndRenderTeamTasks() {
   if (!tasksList) return;
   renderTeamInsights(allTeamTasks);
-  const filtered = sortElaWamyTeamTasks(filterTeamTaskItems(allTeamTasks, {
-    query: teamTaskSearchInput?.value || '',
-    status: teamTaskStatusFilter?.value || 'all',
-    source: teamTaskSourceFilter?.value || 'all'
-  }), teamTaskSortSelect?.value || 'newest');
+  const filtered = getFilteredTeamTasks();
 
   tasksList.replaceChildren();
   if (!filtered.length) {
@@ -90,6 +139,7 @@ function focusTeamTask(taskId, sortMode = 'newest') {
   if (teamTaskSearchInput) teamTaskSearchInput.value = '';
   if (teamTaskStatusFilter) teamTaskStatusFilter.value = 'all';
   if (teamTaskSourceFilter) teamTaskSourceFilter.value = 'all';
+  setTeamQuickView('all', false);
   if (teamTaskSortSelect) teamTaskSortSelect.value = sortMode;
   filterAndRenderTeamTasks();
   const target = [...tasksList.querySelectorAll('[data-task-id]')]
@@ -109,6 +159,34 @@ function formatTeamWaitDuration(waitHours) {
 }
 
 function renderTeamInsights(tasks) {
+  if (teamDailyDigestPanel) {
+    const daily = summarizeElaWamyDailyActivity(tasks);
+    teamDailyDigestPanel.replaceChildren();
+    const heading = document.createElement('h3');
+    heading.textContent = 'ملخص نشاط اليوم · القاهرة · ' + daily.dateKey;
+    const grid = document.createElement('div');
+    grid.className = 'team-insights-grid';
+    const metrics = [
+      ['مهام جديدة اليوم', daily.newTasks],
+      ['اقتراحات جديدة اليوم', daily.newProposals],
+      ['بانتظار قرارك الآن', daily.pendingProposals],
+      ['اقتراحات متأخرة', daily.overduePending]
+    ];
+    for (const [labelText, value] of metrics) {
+      const tile = document.createElement('div');
+      tile.className = 'team-insight-card';
+      const label = document.createElement('span'); label.textContent = labelText;
+      const number = document.createElement('strong'); number.textContent = String(value);
+      tile.append(label, number);
+      grid.appendChild(tile);
+    }
+    const note = document.createElement('p');
+    note.className = 'team-meta';
+    note.textContent = daily.newTasks
+      ? 'الإحصاءات محسوبة حسب يوم القاهرة من تاريخ إنشاء المهام المحفوظ.'
+      : 'لا توجد مهام جديدة اليوم؛ ما زال الفريق يتابع الاقتراحات والقرارات السابقة.';
+    teamDailyDigestPanel.append(heading, grid, note);
+  }
   if (!teamInsightsPanel) return;
   const summary = summarizeElaWamyTeamTasks(tasks);
   teamInsightsPanel.replaceChildren();
@@ -176,6 +254,26 @@ if (teamTaskSearchInput) teamTaskSearchInput.addEventListener('input', filterAnd
 if (teamTaskStatusFilter) teamTaskStatusFilter.addEventListener('change', filterAndRenderTeamTasks);
 if (teamTaskSourceFilter) teamTaskSourceFilter.addEventListener('change', filterAndRenderTeamTasks);
 if (teamTaskSortSelect) teamTaskSortSelect.addEventListener('change', filterAndRenderTeamTasks);
+for (const button of teamQuickViewButtons) {
+  button.addEventListener('click', () => setTeamQuickView(button.dataset.teamQuickView));
+}
+teamExportTasksButton?.addEventListener('click', () => {
+  const filtered = getFilteredTeamTasks();
+  if (!filtered.length) {
+    if (tasksLastUpdated) tasksLastUpdated.textContent = 'لا توجد نتائج مطابقة لتصديرها. غيّر التصفية أولًا.';
+    return;
+  }
+  const blob = new Blob([buildElaWamyTeamTasksCsv(filtered)], { type: 'text/csv;charset=utf-8' });
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = 'elawamy-ai-team-' + new Date().toISOString().slice(0, 10) + '.csv';
+  link.hidden = true;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
+});
 let busy = false;
 
 async function copyTextToClipboard(text, buttonEl) {
@@ -567,6 +665,16 @@ function makeTaskCard(task) {
   reportCopyButton.textContent = '📋 نسخ تقرير الفريق';
   reportCopyButton.setAttribute('aria-label', 'نسخ تقرير فريق العوامي');
   reportCopyButton.addEventListener('click', () => copyTextToClipboard(report.textContent, reportCopyButton));
+  const decisionBriefButton = document.createElement('button');
+  decisionBriefButton.type = 'button';
+  decisionBriefButton.className = 'team-button secondary';
+  decisionBriefButton.style.cssText = 'min-height:46px;margin-top:10px;margin-inline-start:8px;';
+  decisionBriefButton.textContent = '🧾 نسخ ملخص القرار';
+  decisionBriefButton.setAttribute('aria-label', 'نسخ ملخص قرار هذه المهمة');
+  decisionBriefButton.addEventListener('click', () => copyTextToClipboard(
+    buildElaWamyTaskDecisionBrief(task),
+    decisionBriefButton
+  ));
   card.append(title, meta, chip);
   if (isProactiveProposal && task.proposal) appendProposalPlan(card, task.proposal);
   if (task.aiReviewStatus) {
@@ -625,7 +733,7 @@ function makeTaskCard(task) {
       card.appendChild(paths);
     }
   }
-  card.append(reportCopyButton, report);
+  card.append(reportCopyButton, decisionBriefButton, report);
   if (task.lastCommitSha) {
     const sha = document.createElement('p');
     sha.className = 'team-meta';
