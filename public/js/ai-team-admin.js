@@ -1,5 +1,6 @@
 import { app, auth, onAuthStateChanged, getIdToken } from './firebase.js';
 import { showElaWamySystemNotification } from './ai-team-notifications.js';
+import { sortElaWamyTeamTasks, summarizeElaWamyTeamTasks } from './ai-team-dashboard.js';
 
 const API_BASE = 'https://elawamy-file-server.vercel.app';
 const authStatus = document.getElementById('teamAuthStatus');
@@ -28,6 +29,8 @@ const proposalNowStatus = document.getElementById('teamProposalNowStatus');
 const teamTaskSearchInput = document.getElementById('teamTaskSearchInput');
 const teamTaskStatusFilter = document.getElementById('teamTaskStatusFilter');
 const teamTaskSourceFilter = document.getElementById('teamTaskSourceFilter');
+const teamTaskSortSelect = document.getElementById('teamTaskSortSelect');
+const teamInsightsPanel = document.getElementById('teamInsightsPanel');
 let allTeamTasks = [];
 const notificationPreferenceInputs = {
   proposals: document.getElementById('teamNotifyProposals'),
@@ -54,11 +57,12 @@ function filterTeamTaskItems(tasks, { query = '', status = 'all', source = 'all'
 
 function filterAndRenderTeamTasks() {
   if (!tasksList) return;
-  const filtered = filterTeamTaskItems(allTeamTasks, {
+  renderTeamInsights(allTeamTasks);
+  const filtered = sortElaWamyTeamTasks(filterTeamTaskItems(allTeamTasks, {
     query: teamTaskSearchInput?.value || '',
     status: teamTaskStatusFilter?.value || 'all',
     source: teamTaskSourceFilter?.value || 'all'
-  });
+  }), teamTaskSortSelect?.value || 'newest');
 
   tasksList.replaceChildren();
   if (!filtered.length) {
@@ -76,9 +80,69 @@ function filterAndRenderTeamTasks() {
   }
 }
 
+function renderTeamInsights(tasks) {
+  if (!teamInsightsPanel) return;
+  const summary = summarizeElaWamyTeamTasks(tasks);
+  teamInsightsPanel.replaceChildren();
+
+  const grid = document.createElement('div');
+  grid.className = 'team-insights-grid';
+  const metrics = [
+    ['اقتراحات تنتظر قرارك', summary.pendingProposals],
+    ['اقتراحات بأولوية عالية', summary.highPriorityPending],
+    ['متوسط الأولوية', summary.averagePriority === null ? '—' : summary.averagePriority + '/100'],
+    ['تحديثات منشورة', summary.publishedTasks]
+  ];
+  for (const [labelText, value] of metrics) {
+    const tile = document.createElement('div');
+    tile.className = 'team-insight-card';
+    const label = document.createElement('span'); label.textContent = labelText;
+    const valueText = document.createElement('strong'); valueText.textContent = String(value);
+    tile.append(label, valueText);
+    grid.appendChild(tile);
+  }
+  teamInsightsPanel.appendChild(grid);
+
+  const top = summary.topPendingProposal;
+  if (!top) {
+    const empty = document.createElement('p');
+    empty.className = 'team-status';
+    empty.textContent = 'لا يوجد اقتراح ينتظر قرارك الآن. سيظهر هنا أعلى اقتراح حسب تقييم الفريق عندما يصل اقتراح جديد.';
+    teamInsightsPanel.appendChild(empty);
+    return;
+  }
+
+  const featured = document.createElement('div');
+  featured.className = 'team-insight-featured';
+  const heading = document.createElement('h3'); heading.textContent = 'أفضل اقتراح ينتظر قرارك';
+  const title = document.createElement('strong'); title.textContent = top.title;
+  const details = document.createElement('p');
+  details.textContent = 'الأولوية ' + top.score + '/100 · أثر المستخدم ' + (top.userImpact || '—') + '/5 · سهولة التنفيذ ' + (top.feasibility || '—') + '/5 · المخاطر ' + top.riskLevel;
+  const open = document.createElement('button');
+  open.type = 'button'; open.className = 'team-button secondary';
+  open.textContent = 'عرض الاقتراح الأعلى أولوية';
+  open.addEventListener('click', () => {
+    if (teamTaskSearchInput) teamTaskSearchInput.value = '';
+    if (teamTaskStatusFilter) teamTaskStatusFilter.value = 'all';
+    if (teamTaskSourceFilter) teamTaskSourceFilter.value = 'all';
+    if (teamTaskSortSelect) teamTaskSortSelect.value = 'priority_high';
+    filterAndRenderTeamTasks();
+    const target = [...tasksList.querySelectorAll('[data-task-id]')]
+      .find(element => element.dataset.taskId === top.id);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+    }
+  });
+  featured.append(heading, title, details, open);
+  teamInsightsPanel.appendChild(featured);
+}
+
 if (teamTaskSearchInput) teamTaskSearchInput.addEventListener('input', filterAndRenderTeamTasks);
 if (teamTaskStatusFilter) teamTaskStatusFilter.addEventListener('change', filterAndRenderTeamTasks);
 if (teamTaskSourceFilter) teamTaskSourceFilter.addEventListener('change', filterAndRenderTeamTasks);
+if (teamTaskSortSelect) teamTaskSortSelect.addEventListener('change', filterAndRenderTeamTasks);
 let busy = false;
 
 async function copyTextToClipboard(text, buttonEl) {
