@@ -77,9 +77,9 @@ const path = require('node:path');
   assert.match(brief, /تأخر وصول إشعار الاقتراح/);
 
   const csv = buildElaWamyTeamTasksCsv([oldProposal]);
-  assert.ok(csv.startsWith('\\uFEFF'));
+  assert.ok(csv.startsWith('\uFEFF'));
   assert.match(csv, /'=HYPERLINK/);
-  assert.match(csv, /""https:\/\/example\\.com""/);
+  assert.ok(csv.includes('""https://example.com""'));
   assert.match(csv, /رقم Pull Request/);
 
   const admin = fs.readFileSync(path.join(__dirname, '../public/js/ai-team-admin.js'), 'utf8');
