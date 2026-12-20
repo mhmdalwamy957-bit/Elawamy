@@ -32,6 +32,8 @@ import {
 } from './ai-team-openrouter.js';
 import {
   verifyElaWamyProposalRequest,
+  buildElaWamyProactiveProposalTaskId,
+  classifyElaWamyProactiveProposalError,
   parseElaWamyProactiveProposal,
   buildElaWamyProactiveProposalTask,
   buildElaWamyProactiveProposalReport
@@ -5326,6 +5328,40 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     });
     if (!reserved) return res.json({ ok: true, created: false, skipped: true, reason: existingRunStatus || 'already_processed_today' });
 
+    // A stable task ID makes recovery safe if a previous attempt created the card
+    // but failed before the run record was marked complete.
+    const taskRef = db.collection('aiTeamTasks').doc(
+      buildElaWamyProactiveProposalTaskId({ dayKey, slot })
+    );
+    const existingTaskSnap = await taskRef.get();
+    if (existingTaskSnap.exists) {
+      const existingTask = existingTaskSnap.data() || {};
+      if (existingTask.source !== 'scheduled_proposal' || existingTask.proposalRunId !== runRef.id) {
+        throw new Error('AI_TEAM_PROPOSAL_IDEMPOTENCY_CONFLICT');
+      }
+      await sendElaWamyAiTeamPush({
+        title: 'اقتراح جديد من فريق العوامي',
+        body: 'تحديث مقترح جديد: ' + String(existingTask.proposal?.title || 'اقتراح سابق') + ' — راجع الخطة ووافق أو ارفض.',
+        tag: 'elawamy-proposal-' + taskRef.id,
+        category: 'proposals',
+        actionTaskId: taskRef.id
+      });
+      await runRef.set({
+        status: 'created',
+        taskId: taskRef.id,
+        sourceCommit: String(existingTask.repository?.headSha || ''),
+        recoveredExistingTask: true,
+        proposalsPerDay: schedulerSettings.proposalsPerDay,
+        slot,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      return res.json({
+        ok: true, created: false, skipped: true,
+        reason: 'existing_proposal_recovered',
+        taskId: taskRef.id
+      });
+    }
+
     const recentTasks = await db.collection('aiTeamTasks').orderBy('createdAt', 'desc').limit(80).get();
     const recentProposalDocs = recentTasks.docs
       .filter(doc => doc.data()?.source === 'scheduled_proposal')
@@ -5500,7 +5536,6 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
 
     const task = buildElaWamyProactiveProposalTask(proposal);
     const report = buildElaWamyProactiveProposalReport(proposal, repository);
-    const taskRef = db.collection('aiTeamTasks').doc();
     const roleSummary = ELAWAMY_AI_TEAM_ROLES.map(role => ({
       id: role.id, name: role.name, group: role.group, groupName: role.groupName
     }));
@@ -5515,6 +5550,7 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
         reviewedFiles: repository.reviewedFiles, reviewedPaths: repository.reviewedPaths
       },
       source: 'scheduled_proposal',
+      proposalRunId: runRef.id,
       proposal: {
         proposalType: proposal.proposalType,
         title: proposal.title,
@@ -5554,15 +5590,30 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     });
     return res.status(201).json({ ok: true, created: true, taskId: taskRef.id, title: proposal.title });
   } catch (error) {
-    console.error('ELAWAMY AI TEAM PROACTIVE PROPOSAL ERROR:', error?.message || error);
+    const diagnostic = classifyElaWamyProactiveProposalError(error);
+    console.error('ELAWAMY AI TEAM PROACTIVE PROPOSAL ERROR:', JSON.stringify({
+      errorCode: diagnostic.errorCode,
+      retryable: diagnostic.retryable,
+      providerStatus: diagnostic.providerStatus
+    }));
     try {
       if (runRef) await runRef.set({
         status: 'failed',
-        error: String(error?.message || 'Proposal generation failed').slice(0, 240),
+        errorCode: diagnostic.errorCode,
+        retryable: diagnostic.retryable,
+        providerStatus: diagnostic.providerStatus,
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
       }, { merge: true });
     } catch {}
-    return res.status(502).json({ error: 'AI_TEAM_PROPOSAL_FAILED', message: 'تعذر إعداد اقتراح آمن الآن. لم يبدأ أي تنفيذ.' });
+    return res.status(502).json({
+      error: 'AI_TEAM_PROPOSAL_FAILED',
+      diagnosticCode: diagnostic.errorCode,
+      retryable: diagnostic.retryable,
+      runId: runRef?.id || null,
+      message: diagnostic.retryable
+        ? 'تعذر الاتصال بمزود الذكاء الاصطناعي مؤقتًا. لم يبدأ أي تنفيذ.'
+        : 'تعذر إعداد اقتراح آمن. راجع رمز التشخيص دون مشاركة أي مفاتيح أو بيانات حساسة.'
+    });
   }
 });
 

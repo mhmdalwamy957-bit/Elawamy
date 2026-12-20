@@ -10,6 +10,37 @@ const {
   buildElaWamyProactiveProposalReport
 } = await import('../server/ai-team-proposal.js');
 
+const {
+  buildElaWamyProactiveProposalTaskId,
+  classifyElaWamyProactiveProposalError
+} = await import('../server/ai-team-proposal.js');
+
+assert.equal(buildElaWamyProactiveProposalTaskId({ dayKey: '2026-12-20', slot: 0 }), 'scheduled_2026-12-20_slot-0');
+assert.equal(buildElaWamyProactiveProposalTaskId({ dayKey: '2026-12-20', slot: 9 }), 'scheduled_2026-12-20_slot-9');
+assert.equal(buildElaWamyProactiveProposalTaskId({ dayKey: '2026-12-20', slot: 'manual' }), 'scheduled_2026-12-20_manual');
+assert.throws(() => buildElaWamyProactiveProposalTaskId({ dayKey: '20-12-2026', slot: 0 }), /AI_TEAM_PROPOSAL_INVALID_DAY_KEY/);
+assert.throws(() => buildElaWamyProactiveProposalTaskId({ dayKey: '2026-12-20', slot: 10 }), /AI_TEAM_PROPOSAL_INVALID_SLOT/);
+assert.throws(() => buildElaWamyProactiveProposalTaskId({ dayKey: '2026-12-20', slot: -1 }), /AI_TEAM_PROPOSAL_INVALID_SLOT/);
+
+assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('Gemini provider returned 502')), {
+  errorCode: 'AI_PROVIDER_TRANSIENT_HTTP_502', retryable: true, providerStatus: 502
+});
+assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('OpenRouter reviewer returned 429: rate limit')), {
+  errorCode: 'AI_PROVIDER_TRANSIENT_HTTP_429', retryable: true, providerStatus: 429
+});
+assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('OPENROUTER_FREE_DAILY_QUOTA_EXHAUSTED')), {
+  errorCode: 'OPENROUTER_FREE_QUOTA_EXHAUSTED', retryable: false, providerStatus: null
+});
+assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('DUAL_AI_PROVIDERS_NOT_CONFIGURED')), {
+  errorCode: 'AI_PROVIDER_CONFIGURATION_MISSING', retryable: false, providerStatus: null
+});
+assert.deepEqual(classifyElaWamyProactiveProposalError(Object.assign(new Error('network failure'), { name: 'TimeoutError' })), {
+  errorCode: 'AI_PROVIDER_NETWORK_OR_TIMEOUT', retryable: true, providerStatus: null
+});
+assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('unexpected internal condition')), {
+  errorCode: 'AI_TEAM_PROPOSAL_INTERNAL_ERROR', retryable: false, providerStatus: null
+});
+
 const secret = 'proposal-test-secret-'.padEnd(48, 'x');
 const timestamp = String(Math.floor(Date.now() / 1000));
 const nonce = 'f52a9f61-1b23-4f47-8e3d-0c2b1a5f7d99';
