@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - ai-team-bootstrap-20261125
+      - fix/proactive-proposal-transient-retry-20261221
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, edited]
     branches:
