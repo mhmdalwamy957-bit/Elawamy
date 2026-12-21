@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { buildElaWamyAdminAuditEntry } from './admin-audit.js';
 import dotenv from "dotenv";
 dotenv.config({ path: process.env.HOME + "/elawamy-secrets/.env" });
 import express from 'express';
@@ -3608,13 +3609,10 @@ app.get('/api/admin/users/:userId', requireFirebaseUser, rateLimit({ name: 'admi
     const db = admin.firestore();
     const authUser = await admin.auth().getUser(userId);
     const controls = await getUserControls(db, userId);
-    await db.collection('adminUserAccessLogs').add({
-      adminUid: String(req.user.uid || ''),
-      adminEmail: String(req.user.email || '').slice(0, 254),
-      targetUserId: userId,
+    await writeElaWamyAdminAuditLog(req, {
       action: 'view_account_details',
-      userAgent: String(req.headers['user-agent'] || '').slice(0, 250),
-      createdAt: admin.firestore.FieldValue.serverTimestamp()
+      targetType: 'user',
+      targetId: userId
     });
 
     const directCollections = [
@@ -3732,17 +3730,99 @@ async function getAdminManageableUser(req, userId) {
   return target;
 }
 
+async function writeElaWamyAdminAuditLog(req, {
+  action,
+  targetType,
+  targetId,
+  outcome = 'success',
+  details = {}
+} = {}) {
+  try {
+    const entry = buildElaWamyAdminAuditEntry({
+      actorUid: req.user?.uid,
+      action,
+      targetType,
+      targetId,
+      outcome,
+      details
+    });
+    await admin.firestore().collection('adminUserAccessLogs').add({
+      ...entry,
+      createdAt: admin.firestore.FieldValue.serverTimestamp()
+    });
+    return true;
+  } catch (error) {
+    // Audit storage must never turn a completed admin action into a false API failure.
+    console.warn('ELAWAMY ADMIN AUDIT WRITE FAILED:', String(error?.message || error).slice(0, 180));
+    return false;
+  }
+}
+
 async function logAdminUserManagementAction(req, userId, action, details = {}) {
-  await admin.firestore().collection('adminUserAccessLogs').add({
-    adminUid: String(req.user?.uid || ''),
-    adminEmail: String(req.user?.email || '').slice(0, 254),
-    targetUserId: String(userId || ''),
+  return writeElaWamyAdminAuditLog(req, {
     action,
-    details,
-    userAgent: String(req.headers['user-agent'] || '').slice(0, 250),
-    createdAt: admin.firestore.FieldValue.serverTimestamp()
+    targetType: 'user',
+    targetId: String(userId || ''),
+    details
   });
 }
+
+app.get('/api/admin/audit-logs', requireFirebaseUser, rateLimit({ name: 'admin-audit-logs', maxRequests: 30 }), async (req, res) => {
+  if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
+  const requestedLimit = Number.parseInt(String(req.query?.limit || '50'), 10);
+  const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(100, requestedLimit)) : 50;
+  const actionFilter = String(req.query?.action || '').trim();
+  const targetFilter = String(req.query?.targetId || '').trim();
+  if ((actionFilter && !/^[a-z][a-z0-9_]{2,63}$/.test(actionFilter)) ||
+      targetFilter.length > 256 || /[\\/\\u0000-\\u001f]/.test(targetFilter)) {
+    return res.status(400).json({ error: 'INVALID_AUDIT_FILTER' });
+  }
+  try {
+    const snapshot = await admin.firestore().collection('adminUserAccessLogs')
+      .orderBy('createdAt', 'desc')
+      .limit(100)
+      .get();
+    const logs = snapshot.docs.map(doc => {
+      const data = doc.data() || {};
+      const targetType = ['user', 'service', 'ai_team_task', 'platform'].includes(String(data.targetType || ''))
+        ? String(data.targetType)
+        : 'user';
+      const targetId = String(data.targetId || data.targetUserId || '').slice(0, 256);
+      const createdAt = data.createdAt?.toDate?.();
+      const action = /^[a-z][a-z0-9_]{2,63}$/.test(String(data.action || ''))
+        ? String(data.action)
+        : 'legacy_admin_event';
+      const actorUid = String(data.actorUid || data.adminUid || 'legacy-admin');
+      const outcome = ['success', 'failed'].includes(String(data.outcome || ''))
+        ? String(data.outcome)
+        : 'success';
+      return {
+        id: doc.id,
+        actorUid: actorUid.slice(0, 256),
+        action,
+        targetType,
+        targetId,
+        outcome,
+        details: buildElaWamyAdminAuditEntry({
+          actorUid,
+          action,
+          targetType,
+          targetId: targetId || 'legacy-unknown-target',
+          outcome,
+          details: data.details || {}
+        }).details,
+        createdAt: createdAt instanceof Date && Number.isFinite(createdAt.getTime()) ? createdAt.toISOString() : null
+      };
+    }).filter(log =>
+      (!actionFilter || log.action === actionFilter) &&
+      (!targetFilter || log.targetId === targetFilter)
+    ).slice(0, limit);
+    return res.json({ ok: true, logs, count: logs.length });
+  } catch (error) {
+    console.warn('ELAWAMY ADMIN AUDIT READ FAILED:', String(error?.message || error).slice(0, 180));
+    return res.status(503).json({ error: 'ADMIN_AUDIT_LOGS_UNAVAILABLE', message: 'تعذر تحميل سجل تدقيق الأدمن الآن.' });
+  }
+});
 
 app.post('/api/admin/users/status', requireFirebaseUser, rateLimit({ name: 'admin-user-status', maxRequests: 30 }), async (req, res) => {
   try {
@@ -3858,6 +3938,13 @@ app.post('/api/admin/services/feature', requireFirebaseUser, rateLimit({ name: '
       featured,
       featuredUntil: null,
       updatedAt: admin.firestore.FieldValue.serverTimestamp()
+    });
+
+    await writeElaWamyAdminAuditLog(req, {
+      action: featured ? 'service_featured' : 'service_unfeatured',
+      targetType: 'service',
+      targetId: serviceId,
+      details: { featured }
     });
 
     if (service.ownerId) {
@@ -6066,6 +6153,12 @@ app.post(
       }
 
       if (action === 'reject') {
+        await writeElaWamyAdminAuditLog(req, {
+          action: 'ai_task_rejected',
+          targetType: 'ai_team_task',
+          targetId: taskId,
+          details: { decision: 'reject', taskStatus: 'rejected' }
+        });
         await sendElaWamyAiTeamPush({
           title: 'تم رفض اقتراح فريق العوامي',
           body: 'تم تسجيل رفض المقترح. لم يتم إنشاء فرع أو Pull Request ولم يُنفّذ أي تعديل.',
@@ -6121,6 +6214,17 @@ app.post(
         implementationFinishedAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
       });
+      await writeElaWamyAdminAuditLog(req, {
+        action: action === 'retry' ? 'ai_task_retried' : 'ai_task_approved',
+        targetType: 'ai_team_task',
+        targetId: taskId,
+        details: {
+          decision: 'approve',
+          taskStatus: 'draft_pr_created',
+          pullRequestNumber: implementation.pullRequestNumber,
+          changedFileCount: Array.isArray(implementation.changedFiles) ? implementation.changedFiles.length : 0
+        }
+      });
       await sendElaWamyAiTeamPush({
         title: 'فريق العوامي جهّز نسخة التنفيذ',
         body: 'تم تجهيز Pull Request مسودة للمهمة #' + taskId + '. راجع الكود والخطة قبل الموافقة النهائية.',
@@ -6154,6 +6258,13 @@ app.post(
       } catch (saveError) {
         console.error('ELAWAMY AI TEAM FAILURE STATUS ERROR:', saveError?.message || saveError);
       }
+      await writeElaWamyAdminAuditLog(req, {
+        action: 'ai_task_implementation_failed',
+        targetType: 'ai_team_task',
+        targetId: taskId,
+        outcome: 'failed',
+        details: { taskStatus: 'implementation_failed', errorCode: 'AI_TEAM_PR_FAILED' }
+      });
       const githubStatus = Number(error?.status || 0);
       const githubDetails = String(error?.githubMessage || '').replace(/\s+/g, ' ').slice(0, 180);
       const anchorRepairFailed = String(error?.message || '').includes('AI_TEAM_EXACT_REPLACEMENT_ANCHOR_REPAIR_FAILED');
@@ -6758,6 +6869,16 @@ app.post(
         });
       }
 
+      await writeElaWamyAdminAuditLog(req, {
+        action: 'ai_task_final_approval_dispatched',
+        targetType: 'ai_team_task',
+        targetId: taskId,
+        details: {
+          taskStatus: 'publish_dispatched',
+          publishStatus: 'dispatched',
+          pullRequestNumber: pr.number
+        }
+      });
       return res.status(202).json({
         ok: true,
         taskId,
@@ -6768,6 +6889,13 @@ app.post(
       });
     } catch (error) {
       if (error?.message === 'AI_TEAM_FINAL_APPROVAL_RACE') return res.status(409).json({ error: error.message });
+      await writeElaWamyAdminAuditLog(req, {
+        action: 'ai_task_final_approval_failed',
+        targetType: 'ai_team_task',
+        targetId: taskId,
+        outcome: 'failed',
+        details: { errorCode: 'AI_TEAM_FINAL_APPROVAL_FAILED' }
+      });
       console.error('ELAWAMY AI TEAM FINAL APPROVAL ERROR:', error?.message || error);
       return res.status(502).json({
         error: 'AI_TEAM_FINAL_APPROVAL_FAILED',
