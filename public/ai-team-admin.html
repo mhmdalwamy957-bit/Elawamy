@@ -438,6 +438,13 @@
       <div id="teamAccountsList"></div>
       <div id="teamAccountDetails"></div>
     </section>
+    <section class="team-panel" id="teamAuditPanel">
+      <h2>سجل تدقيق الأدمن</h2>
+      <p class="team-muted">سجل زمني لعرض الحسابات وتغييرات الصلاحيات وقرارات فريق العوامي واعتمادات النشر وتمييز الخدمات. لا يعرض كلمات مرور أو رسائل خاصة أو مفاتيح أو تفاصيل مالية.</p>
+      <div class="team-row"><button id="teamAuditRefreshButton" class="team-button secondary" type="button">تحديث سجل التدقيق</button></div>
+      <div id="teamAuditStatus" class="team-status" role="status">جارٍ تحميل سجل التدقيق بعد التحقق من صلاحية الأدمن…</div>
+      <div id="teamAuditList" aria-live="polite"></div>
+    </section>
     <section class="team-panel">
       <h2>تقارير الفريق وقرارات الأدمن</h2>
       <p class="team-muted">مراقبة الإنتاج تعمل في GitHub Actions كل 15 دقيقة وتفتح تنبيهًا مسندًا للأدمن عند تعطل الواجهة أو الخادم. المراقبة لا تغيّر الكود ولا تصلح الإنتاج تلقائيًا؛ يمكنك إرسال مهمة إصلاح للفريق، ثم تبقى موافقة الأدمن مطلوبة قبل الدمج والنشر.</p>

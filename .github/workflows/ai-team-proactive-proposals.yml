@@ -33,8 +33,16 @@ concurrency:
 jobs:
   propose:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 12
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Generate one safe proposal that requires admin approval
         env:
           AI_TEAM_PUBLISH_HMAC_SECRET: ${{ secrets.AI_TEAM_PUBLISH_HMAC_SECRET }}
@@ -43,80 +51,4 @@ jobs:
           GITHUB_EVENT_ACTION: ${{ github.event.action }}
           PROPOSAL_SLOT_INPUT: ${{ inputs.slot }}
           PROPOSAL_SLOT_PAYLOAD: ${{ github.event.client_payload.slot }}
-        run: |
-          set -euo pipefail
-          node --input-type=module <<'NODE'
-          import { createHash, createHmac, randomUUID } from 'node:crypto';
-
-          const secret = process.env.AI_TEAM_PUBLISH_HMAC_SECRET || '';
-          if (Buffer.byteLength(secret, 'utf8') < 32) {
-            throw new Error('AI_TEAM_PUBLISH_HMAC_SECRET is missing or too short.');
-          }
-
-          const timestamp = String(Math.floor(Date.now() / 1000));
-          const nonce = randomUUID();
-          const scheduleSlots = new Map([
-            ['17 1 * * *', '0'],
-            ['17 3 * * *', '1'],
-            ['17 5 * * *', '2'],
-            ['17 7 * * *', '3'],
-            ['17 9 * * *', '4'],
-            ['17 11 * * *', '5'],
-            ['17 13 * * *', '6'],
-            ['17 15 * * *', '7'],
-            ['17 17 * * *', '8'],
-            ['17 19 * * *', '9']
-          ]);
-          const eventName = String(process.env.GITHUB_EVENT_NAME || '');
-          const repositoryDispatch = eventName === 'repository_dispatch';
-          const manual = eventName === 'workflow_dispatch' || repositoryDispatch;
-          if (repositoryDispatch && process.env.GITHUB_EVENT_ACTION !== 'elawamy-ai-team-manual-proposal') {
-            throw new Error('Unexpected repository dispatch action.');
-          }
-          const scheduledSlot = scheduleSlots.get(process.env.GITHUB_EVENT_SCHEDULE || '');
-          const manualSlot = repositoryDispatch
-            ? String(process.env.PROPOSAL_SLOT_PAYLOAD || '')
-            : String(process.env.PROPOSAL_SLOT_INPUT || '');
-          const slot = manual ? manualSlot : scheduledSlot;
-          if (manual && slot !== 'manual') throw new Error('Unexpected manual proposal slot.');
-          if (!manual && slot === undefined) throw new Error('Unexpected or missing scheduled slot.');
-          const body = {
-            source: 'github_actions',
-            requestedAt: timestamp,
-            slot,
-            ...(manual ? { manual: true } : {})
-          };
-          const bodyText = JSON.stringify(body);
-          const bodyHash = createHash('sha256').update(bodyText, 'utf8').digest('hex');
-          const canonical = [
-            'elawamy-ai-team-proposal-v1',
-            'POST',
-            '/api/ai/team/proposals/generate',
-            timestamp,
-            nonce,
-            bodyHash
-          ].join('\n');
-          const signature = createHmac('sha256', secret).update(canonical, 'utf8').digest('hex');
-
-          const response = await fetch('https://elawamy-file-server.vercel.app/api/ai/team/proposals/generate', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-elawamy-proposal-timestamp': timestamp,
-              'x-elawamy-proposal-nonce': nonce,
-              'x-elawamy-proposal-signature': signature
-            },
-            body: bodyText,
-            signal: AbortSignal.timeout(270_000)
-          });
-          const data = await response.json().catch(() => ({}));
-          if (!response.ok) {
-            throw new Error('Proactive proposal endpoint returned HTTP ' + response.status + ': ' + JSON.stringify(data).slice(0, 700));
-          }
-          console.log(JSON.stringify({
-            created: data.created === true,
-            skipped: data.skipped === true,
-            title: String(data.title || ''),
-            reason: String(data.reason || '')
-          }));
-          NODE
+        run: node scripts/run-ai-team-proactive-proposal.mjs
