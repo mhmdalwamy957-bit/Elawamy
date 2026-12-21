@@ -30,6 +30,7 @@ const fs = require('node:fs');
         disabledFeatures: [], reason: '', updatedBy: 'admin-user', updatedAt: Timestamp.now()
       });
       await setDoc(doc(db, 'aiTeamTasks/task-private'), { owner: 'alice' });
+      await setDoc(doc(db, 'adminUserAccessLogs/audit-private'), { action: 'ai_task_approved', actorUid: 'admin-user' });
       await setDoc(doc(db, 'aiTeamPushTokens/admin-device'), {
         uid: 'admin-user', token: 'test-token-not-a-real-credential', enabled: true
       });
@@ -57,6 +58,8 @@ const fs = require('node:fs');
 
     await assertFails(getDoc(doc(alice, 'aiTeamTasks/task-private')));
     await assertFails(getDoc(doc(admin, 'aiTeamTasks/task-private')));
+    await assertFails(getDoc(doc(admin, 'adminUserAccessLogs/audit-private')));
+    await assertFails(setDoc(doc(admin, 'adminUserAccessLogs/client-write'), { action: 'forged' }));
     await assertFails(setDoc(doc(admin, 'aiTeamTasks/client-write'), { unsafe: true }));
     await assertFails(getDoc(doc(admin, 'aiTeamPushTokens/admin-device')));
     await assertFails(setDoc(doc(admin, 'aiTeamPushTokens/client-write'), { token: 'forged' }));
