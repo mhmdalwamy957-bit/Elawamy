@@ -3774,7 +3774,7 @@ app.get('/api/admin/audit-logs', requireFirebaseUser, rateLimit({ name: 'admin-a
   const actionFilter = String(req.query?.action || '').trim();
   const targetFilter = String(req.query?.targetId || '').trim();
   if ((actionFilter && !/^[a-z][a-z0-9_]{2,63}$/.test(actionFilter)) ||
-      targetFilter.length > 256 || /[\\/\\u0000-\\u001f]/.test(targetFilter)) {
+      targetFilter.length > 256 || targetFilter.includes('/') || targetFilter.includes(String.fromCharCode(92)) || /[\\x00-\\x1f]/.test(targetFilter)) {
     return res.status(400).json({ error: 'INVALID_AUDIT_FILTER' });
   }
   try {
