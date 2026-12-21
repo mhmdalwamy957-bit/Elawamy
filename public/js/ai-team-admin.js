@@ -20,6 +20,9 @@ const userSearchButton = document.getElementById('teamUserSearchButton');
 const accountsStatus = document.getElementById('teamAccountsStatus');
 const accountsList = document.getElementById('teamAccountsList');
 const accountDetails = document.getElementById('teamAccountDetails');
+const teamAuditStatus = document.getElementById('teamAuditStatus');
+const teamAuditList = document.getElementById('teamAuditList');
+const teamAuditRefreshButton = document.getElementById('teamAuditRefreshButton');
 const tasksLastUpdated = document.getElementById('teamTasksLastUpdated');
 const proposalFrequencySelect = document.getElementById('teamProposalFrequency');
 const settingsSaveButton = document.getElementById('teamSettingsSave');
@@ -346,6 +349,99 @@ const USER_FEATURES = [
   ['follow', 'المتابعة'], ['serviceRequests', 'طلبات الخدمات'], ['notifications', 'الإشعارات'],
   ['profileEdit', 'تعديل الملف الشخصي'], ['verification', 'التوثيق']
 ];
+
+const TEAM_AUDIT_ACTION_LABELS = {
+  view_account_details: 'عرض تفاصيل حساب',
+  account_status_changed: 'تغيير حالة حساب',
+  account_feature_controls_updated: 'تعديل صلاحيات حساب',
+  service_featured: 'تمييز خدمة',
+  service_unfeatured: 'إلغاء تمييز خدمة',
+  ai_task_rejected: 'رفض اقتراح من الفريق',
+  ai_task_approved: 'الموافقة على مهمة وتجهيز مسودة',
+  ai_task_retried: 'إعادة محاولة تجهيز مسودة',
+  ai_task_implementation_failed: 'فشل تجهيز مسودة',
+  ai_task_final_approval_dispatched: 'اعتماد نهائي وإرسال طلب النشر',
+  ai_task_final_approval_failed: 'فشل الاعتماد النهائي'
+};
+
+function formatAuditTargetType(value) {
+  return ({
+    user: 'حساب مستخدم',
+    service: 'خدمة',
+    ai_team_task: 'مهمة فريق العوامي',
+    platform: 'المنصة'
+  })[String(value || '')] || 'عنصر';
+}
+
+function renderAdminAuditLogs(logs) {
+  if (!teamAuditList) return;
+  teamAuditList.replaceChildren();
+  const items = Array.isArray(logs) ? logs : [];
+  if (!items.length) {
+    const empty = document.createElement('p');
+    empty.className = 'team-muted';
+    empty.textContent = 'لا توجد أحداث تدقيق مسجلة في آخر السجلات.';
+    teamAuditList.appendChild(empty);
+    return;
+  }
+
+  for (const log of items) {
+    const card = document.createElement('article');
+    card.className = 'team-notification';
+    const title = document.createElement('strong');
+    title.textContent = TEAM_AUDIT_ACTION_LABELS[log.action] || 'إجراء إداري مسجل';
+    const meta = document.createElement('p');
+    meta.className = 'team-meta';
+    const actor = String(log.actorUid || '');
+    const target = String(log.targetId || '');
+    const parsedDate = Date.parse(String(log.createdAt || ''));
+    const dateLabel = Number.isFinite(parsedDate)
+      ? new Date(parsedDate).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo' })
+      : 'وقت غير متاح';
+    meta.textContent = [
+      formatAuditTargetType(log.targetType),
+      target ? 'المعرف: ' + target.slice(0, 18) : '',
+      actor ? 'المنفذ: ' + actor.slice(0, 12) : '',
+      dateLabel,
+      log.outcome === 'failed' ? 'النتيجة: فشل' : 'النتيجة: سُجلت'
+    ].filter(Boolean).join(' · ');
+
+    const details = log.details && typeof log.details === 'object' ? log.details : {};
+    const detailParts = [];
+    if (details.status) detailParts.push('الحالة: ' + details.status);
+    if (details.decision) detailParts.push('القرار: ' + details.decision);
+    if (details.featured !== undefined) detailParts.push(details.featured ? 'الخدمة مميزة' : 'الخدمة غير مميزة');
+    if (Number.isInteger(details.disabledFeatureCount)) detailParts.push('عدد الميزات المتوقفة: ' + details.disabledFeatureCount);
+    if (Number.isInteger(details.pullRequestNumber)) detailParts.push('PR #' + details.pullRequestNumber);
+    if (Number.isInteger(details.changedFileCount)) detailParts.push('ملفات متغيرة: ' + details.changedFileCount);
+    if (details.publishStatus) detailParts.push('النشر: ' + details.publishStatus);
+    if (details.errorCode) detailParts.push('رمز الخطأ: ' + details.errorCode);
+
+    card.append(title, meta);
+    if (detailParts.length) {
+      const summary = document.createElement('p');
+      summary.className = 'team-muted';
+      summary.textContent = detailParts.join(' · ');
+      card.appendChild(summary);
+    }
+    teamAuditList.appendChild(card);
+  }
+}
+
+async function loadAdminAuditLogs() {
+  if (!teamAuditStatus || !teamAuditList) return;
+  if (teamAuditRefreshButton) teamAuditRefreshButton.disabled = true;
+  teamAuditStatus.textContent = 'جارٍ تحميل آخر أحداث التدقيق…';
+  try {
+    const result = await apiRequest('/api/admin/audit-logs?limit=50');
+    renderAdminAuditLogs(result.logs);
+    teamAuditStatus.textContent = 'تم تحميل ' + Number(result.count || 0) + ' حدثًا من سجل التدقيق.';
+  } catch (error) {
+    teamAuditStatus.textContent = error.message || 'تعذر تحميل سجل التدقيق.';
+  } finally {
+    if (teamAuditRefreshButton) teamAuditRefreshButton.disabled = false;
+  }
+}
 
 async function apiRequest(path, options = {}) {
   if (!currentUser) throw new Error('سجّل الدخول بحساب الأدمن أولًا.');
@@ -921,6 +1017,7 @@ async function loadTasks({ silent = false } = {}) {
     const data = await apiRequest('/api/ai/team/tasks');
     trackTeamNotifications(data.tasks);
     renderTaskCards(data.tasks);
+    await loadAdminAuditLogs();
   } catch (error) {
     if (!tasksLoaded) tasksList.textContent = error.message || 'تعذر تحميل التقارير.';
     else if (tasksLastUpdated) tasksLastUpdated.textContent = 'تعذر التحديث: ' + (error.message || 'خطأ اتصال');
@@ -1119,6 +1216,7 @@ form.addEventListener('submit', async event => {
 });
 
 refreshButton.addEventListener('click', () => loadTasks());
+teamAuditRefreshButton?.addEventListener('click', () => loadAdminAuditLogs());
 proposalNowButton?.addEventListener('click', async () => {
   proposalNowButton.disabled = true;
   proposalNowStatus.textContent = 'جارٍ إرسال طلب مراجعة فورية للفريق…';
@@ -1346,6 +1444,7 @@ onAuthStateChanged(auth, async user => {
     await refreshTeamNotificationDiagnostics();
     trackTeamNotifications(initialTasks.tasks);
     renderTaskCards(initialTasks.tasks);
+    await loadAdminAuditLogs();
     await handlePendingNotificationDecision(initialTasks.tasks);
 
     // Reuse an existing system permission without showing a second prompt.
