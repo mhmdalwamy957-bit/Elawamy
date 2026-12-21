@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 (async () => {
   const {
@@ -65,7 +67,23 @@ const assert = require('node:assert/strict');
   assert.throws(() => buildElaWamyAdminAuditEntry({ actorUid: 'a', action: 'valid_action', targetType: 'user', targetId: 'u/../x' }), /ADMIN_AUDIT_TARGET_INVALID/);
   assert.throws(() => buildElaWamyAdminAuditEntry({ actorUid: 'a', action: 'valid_action', targetType: 'user', targetId: 'u', outcome: 'unknown' }), /ADMIN_AUDIT_OUTCOME_INVALID/);
 
-  console.log('Admin audit tests passed: action schema validation, target validation, outcome validation, and allowlisted detail redaction.');
+  const serverSource = fs.readFileSync(path.join(__dirname, '../server/server.js'), 'utf8');
+  const rulesSource = fs.readFileSync(path.join(__dirname, '../firestore.rules'), 'utf8');
+  const adminHtml = fs.readFileSync(path.join(__dirname, '../public/ai-team-admin.html'), 'utf8');
+  const adminUi = fs.readFileSync(path.join(__dirname, '../public/js/ai-team-admin.js'), 'utf8');
+
+  const auditRouteStart = serverSource.indexOf("app.get('/api/admin/audit-logs'");
+  assert.notEqual(auditRouteStart, -1, 'admin-only audit read route must exist');
+  const auditRoute = serverSource.slice(auditRouteStart, serverSource.indexOf("\\napp.", auditRouteStart + 10));
+  assert.match(auditRoute, /requireFirebaseUser/);
+  assert.match(auditRoute, /req\.user\.admin !== true/);
+  assert.match(auditRoute, /orderBy\('createdAt', 'desc'\)/);
+  assert.match(rulesSource, /match \/adminUserAccessLogs\/\{logId\}[\s\S]*?allow read, create, update, delete: if false;/);
+  assert.match(adminHtml, /id="teamAuditPanel"/);
+  assert.match(adminUi, /apiRequest\('\/api\/admin\/audit-logs\?limit=50'\)/);
+  assert.match(adminUi, /title\.textContent = TEAM_AUDIT_ACTION_LABELS/);
+
+  console.log('Admin audit tests passed: schema validation, allowlisted redaction, admin-only API, server-only Firestore rules, and safe dashboard rendering.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
