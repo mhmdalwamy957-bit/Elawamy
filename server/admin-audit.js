@@ -42,7 +42,7 @@ export function buildElaWamyAdminAuditEntry({
   if (!safeActorUid || safeActorUid.length > 256) throw new Error('ADMIN_AUDIT_ACTOR_INVALID');
   if (!ACTION_PATTERN.test(safeAction)) throw new Error('ADMIN_AUDIT_ACTION_INVALID');
   if (!TARGET_TYPES.has(safeTargetType)) throw new Error('ADMIN_AUDIT_TARGET_TYPE_INVALID');
-  if (!safeTargetId || safeTargetId.length > 256 || /[\\/\\u0000-\\u001f]/.test(safeTargetId)) {
+  if (!safeTargetId || safeTargetId.length > 256 || safeTargetId.includes('/') || safeTargetId.includes(String.fromCharCode(92)) || /[\\x00-\\x1f]/.test(safeTargetId)) {
     throw new Error('ADMIN_AUDIT_TARGET_INVALID');
   }
   if (!['success', 'failed'].includes(safeOutcome)) throw new Error('ADMIN_AUDIT_OUTCOME_INVALID');
