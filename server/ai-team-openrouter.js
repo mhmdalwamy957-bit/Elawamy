@@ -11,6 +11,27 @@ export function isElaWamyOpenRouterRetryableStatus(status) {
   return RETRYABLE_OPENROUTER_STATUSES.has(Number(status));
 }
 
+export function isElaWamyOpenRouterRetryableError(error) {
+  const status = Number(error?.status || 0);
+  if (status) return isElaWamyOpenRouterRetryableStatus(status);
+
+  const name = String(error?.name || '');
+  const code = String(error?.code || error?.cause?.code || '');
+  const transientNetworkCodes = new Set([
+    'ECONNRESET',
+    'ECONNREFUSED',
+    'ETIMEDOUT',
+    'EAI_AGAIN',
+    'ENETUNREACH',
+    'EHOSTUNREACH',
+    'UND_ERR_CONNECT_TIMEOUT',
+    'UND_ERR_SOCKET'
+  ]);
+  if (['AbortError', 'TimeoutError'].includes(name)) return true;
+  if (name === 'TypeError' || transientNetworkCodes.has(code)) return true;
+  return /OpenRouter reviewer returned an empty response/i.test(String(error?.message || ''));
+}
+
 export function getElaWamyOpenRouterRetryDelayMs({ attempt = 1, retryAfter = '' } = {}) {
   const raw = String(retryAfter || '').trim();
   let requestedMs = 0;

@@ -155,6 +155,16 @@
       placeholder="مثال: بعد شراء الخدمة أرسل الملفات المطلوبة بصيغة واضحة..."
     ></textarea>
 
+    <section class="box" aria-label="المسودات والاتصال">
+      <p class="muted">يتم حفظ مسودة تلقائيًا على هذا الجهاز فقط عند الكتابة، وتظل متاحة لمدة 7 أيام حتى لو انقطع الإنترنت. المسودة لا تُرفع للسيرفر إلا عند ضغط «نشر الخدمة» مع وجود اتصال. لا تحفظ أسرارًا أو بيانات عملاء في المسودة؛ أي شخص لديه وصول لهذا المتصفح قد يرى بياناتها المحلية.</p>
+      <p id="serviceDraftStatus" class="muted" role="status">لا توجد مسودة محفوظة على هذا الجهاز.</p>
+      <div class="form-grid">
+        <button id="restoreServiceDraft" class="btn" type="button" hidden>استعادة آخر مسودة</button>
+        <button id="clearServiceDraft" class="btn" type="button" hidden>حذف المسودة المحفوظة</button>
+      </div>
+      <p id="serviceConnectionStatus" class="muted" role="status">جارٍ فحص الاتصال…</p>
+    </section>
+
     <button
       id="save"
       class="btn"
@@ -163,7 +173,7 @@
       نشر الخدمة
     </button>
 
-    <p id="message"></p>
+    <p id="message" role="status" aria-live="polite"></p>
 
   </div>
 </main>
