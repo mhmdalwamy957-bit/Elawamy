@@ -23,6 +23,9 @@ const accountDetails = document.getElementById('teamAccountDetails');
 const teamAuditStatus = document.getElementById('teamAuditStatus');
 const teamAuditList = document.getElementById('teamAuditList');
 const teamAuditRefreshButton = document.getElementById('teamAuditRefreshButton');
+const teamHealthStatus = document.getElementById('teamHealthStatus');
+const teamHealthGrid = document.getElementById('teamHealthGrid');
+const teamHealthRefreshButton = document.getElementById('teamHealthRefreshButton');
 const tasksLastUpdated = document.getElementById('teamTasksLastUpdated');
 const proposalFrequencySelect = document.getElementById('teamProposalFrequency');
 const settingsSaveButton = document.getElementById('teamSettingsSave');
@@ -440,6 +443,73 @@ async function loadAdminAuditLogs() {
     teamAuditStatus.textContent = error.message || 'تعذر تحميل سجل التدقيق.';
   } finally {
     if (teamAuditRefreshButton) teamAuditRefreshButton.disabled = false;
+  }
+}
+
+const TEAM_HEALTH_SERVICES = [
+  { key: 'backend', label: 'خادم Vercel', ok: 'يعمل' },
+  { key: 'firestore', label: 'قاعدة Firestore', ok: 'متصلة' },
+  { key: 'supabaseStorage', label: 'تخزين الملفات', ok: 'متصل' },
+  { key: 'gemini', label: 'إعداد Gemini', ok: 'الإعداد موجود', missing: 'غير مضبوط' },
+  { key: 'openRouter', label: 'إعداد OpenRouter', ok: 'الإعداد موجود', missing: 'غير مضبوط' },
+  { key: 'webPush', label: 'إشعارات الهاتف', ok: 'الإعداد موجود', default: 'يستخدم إعداد المشروع الافتراضي' }
+];
+
+function renderTeamHealth(report) {
+  if (!teamHealthGrid || !teamHealthStatus) return;
+  teamHealthGrid.replaceChildren();
+  for (const item of TEAM_HEALTH_SERVICES) {
+    const service = report.services?.[item.key] || {};
+    const status = String(service.status || 'unknown');
+    const card = document.createElement('article');
+    card.className = 'team-health-card';
+    card.dataset.healthStatus = status;
+    const label = document.createElement('span');
+    label.textContent = item.label;
+    const value = document.createElement('strong');
+    value.textContent = status === 'ok' || status === 'configured'
+      ? item.ok
+      : status === 'missing'
+        ? (item.missing || 'غير متاح')
+        : status === 'default'
+          ? (item.default || 'الإعداد الافتراضي')
+          : 'يحتاج فحصًا';
+    const details = document.createElement('small');
+    details.textContent = Number.isFinite(Number(service.latencyMs))
+      ? 'زمن الفحص: ' + Math.max(0, Number(service.latencyMs)) + ' مللي ثانية'
+      : item.key === 'gemini' || item.key === 'openRouter'
+        ? 'حالة إعداد المفتاح فقط، وليست اختبارًا لاتصال المزود.'
+        : item.key === 'webPush'
+          ? 'حالة الإعداد المحلي فقط.'
+          : status === 'error'
+            ? 'تعذر الوصول إلى الخدمة في هذا الفحص.'
+            : 'تم فحص الخدمة.';
+    card.append(label, value, details);
+    teamHealthGrid.appendChild(card);
+  }
+  const statusLabels = {
+    healthy: 'الخدمات الأساسية تعمل وإعدادات الذكاء الاصطناعي موجودة.',
+    attention: 'الخدمات الأساسية تستجيب، لكن يوجد إعداد ذكاء اصطناعي ناقص.',
+    degraded: 'يوجد تعذر في الوصول إلى خدمة أساسية.'
+  };
+  const checkedAt = Date.parse(report.checkedAt || '');
+  const checkedLabel = Number.isFinite(checkedAt)
+    ? new Date(checkedAt).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo' })
+    : 'وقت الفحص غير متاح';
+  teamHealthStatus.textContent = (statusLabels[report.overallStatus] || 'تم استلام تقرير الصحة.') + ' آخر فحص: ' + checkedLabel;
+}
+
+async function loadTeamHealth() {
+  if (!teamHealthStatus || !teamHealthGrid) return;
+  if (teamHealthRefreshButton) teamHealthRefreshButton.disabled = true;
+  teamHealthStatus.textContent = 'جارٍ فحص الخدمات الأساسية…';
+  try {
+    const report = await apiRequest('/api/ai/team/health');
+    renderTeamHealth(report);
+  } catch (error) {
+    teamHealthStatus.textContent = error.message || 'تعذر تحميل حالة الخدمات. جرّب الفحص مرة أخرى.';
+  } finally {
+    if (teamHealthRefreshButton) teamHealthRefreshButton.disabled = false;
   }
 }
 
@@ -1018,6 +1088,7 @@ async function loadTasks({ silent = false } = {}) {
     trackTeamNotifications(data.tasks);
     renderTaskCards(data.tasks);
     await loadAdminAuditLogs();
+    await loadTeamHealth();
   } catch (error) {
     if (!tasksLoaded) tasksList.textContent = error.message || 'تعذر تحميل التقارير.';
     else if (tasksLastUpdated) tasksLastUpdated.textContent = 'تعذر التحديث: ' + (error.message || 'خطأ اتصال');
@@ -1217,6 +1288,7 @@ form.addEventListener('submit', async event => {
 
 refreshButton.addEventListener('click', () => loadTasks());
 teamAuditRefreshButton?.addEventListener('click', () => loadAdminAuditLogs());
+teamHealthRefreshButton?.addEventListener('click', () => loadTeamHealth());
 proposalNowButton?.addEventListener('click', async () => {
   proposalNowButton.disabled = true;
   proposalNowStatus.textContent = 'جارٍ إرسال طلب مراجعة فورية للفريق…';
