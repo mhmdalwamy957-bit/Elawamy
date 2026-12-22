@@ -250,7 +250,7 @@ const assert = require('node:assert/strict');
   const serverSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../server/server.js'), 'utf8');
   assert.match(serverSource, /isElaWamyAiProviderRetryableStatus\(providerResponse\.status\)/);
   assert.match(serverSource, /batchStart \+= 4/);
-  assert.match(serverSource, /isElaWamyOpenRouterRetryableError\\(error\\)/);
+  assert.match(serverSource, /isElaWamyOpenRouterRetryableError\(error\)/);
   assert.match(serverSource, /await discoverElaWamyOpenRouterFreeZdrModels/);
   assert.match(serverSource, /process\.env\.OPENROUTER_REVIEW_MODEL \|\| 'openrouter\/free'/);
   assert.match(serverSource, /data_collection:\s*'deny'/);
