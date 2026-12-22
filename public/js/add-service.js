@@ -196,9 +196,9 @@ requireUser(user => {
       String(fields.imageUrl || '').trim() ||
       String(fields.tags || '').trim() ||
       String(fields.instructions || '').trim() ||
-      (draft?.requirements || []).some(item => String(item.question || '').trim()) ||
-      (draft?.extras || []).some(item => String(item.title || '').trim() || String(item.description || '').trim()) ||
-      (draft?.faq || []).some(item => String(item.question || '').trim() || String(item.answer || '').trim())
+      (Array.isArray(draft?.requirements) ? draft.requirements : []).some(item => String(item.question || '').trim()) ||
+      (Array.isArray(draft?.extras) ? draft.extras : []).some(item => String(item.title || '').trim() || String(item.description || '').trim()) ||
+      (Array.isArray(draft?.faq) ? draft.faq : []).some(item => String(item.question || '').trim() || String(item.answer || '').trim())
     );
   }
 
@@ -212,9 +212,13 @@ requireUser(user => {
     const payload = readServiceDraftForm();
     if (!serviceDraftHasContent(payload)) {
       // Do not erase an older saved draft just because the current page is still blank.
-      const saved = loadElaWamyServiceDraft({ uid: draftUid });
-      updateDraftControls(Boolean(saved));
-      if (!saved) draftStatus.textContent = 'لا توجد مسودة محفوظة على هذا الجهاز.';
+      try {
+        const saved = loadElaWamyServiceDraft({ uid: draftUid });
+        updateDraftControls(Boolean(saved));
+        if (!saved) draftStatus.textContent = 'لا توجد مسودة محفوظة على هذا الجهاز.';
+      } catch {
+        draftStatus.textContent = 'التخزين المحلي غير متاح في هذا المتصفح.';
+      }
       return false;
     }
     try {
@@ -280,7 +284,12 @@ requireUser(user => {
       : 'أنت غير متصل بالإنترنت. تقدر تكمل الكتابة؛ المسودة محفوظة على الجهاز، لكن النشر يحتاج اتصالًا.';
   }
 
-  const savedDraft = loadElaWamyServiceDraft({ uid: draftUid });
+  let savedDraft = null;
+  try {
+    savedDraft = loadElaWamyServiceDraft({ uid: draftUid });
+  } catch {
+    draftStatus.textContent = 'التخزين المحلي غير متاح في هذا المتصفح.';
+  }
   if (savedDraft) {
     updateDraftControls(true);
     const savedAt = new Date(savedDraft.savedAt).toLocaleString('ar-EG', {
@@ -292,24 +301,32 @@ requireUser(user => {
   }
 
   restoreDraftButton.addEventListener('click', () => {
-    const draft = loadElaWamyServiceDraft({ uid: draftUid });
-    if (!draft) {
-      updateDraftControls(false);
-      draftStatus.textContent = 'المسودة غير موجودة أو انتهت صلاحيتها.';
-      return;
+    try {
+      const draft = loadElaWamyServiceDraft({ uid: draftUid });
+      if (!draft) {
+        updateDraftControls(false);
+        draftStatus.textContent = 'المسودة غير موجودة أو انتهت صلاحيتها.';
+        return;
+      }
+      if (serviceDraftHasContent(readServiceDraftForm()) &&
+          !window.confirm('استعادة المسودة هتستبدل البيانات المكتوبة حاليًا. تكمل؟')) return;
+      restoreServiceDraft(draft.payload);
+    } catch {
+      draftStatus.textContent = 'تعذر قراءة المسودة من التخزين المحلي.';
     }
-    if (serviceDraftHasContent(readServiceDraftForm()) &&
-        !window.confirm('استعادة المسودة هتستبدل البيانات المكتوبة حاليًا. تكمل؟')) return;
-    restoreServiceDraft(draft.payload);
   });
 
   clearDraftButton.addEventListener('click', () => {
     if (!window.confirm('تحذف النسخة المحفوظة على هذا الجهاز؟')) return;
     if (draftSaveTimer) clearTimeout(draftSaveTimer);
     draftSaveTimer = null;
-    clearElaWamyServiceDraft({ uid: draftUid });
-    updateDraftControls(false);
-    draftStatus.textContent = 'تم حذف المسودة المحفوظة من هذا الجهاز.';
+    try {
+      clearElaWamyServiceDraft({ uid: draftUid });
+      updateDraftControls(false);
+      draftStatus.textContent = 'تم حذف المسودة المحفوظة من هذا الجهاز.';
+    } catch {
+      draftStatus.textContent = 'تعذر حذف المسودة من التخزين المحلي.';
+    }
   });
 
   const draftContainer = document.querySelector('main');
@@ -512,9 +529,14 @@ requireUser(user => {
 
       if (draftSaveTimer) clearTimeout(draftSaveTimer);
       draftSaveTimer = null;
-      clearElaWamyServiceDraft({ uid: draftUid });
-      updateDraftControls(false);
-      draftStatus.textContent = 'تم نشر الخدمة وحذف المسودة المحلية من هذا الجهاز.';
+      try {
+        clearElaWamyServiceDraft({ uid: draftUid });
+        updateDraftControls(false);
+        draftStatus.textContent = 'تم نشر الخدمة وحذف المسودة المحلية من هذا الجهاز.';
+      } catch {
+        draftStatus.textContent = 'تم نشر الخدمة، لكن تعذر حذف النسخة المحلية تلقائيًا. احذفها يدويًا من هنا.';
+        updateDraftControls(true);
+      }
 
       message.textContent =
         '✅ تم إرسال الخدمة للمراجعة بنجاح';
@@ -533,9 +555,8 @@ requireUser(user => {
       saveServiceDraftNow();
 
       message.textContent =
-        '❌ تعذر نشر الخدمة: '
-        (error?.message ||
-          'حدث خطأ غير معروف');
+        '❌ تعذر نشر الخدمة: ' +
+        (error?.message || 'حدث خطأ غير معروف');
     }
   };
 });
