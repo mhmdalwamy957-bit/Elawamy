@@ -55,6 +55,9 @@ jobs:
       - name: Test barber system
         run: npm run test:barber
 
+      - name: Test AI Team growth metrics
+        run: npm run test:growth-metrics
+
       - name: Check server syntax
         run: |
           node --check server/server.js
