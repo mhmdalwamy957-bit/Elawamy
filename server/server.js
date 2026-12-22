@@ -26,6 +26,7 @@ import {
   buildElaWamyOpenRouterModelFallbacks,
   discoverElaWamyOpenRouterFreeZdrModels,
   isElaWamyOpenRouterRetryableStatus,
+  isElaWamyOpenRouterRetryableError,
   getElaWamyOpenRouterRetryDelayMs,
   isElaWamyAiProviderRetryableStatus,
   getElaWamyAiProviderRetryDelayMs,
@@ -4385,9 +4386,7 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900, reasoni
       }
       return text.slice(0, 18_000);
     } catch (error) {
-      const timedOut = error?.name === 'AbortError' || error?.name === 'TimeoutError';
-      const transientEmpty = /OpenRouter reviewer returned an empty response/i.test(String(error?.message || ''));
-      const retryable = isElaWamyOpenRouterRetryableStatus(error?.status) || timedOut || transientEmpty;
+      const retryable = isElaWamyOpenRouterRetryableError(error);
       if (!retryable || attempt >= maxAttempts) throw error;
       lastError = error;
     } finally {
