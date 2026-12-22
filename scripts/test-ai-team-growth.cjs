@@ -16,28 +16,30 @@ const path = require('node:path');
     ['orders|status|completed', 73]
   ]);
 
+  function makeQuery(name, filters = []) {
+    return {
+      where(field, operator, value) {
+        return makeQuery(name, [...filters, { field, operator, value }]);
+      },
+      count() {
+        const stableFilters = filters.slice();
+        calls.push({ name, filters: stableFilters });
+        return {
+          get: async () => {
+            const item = stableFilters[0];
+            const key = [name, item.field, item.value?.millis ? '>=' : item.value].join('|');
+            const count = values.get(key);
+            assert.notEqual(count, undefined, 'Unexpected aggregate query: ' + key);
+            return { data: () => ({ count }) };
+          }
+        };
+      }
+    };
+  }
+
   const db = {
     collection(name) {
-      return {
-        filters: [],
-        where(field, operator, value) {
-          this.filters.push({ field, operator, value });
-          return this;
-        },
-        count() {
-          const filters = this.filters.slice();
-          calls.push({ name, filters });
-          return {
-            get: async () => {
-              const item = filters[0];
-              const key = [name, item.field, item.value?.millis ? '>=' : item.value].join('|');
-              const count = values.get(key);
-              assert.notEqual(count, undefined, 'Unexpected aggregate query: ' + key);
-              return { data: () => ({ count }) };
-            }
-          };
-        }
-      };
+      return makeQuery(name);
     }
   };
 
