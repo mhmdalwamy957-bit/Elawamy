@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { buildElaWamyAdminAuditEntry } from './admin-audit.js';
+import { getElaWamyAiTeamGrowthMetrics } from './ai-team-growth.js';
 import dotenv from "dotenv";
 dotenv.config({ path: process.env.HOME + "/elawamy-secrets/.env" });
 import express from 'express';
@@ -5053,6 +5054,25 @@ app.post(
     serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
     sendNotification: payload => sendElaWamyAiTeamPush(payload)
   })
+);
+
+app.get(
+  '/api/ai/team/growth',
+  requireFirebaseUser,
+  rateLimit({ name: 'ai-team-growth-metrics', maxRequests: 10, windowMs: 60_000 }),
+  async (req, res) => {
+    if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
+    try {
+      const report = await getElaWamyAiTeamGrowthMetrics({
+        db: admin.firestore(),
+        timestampFromMillis: admin.firestore.Timestamp.fromMillis
+      });
+      return res.json({ ok: true, ...report });
+    } catch (error) {
+      console.error('ELAWAMY AI TEAM GROWTH METRICS ERROR:', error?.message || error);
+      return res.status(503).json({ error: 'AI_TEAM_GROWTH_METRICS_UNAVAILABLE' });
+    }
+  }
 );
 
 // Admin-only AI team. Repository content is read through the server-side GitHub token.
