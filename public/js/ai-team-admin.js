@@ -44,6 +44,50 @@ if (teamTaskSortSelect && ![...teamTaskSortSelect.options].some(option => option
   teamTaskSortSelect.appendChild(waitingOption);
 }
 let allTeamTasks = [];
+
+const teamAiInsightsButton = document.getElementById('teamAiInsightsButton');
+const teamAiInsightsResult = document.getElementById('teamAiInsightsResult');
+
+if (teamAiInsightsButton && teamAiInsightsResult) {
+  teamAiInsightsButton.addEventListener('click', () => {
+    teamAiInsightsButton.disabled = true;
+    teamAiInsightsResult.classList.remove('team-hidden');
+    teamAiInsightsResult.textContent = 'جاري تحليل مهام واقتراحات فريق الذكاء الاصطناعي...';
+    window.setTimeout(() => {
+      try {
+        const total = allTeamTasks.length;
+        const pending = allTeamTasks.filter(t => t.status === 'pending_review').length;
+        const approved = allTeamTasks.filter(t => t.status === 'approved').length;
+        const deployed = allTeamTasks.filter(t => /^publish_|deployed/i.test(t.status)).length;
+        const proposals = allTeamTasks.filter(t => t.source === 'scheduled_proposal').length;
+        
+        const healthScore = total > 0 ? Math.min(100, Math.round(((approved + deployed * 1.5) / total) * 100)) : 100;
+        
+        let report = `📊 تقرير التحليل الذكي لفريق العوامي AI\n`;
+        report += `• إجمالي المهام والاقتراحات المسجلة: ${total}\n`;
+        report += `• اقتراحات قيد المراجعة والانتظار: ${pending}\n`;
+        report += `• مهام معتمدة تنتظر النشر: ${approved}\n`;
+        report += `• مهام تم نشرها بنجاح: ${deployed}\n`;
+        report += `• الاقتراحات المجدولة: ${proposals}\n`;
+        report += `• مؤشر كفاءة وجاهزية الفريق: ${healthScore}%\n\n`;
+        
+        if (pending > 3) {
+          report += `💡 تنبيه: لديك ${pending} اقتراحاً ينتظر مراجعتك. يُنصح بمراجعتها والضغط على "أيوه، نفّذ" أو "لا، ارفض".\n`;
+        } else if (total === 0) {
+          report += `💡 ملاحظة: لا توجد مهام حالياً. يمكنك استخدام زر "شغّل اقتراحًا جديدًا الآن" لبدء توليد مقترحات جديدة.\n`;
+        } else {
+          report += `✨ الحالة مستقرة والعمليات تسير بسلاسة.\n`;
+        }
+        
+        teamAiInsightsResult.textContent = report;
+      } catch (err) {
+        teamAiInsightsResult.textContent = 'تعذر توليد التحليل الذكي: ' + (err?.message || err);
+      } finally {
+        teamAiInsightsButton.disabled = false;
+      }
+    }, 400);
+  });
+}
 const notificationPreferenceInputs = {
   proposals: document.getElementById('teamNotifyProposals'),
   taskUpdates: document.getElementById('teamNotifyTaskUpdates'),
