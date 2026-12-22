@@ -54,6 +54,7 @@ requireUser(user => {
 
     row.querySelector('.remove-row').onclick = () => {
       row.remove();
+      scheduleServiceDraftSave();
     };
 
     requirementsList.appendChild(row);
@@ -105,6 +106,7 @@ requireUser(user => {
 
     row.querySelector('.remove-row').onclick = () => {
       row.remove();
+      scheduleServiceDraftSave();
     };
 
     extrasList.appendChild(row);
@@ -136,6 +138,7 @@ requireUser(user => {
 
     row.querySelector('.remove-row').onclick = () => {
       row.remove();
+      scheduleServiceDraftSave();
     };
 
     faqList.appendChild(row);
