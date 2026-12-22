@@ -23,6 +23,9 @@ const accountDetails = document.getElementById('teamAccountDetails');
 const teamAuditStatus = document.getElementById('teamAuditStatus');
 const teamAuditList = document.getElementById('teamAuditList');
 const teamAuditRefreshButton = document.getElementById('teamAuditRefreshButton');
+const teamGrowthStatus = document.getElementById('teamGrowthStatus');
+const teamGrowthGrid = document.getElementById('teamGrowthGrid');
+const teamGrowthRefresh = document.getElementById('teamGrowthRefresh');
 const tasksLastUpdated = document.getElementById('teamTasksLastUpdated');
 const proposalFrequencySelect = document.getElementById('teamProposalFrequency');
 const settingsSaveButton = document.getElementById('teamSettingsSave');
@@ -440,6 +443,54 @@ async function loadAdminAuditLogs() {
     teamAuditStatus.textContent = error.message || 'تعذر تحميل سجل التدقيق.';
   } finally {
     if (teamAuditRefreshButton) teamAuditRefreshButton.disabled = false;
+  }
+}
+
+const TEAM_GROWTH_METRICS = [
+  { key: 'approvedServices', label: 'الخدمات المعتمدة', note: 'المعروضة للبيع حاليًا' },
+  { key: 'pendingServices', label: 'خدمات تنتظر المراجعة', note: 'تحتاج قرار الإدارة' },
+  { key: 'newServicesLast7Days', label: 'خدمات جديدة', note: 'خلال آخر 7 أيام' },
+  { key: 'ordersLast7Days', label: 'طلبات جديدة', note: 'خلال آخر 7 أيام' },
+  { key: 'completedOrders', label: 'طلبات مكتملة', note: 'الإجمالي المسجل' }
+];
+
+function renderTeamGrowth(report) {
+  if (!teamGrowthGrid || !teamGrowthStatus) return;
+  teamGrowthGrid.replaceChildren();
+  for (const metric of TEAM_GROWTH_METRICS) {
+    const card = document.createElement('article');
+    card.className = 'team-growth-card';
+    const label = document.createElement('span');
+    label.textContent = metric.label;
+    const value = document.createElement('strong');
+    const rawCount = Number(report.metrics?.[metric.key]);
+    value.textContent = Number.isSafeInteger(rawCount) && rawCount >= 0
+      ? rawCount.toLocaleString('ar-EG')
+      : '—';
+    const note = document.createElement('small');
+    note.textContent = metric.note;
+    card.append(label, value, note);
+    teamGrowthGrid.appendChild(card);
+  }
+  const checkedAt = Date.parse(report.checkedAt || '');
+  const timestamp = Number.isFinite(checkedAt)
+    ? new Date(checkedAt).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo' })
+    : 'وقت الفحص غير متاح';
+  teamGrowthStatus.textContent = 'تم تحديث المؤشرات. آخر فحص: ' + timestamp +
+    '. الأرقام مجمعة ولا تتضمن مشاهدات أو بيانات زوار.';
+}
+
+async function loadTeamGrowthMetrics() {
+  if (!teamGrowthGrid || !teamGrowthStatus) return;
+  if (teamGrowthRefresh) teamGrowthRefresh.disabled = true;
+  teamGrowthStatus.textContent = 'جارٍ تحميل الأرقام المجمعة من قاعدة البيانات…';
+  try {
+    const report = await apiRequest('/api/ai/team/growth');
+    renderTeamGrowth(report);
+  } catch (error) {
+    teamGrowthStatus.textContent = error.message || 'تعذر تحميل مؤشرات النمو.';
+  } finally {
+    if (teamGrowthRefresh) teamGrowthRefresh.disabled = false;
   }
 }
 
@@ -1018,6 +1069,7 @@ async function loadTasks({ silent = false } = {}) {
     trackTeamNotifications(data.tasks);
     renderTaskCards(data.tasks);
     await loadAdminAuditLogs();
+    await loadTeamGrowthMetrics();
   } catch (error) {
     if (!tasksLoaded) tasksList.textContent = error.message || 'تعذر تحميل التقارير.';
     else if (tasksLastUpdated) tasksLastUpdated.textContent = 'تعذر التحديث: ' + (error.message || 'خطأ اتصال');
@@ -1217,6 +1269,7 @@ form.addEventListener('submit', async event => {
 
 refreshButton.addEventListener('click', () => loadTasks());
 teamAuditRefreshButton?.addEventListener('click', () => loadAdminAuditLogs());
+teamGrowthRefresh?.addEventListener('click', () => loadTeamGrowthMetrics());
 proposalNowButton?.addEventListener('click', async () => {
   proposalNowButton.disabled = true;
   proposalNowStatus.textContent = 'جارٍ إرسال طلب مراجعة فورية للفريق…';
