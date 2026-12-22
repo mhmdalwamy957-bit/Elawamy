@@ -364,7 +364,8 @@
       .team-quick-view{flex:0 0 auto}
     }
 
-  </style>
+      .team-health-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin:12px 0}.team-health-card{display:grid;gap:6px;min-width:0;padding:12px;border:1px solid #dce5ee;border-radius:11px;background:#f8fafc}.team-health-card span{font-size:12px;color:#637487}.team-health-card strong{font-size:17px;overflow-wrap:anywhere}.team-health-card small{font-size:12px;color:#637487;overflow-wrap:anywhere}.team-health-card[data-health-status="ok"],.team-health-card[data-health-status="configured"]{border-color:#cfe4d8}.team-health-card[data-health-status="error"],.team-health-card[data-health-status="missing"]{border-color:#e6c5c9;background:#fff8f8}@media(max-width:600px){.team-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.team-health-card{padding:10px}.team-health-card strong{font-size:15px}}
+</style>
 </head>
 <body>
   <header class="site-header"><div class="header-inner"><a class="logo" href="/">ElaWamy</a><nav><a href="/">الرئيسية</a><a href="/services.html">عمل الموقع والخدمات</a><a href="/ai">مساعد العوامي</a><a href="/creator.html">من عمل الموقع</a></nav></div></header>
@@ -385,6 +386,17 @@
         <div class="team-role"><strong>الأمان والخصوصية</strong><br><span>تحليل التهديدات • الأسرار • التحقق • الخصوصية • منع الإساءة • أمان الاعتماديات • أمان الجلسات • CORS وCSRF • سجلات التدقيق • حدود الصلاحيات</span></div>
         <div class="team-role"><strong>الجودة والاختبارات</strong><br><span>استراتيجية الاختبار • الوحدات • التكامل • E2E • الانحدار • التحليل الساكن • الحالات الحدية • بيانات الاختبار • اختبار الوصول • معايير القبول</span></div>
         <div class="team-role"><strong>التشغيل والإصدار</strong><br><span>Vercel • Firebase Hosting • CI/CD • المراقبة • التراجع • التحقق من النشر • التنبيهات • إدارة الحوادث • تحديث الكاش • التوافر</span></div>
+      </div>
+    </section>
+    <section class="team-panel" id="teamHealthPanel">
+      <h2>صحة المنصة الآن</h2>
+      <p class="team-muted">فحص قراءة فقط للخادم وFirestore وتخزين الملفات وإعداد مزودي الذكاء الاصطناعي. لا يعرض مفاتيح أو بيانات عملاء، ولا يحاول إصلاح أي خدمة تلقائيًا.</p>
+      <div class="team-row">
+        <button id="teamHealthRefreshButton" class="team-button secondary" type="button">فحص الحالة الآن</button>
+        <div id="teamHealthStatus" class="team-status" role="status">سيظهر تقرير الصحة بعد التحقق من صلاحية الأدمن.</div>
+      </div>
+      <div id="teamHealthGrid" class="team-health-grid" aria-live="polite">
+        <p class="team-muted">لم يتم تشغيل الفحص بعد.</p>
       </div>
     </section>
     <section class="team-panel">
