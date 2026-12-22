@@ -1,5 +1,7 @@
 import crypto from 'crypto';
 import { buildElaWamyAdminAuditEntry } from './admin-audit.js';
+import { getElaWamyAiTeamHealth } from './ai-team-health.js';
+import { getElaWamyAiTeamGrowthMetrics } from './ai-team-growth.js';
 import dotenv from "dotenv";
 dotenv.config({ path: process.env.HOME + "/elawamy-secrets/.env" });
 import express from 'express';
@@ -25,7 +27,7 @@ import {
 import {
   buildElaWamyOpenRouterModelFallbacks,
   discoverElaWamyOpenRouterFreeZdrModels,
-  isElaWamyOpenRouterRetryableStatus,
+  isElaWamyOpenRouterRetryableError,
   getElaWamyOpenRouterRetryDelayMs,
   isElaWamyAiProviderRetryableStatus,
   getElaWamyAiProviderRetryDelayMs,
@@ -4385,9 +4387,7 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900, reasoni
       }
       return text.slice(0, 18_000);
     } catch (error) {
-      const timedOut = error?.name === 'AbortError' || error?.name === 'TimeoutError';
-      const transientEmpty = /OpenRouter reviewer returned an empty response/i.test(String(error?.message || ''));
-      const retryable = isElaWamyOpenRouterRetryableStatus(error?.status) || timedOut || transientEmpty;
+      const retryable = isElaWamyOpenRouterRetryableError(error);
       if (!retryable || attempt >= maxAttempts) throw error;
       lastError = error;
     } finally {
@@ -5053,6 +5053,46 @@ app.post(
     serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
     sendNotification: payload => sendElaWamyAiTeamPush(payload)
   })
+);
+
+app.get(
+  '/api/ai/team/health',
+  requireFirebaseUser,
+  async (req, res) => {
+    if (req.user.admin !== true) {
+      return res.status(403).json({ error: 'Admin access required' });
+    }
+    try {
+      const health = await getElaWamyAiTeamHealth({
+        firestore: admin.firestore(),
+        supabase,
+        env: process.env
+      });
+      return res.json({ ok: true, ...health });
+    } catch (error) {
+      console.error('ELAWAMY AI TEAM HEALTH ERROR:', error?.message || error);
+      return res.status(503).json({ error: 'AI_TEAM_HEALTH_UNAVAILABLE' });
+    }
+  }
+);
+
+app.get(
+  '/api/ai/team/growth',
+  requireFirebaseUser,
+  rateLimit({ name: 'ai-team-growth-metrics', maxRequests: 10, windowMs: 60_000 }),
+  async (req, res) => {
+    if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
+    try {
+      const report = await getElaWamyAiTeamGrowthMetrics({
+        db: admin.firestore(),
+        timestampFromMillis: admin.firestore.Timestamp.fromMillis
+      });
+      return res.json({ ok: true, ...report });
+    } catch (error) {
+      console.error('ELAWAMY AI TEAM GROWTH METRICS ERROR:', error?.message || error);
+      return res.status(503).json({ error: 'AI_TEAM_GROWTH_METRICS_UNAVAILABLE' });
+    }
+  }
 );
 
 // Admin-only AI team. Repository content is read through the server-side GitHub token.
