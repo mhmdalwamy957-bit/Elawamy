@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
     selectElaWamyOpenRouterFreeZdrModels,
     discoverElaWamyOpenRouterFreeZdrModels,
     isElaWamyOpenRouterRetryableStatus,
+    isElaWamyOpenRouterRetryableError,
     getElaWamyOpenRouterRetryDelayMs,
     isElaWamyAiProviderRetryableStatus,
     getElaWamyAiProviderRetryDelayMs,
@@ -19,6 +20,13 @@ const assert = require('node:assert/strict');
   assert.equal(isElaWamyOpenRouterRetryableStatus(503), true);
   assert.equal(isElaWamyOpenRouterRetryableStatus(401), false);
   assert.equal(isElaWamyOpenRouterRetryableStatus(402), false);
+  assert.equal(isElaWamyOpenRouterRetryableError(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } })), true);
+  assert.equal(isElaWamyOpenRouterRetryableError(Object.assign(new TypeError('network timeout'), { code: 'ETIMEDOUT' })), true);
+  assert.equal(isElaWamyOpenRouterRetryableError(Object.assign(new Error('provider timeout'), { name: 'TimeoutError' })), true);
+  assert.equal(isElaWamyOpenRouterRetryableError(Object.assign(new Error('rate limit'), { status: 429 })), true);
+  assert.equal(isElaWamyOpenRouterRetryableError(Object.assign(new Error('invalid API key'), { status: 401 })), false);
+  assert.equal(isElaWamyOpenRouterRetryableError(Object.assign(new Error('invalid request'), { status: 400, name: 'TypeError' })), false);
+
   assert.equal(getElaWamyOpenRouterRetryDelayMs({ attempt: 1 }), 1800);
   assert.equal(getElaWamyOpenRouterRetryDelayMs({ attempt: 2 }), 4500);
   assert.equal(getElaWamyOpenRouterRetryDelayMs({ attempt: 1, retryAfter: '3' }), 3000);
@@ -242,6 +250,7 @@ const assert = require('node:assert/strict');
   const serverSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../server/server.js'), 'utf8');
   assert.match(serverSource, /isElaWamyAiProviderRetryableStatus\(providerResponse\.status\)/);
   assert.match(serverSource, /batchStart \+= 4/);
+  assert.match(serverSource, /isElaWamyOpenRouterRetryableError\\(error\\)/);
   assert.match(serverSource, /await discoverElaWamyOpenRouterFreeZdrModels/);
   assert.match(serverSource, /process\.env\.OPENROUTER_REVIEW_MODEL \|\| 'openrouter\/free'/);
   assert.match(serverSource, /data_collection:\s*'deny'/);
