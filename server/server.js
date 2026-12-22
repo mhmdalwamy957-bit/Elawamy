@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { buildElaWamyAdminAuditEntry } from './admin-audit.js';
+import { getElaWamyAiTeamHealth } from './ai-team-health.js';
 import dotenv from "dotenv";
 dotenv.config({ path: process.env.HOME + "/elawamy-secrets/.env" });
 import express from 'express';
@@ -5053,6 +5054,27 @@ app.post(
     serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
     sendNotification: payload => sendElaWamyAiTeamPush(payload)
   })
+);
+
+app.get(
+  '/api/ai/team/health',
+  requireFirebaseUser,
+  async (req, res) => {
+    if (req.user.admin !== true) {
+      return res.status(403).json({ error: 'Admin access required' });
+    }
+    try {
+      const health = await getElaWamyAiTeamHealth({
+        firestore: admin.firestore(),
+        supabase,
+        env: process.env
+      });
+      return res.json({ ok: true, ...health });
+    } catch (error) {
+      console.error('ELAWAMY AI TEAM HEALTH ERROR:', error?.message || error);
+      return res.status(503).json({ error: 'AI_TEAM_HEALTH_UNAVAILABLE' });
+    }
+  }
 );
 
 // Admin-only AI team. Repository content is read through the server-side GitHub token.
