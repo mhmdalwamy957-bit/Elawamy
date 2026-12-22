@@ -55,6 +55,9 @@ jobs:
       - name: Test barber system
         run: npm run test:barber
 
+      - name: Test offline service drafts
+        run: npm run test:offline-drafts
+
       - name: Check server syntax
         run: |
           node --check server/server.js
