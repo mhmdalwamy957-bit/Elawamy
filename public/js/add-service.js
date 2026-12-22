@@ -1,9 +1,25 @@
 import { createService } from './firestore-services.js';
 import { requireUser } from './guard.js';
+import {
+  saveElaWamyServiceDraft,
+  loadElaWamyServiceDraft,
+  clearElaWamyServiceDraft
+} from './service-draft.js';
 
-requireUser(() => {
+let initializedDraftUserId = '';
+
+requireUser(user => {
+  if (initializedDraftUserId === user.uid) return;
+  initializedDraftUserId = user.uid;
   const saveBtn = document.getElementById('save');
   const message = document.getElementById('message');
+  const draftStatus = document.getElementById('serviceDraftStatus');
+  const connectionStatus = document.getElementById('serviceConnectionStatus');
+  const restoreDraftButton = document.getElementById('restoreServiceDraft');
+  const clearDraftButton = document.getElementById('clearServiceDraft');
+  let draftSaveTimer = null;
+  const draftUid = String(user.uid || '');
+
 
   const requirementsList =
     document.getElementById('requirementsList');
@@ -38,9 +54,11 @@ requireUser(() => {
 
     row.querySelector('.remove-row').onclick = () => {
       row.remove();
+      scheduleServiceDraftSave();
     };
 
     requirementsList.appendChild(row);
+    return row;
   }
 
   function addExtraRow() {
@@ -88,9 +106,11 @@ requireUser(() => {
 
     row.querySelector('.remove-row').onclick = () => {
       row.remove();
+      scheduleServiceDraftSave();
     };
 
     extrasList.appendChild(row);
+    return row;
   }
 
   function addFaqRow() {
@@ -118,9 +138,11 @@ requireUser(() => {
 
     row.querySelector('.remove-row').onclick = () => {
       row.remove();
+      scheduleServiceDraftSave();
     };
 
     faqList.appendChild(row);
+    return row;
   }
 
   document.getElementById('addRequirement').onclick =
@@ -131,6 +153,194 @@ requireUser(() => {
 
   document.getElementById('addFaq').onclick =
     addFaqRow;
+
+  function readServiceDraftForm() {
+    return {
+      fields: {
+        name: document.getElementById('name').value,
+        description: document.getElementById('description').value,
+        category: document.getElementById('category').value,
+        price: document.getElementById('price').value,
+        deliveryDays: document.getElementById('deliveryDays').value,
+        imageUrl: document.getElementById('imageUrl').value,
+        tags: document.getElementById('tags').value,
+        instructions: document.getElementById('instructions').value
+      },
+      requirements: [...requirementsList.querySelectorAll('.requirement-question')].map(input => ({
+        question: input.value,
+        required: input.parentElement.querySelector('.requirement-required')?.value !== 'false'
+      })),
+      extras: [...extrasList.querySelectorAll('.extra-title')].map(input => {
+        const row = input.closest('.box');
+        return {
+          title: input.value,
+          description: row?.querySelector('.extra-description')?.value || '',
+          price: row?.querySelector('.extra-price')?.value || '',
+          deliveryDays: row?.querySelector('.extra-delivery')?.value || ''
+        };
+      }),
+      faq: [...faqList.querySelectorAll('.faq-question')].map(input => {
+        const row = input.closest('.box');
+        return {
+          question: input.value,
+          answer: row?.querySelector('.faq-answer')?.value || ''
+        };
+      })
+    };
+  }
+
+  function serviceDraftHasContent(draft) {
+    const fields = draft?.fields || {};
+    return Boolean(
+      String(fields.name || '').trim() ||
+      String(fields.description || '').trim() ||
+      String(fields.category || '').trim() ||
+      String(fields.price || '').trim() ||
+      String(fields.imageUrl || '').trim() ||
+      String(fields.tags || '').trim() ||
+      String(fields.instructions || '').trim() ||
+      (Array.isArray(draft?.requirements) ? draft.requirements : []).some(item => String(item.question || '').trim()) ||
+      (Array.isArray(draft?.extras) ? draft.extras : []).some(item => String(item.title || '').trim() || String(item.description || '').trim()) ||
+      (Array.isArray(draft?.faq) ? draft.faq : []).some(item => String(item.question || '').trim() || String(item.answer || '').trim())
+    );
+  }
+
+  function updateDraftControls(hasDraft) {
+    restoreDraftButton.hidden = !hasDraft;
+    clearDraftButton.hidden = !hasDraft;
+  }
+
+  function saveServiceDraftNow() {
+    if (!draftUid) return false;
+    const payload = readServiceDraftForm();
+    if (!serviceDraftHasContent(payload)) {
+      // Do not erase an older saved draft just because the current page is still blank.
+      try {
+        const saved = loadElaWamyServiceDraft({ uid: draftUid });
+        updateDraftControls(Boolean(saved));
+        if (!saved) draftStatus.textContent = 'لا توجد مسودة محفوظة على هذا الجهاز.';
+      } catch {
+        draftStatus.textContent = 'التخزين المحلي غير متاح في هذا المتصفح.';
+      }
+      return false;
+    }
+    try {
+      const saved = saveElaWamyServiceDraft({ uid: draftUid, payload });
+      updateDraftControls(true);
+      const savedAt = new Date(saved.savedAt).toLocaleTimeString('ar-EG', {
+        hour: '2-digit', minute: '2-digit'
+      });
+      draftStatus.textContent = 'تم حفظ المسودة على هذا الجهاز الساعة ' + savedAt + '. ستنتهي صلاحيتها بعد 7 أيام.';
+      return true;
+    } catch (error) {
+      draftStatus.textContent = error?.message === 'SERVICE_DRAFT_TOO_LARGE'
+        ? 'المسودة كبيرة جدًا للحفظ المحلي. قلّل عدد التفاصيل أو احذف بعض النصوص.'
+        : 'تعذر حفظ المسودة على هذا الجهاز. تأكد من مساحة المتصفح.';
+      return false;
+    }
+  }
+
+  function scheduleServiceDraftSave() {
+    if (draftSaveTimer) clearTimeout(draftSaveTimer);
+    draftSaveTimer = setTimeout(() => {
+      draftSaveTimer = null;
+      saveServiceDraftNow();
+    }, 500);
+  }
+
+  function restoreServiceDraft(payload) {
+    const fields = payload?.fields || {};
+    const fieldIds = ['name', 'description', 'category', 'price', 'deliveryDays', 'imageUrl', 'tags', 'instructions'];
+    for (const id of fieldIds) {
+      const element = document.getElementById(id);
+      if (element) element.value = String(fields[id] ?? '');
+    }
+
+    requirementsList.replaceChildren();
+    extrasList.replaceChildren();
+    faqList.replaceChildren();
+
+    for (const item of Array.isArray(payload.requirements) ? payload.requirements.slice(0, 20) : []) {
+      const row = addRequirementRow();
+      row.querySelector('.requirement-question').value = String(item.question || '');
+      row.querySelector('.requirement-required').value = item.required === false ? 'false' : 'true';
+    }
+    for (const item of Array.isArray(payload.extras) ? payload.extras.slice(0, 10) : []) {
+      const row = addExtraRow();
+      row.querySelector('.extra-title').value = String(item.title || '');
+      row.querySelector('.extra-description').value = String(item.description || '');
+      row.querySelector('.extra-price').value = String(item.price || '');
+      row.querySelector('.extra-delivery').value = String(item.deliveryDays || '');
+    }
+    for (const item of Array.isArray(payload.faq) ? payload.faq.slice(0, 20) : []) {
+      const row = addFaqRow();
+      row.querySelector('.faq-question').value = String(item.question || '');
+      row.querySelector('.faq-answer').value = String(item.answer || '');
+    }
+    saveServiceDraftNow();
+    message.textContent = 'تمت استعادة المسودة. راجع البيانات قبل نشر الخدمة.';
+  }
+
+  function refreshConnectionStatus() {
+    connectionStatus.textContent = navigator.onLine
+      ? 'الاتصال ظاهر إنه متاح. لازم ينجح اتصال Firebase قبل نشر الخدمة.'
+      : 'أنت غير متصل بالإنترنت. تقدر تكمل الكتابة؛ المسودة محفوظة على الجهاز، لكن النشر يحتاج اتصالًا.';
+  }
+
+  let savedDraft = null;
+  try {
+    savedDraft = loadElaWamyServiceDraft({ uid: draftUid });
+  } catch {
+    draftStatus.textContent = 'التخزين المحلي غير متاح في هذا المتصفح.';
+  }
+  if (savedDraft) {
+    updateDraftControls(true);
+    const savedAt = new Date(savedDraft.savedAt).toLocaleString('ar-EG', {
+      timeZone: 'Africa/Cairo', dateStyle: 'short', timeStyle: 'short'
+    });
+    draftStatus.textContent = 'فيه مسودة محفوظة من ' + savedAt + ' على هذا الجهاز.';
+  } else {
+    updateDraftControls(false);
+  }
+
+  restoreDraftButton.addEventListener('click', () => {
+    try {
+      const draft = loadElaWamyServiceDraft({ uid: draftUid });
+      if (!draft) {
+        updateDraftControls(false);
+        draftStatus.textContent = 'المسودة غير موجودة أو انتهت صلاحيتها.';
+        return;
+      }
+      if (serviceDraftHasContent(readServiceDraftForm()) &&
+          !window.confirm('استعادة المسودة هتستبدل البيانات المكتوبة حاليًا. تكمل؟')) return;
+      restoreServiceDraft(draft.payload);
+    } catch {
+      draftStatus.textContent = 'تعذر قراءة المسودة من التخزين المحلي.';
+    }
+  });
+
+  clearDraftButton.addEventListener('click', () => {
+    if (!window.confirm('تحذف النسخة المحفوظة على هذا الجهاز؟')) return;
+    if (draftSaveTimer) clearTimeout(draftSaveTimer);
+    draftSaveTimer = null;
+    try {
+      clearElaWamyServiceDraft({ uid: draftUid });
+      updateDraftControls(false);
+      draftStatus.textContent = 'تم حذف المسودة المحفوظة من هذا الجهاز.';
+    } catch {
+      draftStatus.textContent = 'تعذر حذف المسودة من التخزين المحلي.';
+    }
+  });
+
+  const draftContainer = document.querySelector('main');
+  draftContainer?.addEventListener('input', scheduleServiceDraftSave);
+  draftContainer?.addEventListener('change', scheduleServiceDraftSave);
+  refreshConnectionStatus();
+  window.addEventListener('online', refreshConnectionStatus);
+  window.addEventListener('offline', () => {
+    refreshConnectionStatus();
+    saveServiceDraftNow();
+  });
 
   saveBtn.onclick = async () => {
     const name =
@@ -290,6 +500,12 @@ requireUser(() => {
       }
     }
 
+    if (!navigator.onLine) {
+      saveServiceDraftNow();
+      message.textContent = 'مفيش اتصال بالإنترنت حاليًا. احتفظنا بمسودتك على هذا الجهاز، وانشرها لما الاتصال يرجع.';
+      return;
+    }
+
     saveBtn.disabled = true;
     message.textContent =
       'جاري إرسال الخدمة للمراجعة...';
@@ -314,6 +530,17 @@ requireUser(() => {
         serviceId
       );
 
+      if (draftSaveTimer) clearTimeout(draftSaveTimer);
+      draftSaveTimer = null;
+      try {
+        clearElaWamyServiceDraft({ uid: draftUid });
+        updateDraftControls(false);
+        draftStatus.textContent = 'تم نشر الخدمة وحذف المسودة المحلية من هذا الجهاز.';
+      } catch {
+        draftStatus.textContent = 'تم نشر الخدمة، لكن تعذر حذف النسخة المحلية تلقائيًا. احذفها يدويًا من هنا.';
+        updateDraftControls(true);
+      }
+
       message.textContent =
         '✅ تم إرسال الخدمة للمراجعة بنجاح';
 
@@ -328,11 +555,11 @@ requireUser(() => {
       );
 
       saveBtn.disabled = false;
+      saveServiceDraftNow();
 
       message.textContent =
         '❌ تعذر نشر الخدمة: ' +
-        (error?.message ||
-          'حدث خطأ غير معروف');
+        (error?.message || 'حدث خطأ غير معروف');
     }
   };
 });
