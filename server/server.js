@@ -25,7 +25,6 @@ import {
 import {
   buildElaWamyOpenRouterModelFallbacks,
   discoverElaWamyOpenRouterFreeZdrModels,
-  isElaWamyOpenRouterRetryableStatus,
   isElaWamyOpenRouterRetryableError,
   getElaWamyOpenRouterRetryDelayMs,
   isElaWamyAiProviderRetryableStatus,
