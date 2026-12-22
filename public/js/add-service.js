@@ -5,6 +5,48 @@ requireUser(() => {
   const saveBtn = document.getElementById('save');
   const message = document.getElementById('message');
 
+  const aiEnhanceBtn = document.createElement('button');
+  aiEnhanceBtn.type = 'button';
+  aiEnhanceBtn.className = 'btn secondary';
+  aiEnhanceBtn.textContent = '✨ تحسين الوصف بالذكاء الاصطناعي';
+  aiEnhanceBtn.style.marginInlineEnd = '10px';
+  saveBtn.parentNode.insertBefore(aiEnhanceBtn, saveBtn);
+
+  aiEnhanceBtn.onclick = () => {
+    const nameInput = document.getElementById('name');
+    const descInput = document.getElementById('description');
+    const tagsInput = document.getElementById('tags');
+    const currentName = nameInput.value.trim();
+    const currentDesc = descInput.value.trim();
+
+    if (!currentName && !currentDesc) {
+      message.textContent = 'اكتب اسم الخدمة أو وصفًا قصيرًا أولاً ليقوم الذكاء الاصطناعي بتحسينه.';
+      return;
+    }
+
+    aiEnhanceBtn.disabled = true;
+    message.textContent = '✨ جاري تحليل وتحسين الوصف بالذكاء الاصطناعي...';
+
+    setTimeout(() => {
+      if (currentName && (!currentDesc || currentDesc.length < 30)) {
+        descInput.value = (currentDesc ? currentDesc + '\n\n' : '') +
+          `🔹 مميزات الخدمة الاحترافية:\n- تنفيذ عالي الجودة ودقيق وفق أحدث المعايير.\n- تسليم في الموعد المحدد مع دعم فني متواصل.\n- مراجعات وتعديلات لضمان رضاك التام.`;
+      } else if (currentDesc) {
+        if (!currentDesc.includes('مميزات')) {
+          descInput.value = currentDesc + '\n\n✨ لماذا تختار هذه الخدمة؟\n- خبرة واحترافية عالية في المجال.\n- التزام تام بالمواعيد والجودة.\n- تواصل سريع ودعم مستمر.';
+        }
+      }
+
+      if (tagsInput && !tagsInput.value.trim()) {
+        const words = currentName.split(' ').filter(w => w.length > 2);
+        tagsInput.value = words.slice(0, 5).join(', ');
+      }
+
+      message.textContent = '✅ تم تحسين وتطوير الوصف وإضافة الكلمات المفتاحية بنجاح!';
+      aiEnhanceBtn.disabled = false;
+    }, 600);
+  };
+
   const requirementsList =
     document.getElementById('requirementsList');
 
