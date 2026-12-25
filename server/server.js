@@ -3236,7 +3236,7 @@ app.post('/api/admin/points/withdrawals/process', requireFirebaseUser, rateLimit
   }
 });
 
-app.post('/api/points/withdrawals/request', requireFirebaseUser, requireUserPermission('wallet'), rateLimit({ name: 'points-withdrawal-request', maxRequests: 3, windowMs: 300000 }), async (req, res) => {
+app.post('/api/points/withdrawals/request', requireFirebaseUser, requireUserPermission('wallet'), requireUserPermission('withdraw'), rateLimit({ name: 'points-withdrawal-request', maxRequests: 3, windowMs: 300000 }), async (req, res) => {
   try {
     const result = await requestPointsWithdrawal({
       db: admin.firestore(), uid: req.user.uid,
