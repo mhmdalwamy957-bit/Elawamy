@@ -39,6 +39,14 @@ const fs = require('node:fs');
       await setDoc(doc(db, 'aiTeamAdminSettings/admin-user'), { notifications: { proposals: true } });
       await setDoc(doc(db, 'barberBookings/booking-private'), { owner: 'alice' });
       await setDoc(doc(db, 'services/public-approved'), { ownerId: 'seller-1', status: 'approved' });
+      await setDoc(doc(db, 'pointWallets/alice'), { availablePoints: 100, withdrawablePoints: 20 });
+      await setDoc(doc(db, 'pointTransactions/tx-alice'), { userId: 'alice', amountPoints: 5, type: 'signup_reward' });
+      await setDoc(doc(db, 'pointTopUps/topup-alice'), { userId: 'alice', amountPoints: 100, status: 'pending' });
+      await setDoc(doc(db, 'pointWithdrawals/withdrawal-alice'), { userId: 'alice', amountPoints: 200, status: 'pending' });
+      await setDoc(doc(db, 'verificationRequests/alice'), {
+        userId: 'alice', fullName: 'Alice Test', country: 'EG', phone: '01000000000',
+        note: '', status: 'pending', feePoints: 30, createdAt: Timestamp.now(), updatedAt: Timestamp.now()
+      });
     });
 
     await assertSucceeds(getDoc(doc(alice, 'privateUserDetails/alice')));
@@ -73,8 +81,40 @@ const fs = require('node:fs');
     await assertFails(getDoc(doc(admin, 'barberBookings/booking-private')));
     await assertFails(setDoc(doc(admin, 'barberBookings/client-write'), { unsafe: true }));
 
+
+    // Points wallets are readable only by their owner/admin and writable only by trusted server code.
+    await assertSucceeds(getDoc(doc(alice, 'pointWallets/alice')));
+    await assertSucceeds(getDoc(doc(admin, 'pointWallets/alice')));
+    await assertFails(getDoc(doc(bob, 'pointWallets/alice')));
+    await assertFails(setDoc(doc(alice, 'pointWallets/alice'), { availablePoints: 999999 }));
+    await assertFails(updateDoc(doc(alice, 'pointWallets/alice'), { availablePoints: 999999 }));
+    await assertFails(setDoc(doc(admin, 'pointWallets/alice'), { availablePoints: 999999 }));
+
+    await assertSucceeds(getDoc(doc(alice, 'pointTransactions/tx-alice')));
+    await assertFails(getDoc(doc(bob, 'pointTransactions/tx-alice')));
+    await assertFails(setDoc(doc(alice, 'pointTransactions/forged'), { userId: 'alice', amountPoints: 100000 }));
+    await assertFails(setDoc(doc(admin, 'pointTransactions/forged'), { userId: 'alice', amountPoints: 100000 }));
+
+    await assertSucceeds(getDoc(doc(alice, 'pointTopUps/topup-alice')));
+    await assertFails(getDoc(doc(bob, 'pointTopUps/topup-alice')));
+    await assertFails(updateDoc(doc(alice, 'pointTopUps/topup-alice'), { status: 'approved' }));
+    await assertFails(updateDoc(doc(admin, 'pointTopUps/topup-alice'), { status: 'approved' }));
+
+    await assertSucceeds(getDoc(doc(alice, 'pointWithdrawals/withdrawal-alice')));
+    await assertFails(getDoc(doc(bob, 'pointWithdrawals/withdrawal-alice')));
+    await assertFails(updateDoc(doc(alice, 'pointWithdrawals/withdrawal-alice'), { status: 'paid' }));
+    await assertFails(updateDoc(doc(admin, 'pointWithdrawals/withdrawal-alice'), { status: 'paid' }));
+
+    await assertSucceeds(getDoc(doc(alice, 'verificationRequests/alice')));
+    await assertFails(getDoc(doc(bob, 'verificationRequests/alice')));
+    await assertFails(setDoc(doc(alice, 'verificationRequests/alice'), { status: 'pending' }));
+    await assertFails(setDoc(doc(admin, 'verificationRequests/forged'), { status: 'approved' }));
+    await assertSucceeds(updateDoc(doc(admin, 'verificationRequests/alice'), {
+      status: 'approved', reviewedBy: 'admin-user', reviewNote: 'verified', updatedAt: Timestamp.now()
+    }));
+
     await assertSucceeds(getDoc(doc(anonymous, 'services/public-approved')));
-    console.log('Firestore Emulator tests passed: private user isolation, admin-only controls, server-only AI/barber records, and approved public service reads.');
+    console.log('Firestore Emulator tests passed: private user isolation, admin-only controls, immutable monetary points wallets/ledger/topups/withdrawals, server-only verification charges, and approved public service reads.');
   } finally {
     await env.cleanup();
   }
