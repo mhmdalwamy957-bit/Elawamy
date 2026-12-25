@@ -445,12 +445,15 @@ function rateLimit({ name, maxRequests, windowMs = 60_000 }) {
 function rateLimitPointsSignupByIp({ maxRequests = 10, windowMs = 24 * 60 * 60 * 1000 } = {}) {
   return async (req, res, next) => {
     try {
-      const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-      const ip = forwarded || String(req.ip || req.socket?.remoteAddress || 'unknown');
+      const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
       const secret = String(process.env.POINTS_ABUSE_SALT || process.env.CRON_SECRET || process.env.FIREBASE_SERVICE_ACCOUNT || '');
       if (!secret || ip === 'unknown') {
         return res.status(503).json({ error: 'مكافأة التسجيل متوقفة مؤقتًا حتى تكتمل إعدادات الحماية.' });
       }
+      // Don't consume the daily network allowance on returning accounts or unverified emails.
+      const claimSnap = await admin.firestore().collection('pointBonusClaims').doc('signup_' + req.user.uid).get();
+      if (claimSnap.exists || req.user?.email_verified !== true) return next();
+
       const key = crypto.createHmac('sha256', secret).update(ip).digest('hex');
       const ref = admin.firestore().collection('_rateLimits').doc('points-signup-ip__' + key);
       const nowMs = Date.now();
