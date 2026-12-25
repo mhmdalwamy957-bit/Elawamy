@@ -1,4 +1,5 @@
 import { auth, db, doc, getDoc, collection, getDocs, query, where, setDoc, deleteDoc, serverTimestamp, onAuthStateChanged } from './firebase.js';
+import { getSellerExperienceLabel, isSellerAdminVerified, getSellerRatingSummary } from './seller-trust.js';
 
 const page = document.getElementById('sellerPage');
 const params = new URLSearchParams(location.search);
@@ -13,15 +14,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({
 }[c]));
 
 const money = value => Number(value || 0).toLocaleString('ar-EG');
-const levelText = completedOrders => {
-  const raw = Number(completedOrders ?? 0);
-  const count = Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 0;
-  if (count >= 100) return 'بائع محترف';
-  if (count >= 40) return 'بائع مميز';
-  if (count >= 15) return 'بائع موثوق';
-  if (count >= 5) return 'بائع نشط';
-  return 'بائع جديد';
-};
+
 
 if (!uid) {
   page.innerHTML = '<p>لم يتم تحديد البائع.</p>';
@@ -33,6 +26,7 @@ if (!uid) {
       page.innerHTML = '<p>ملف البائع غير موجود.</p>';
     } else {
       const user = userSnap.data();
+      const sellerRating = getSellerRatingSummary(user);
 
       const servicesSnap = await getDocs(
         query(
@@ -73,11 +67,11 @@ if (!uid) {
           <div class="seller-stats">
             <div><strong>${services.length}</strong><span>خدمة</span></div>
             <div><strong>${money(user.completedOrders || 0)}</strong><span>طلبًا مكتملًا</span></div>
-            <div><strong>${Number(user.rating || 0).toFixed(1)} ★</strong><span>التقييم</span></div>
+            <div><strong>${sellerRating.rating.toFixed(1)} ★</strong><span>متوسط التقييم · ${money(sellerRating.count)} تقييم</span></div>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin:14px 0">
-            <span class="badge">${esc(levelText(user.completedOrders))}</span>
-            ${user.verified ? '<span class="badge">✓ حساب موثق</span>' : ''}
+            <span class="badge">${esc(getSellerExperienceLabel(user.completedOrders))}</span>
+            ${isSellerAdminVerified(user) ? '<span class="badge">✓ موثق من إدارة العوامي</span>' : ''}
           </div>
 
           <div class="seller-bio">

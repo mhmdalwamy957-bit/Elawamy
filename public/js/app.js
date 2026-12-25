@@ -6,6 +6,7 @@ import {
 
 import { watchServices, loadMoreServices } from './firestore-services.js';
 import { loadFavoriteIds, isFavorite, toggleFavorite } from './favorites.js';
+import { matchesSearchIntent } from './search-intent.js';
 
 const grid = document.getElementById('servicesGrid');
 const search = document.getElementById('search');
@@ -521,7 +522,7 @@ function render() {
       ${(Array.isArray(service.tags) ? service.tags.join(' ') : service.tags || '')}
     `.toLowerCase();
 
-    const matchesSearch = !q || text.includes(q);
+    const matchesSearch = !q || matchesSearchIntent(q, text);
     const matchesCategory = !selectedCategory || service.category === selectedCategory;
 
     const price = Number(service.price || 0);

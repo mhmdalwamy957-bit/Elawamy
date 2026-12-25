@@ -261,7 +261,7 @@ function row(o, sellerView = false, files = []) {
   ` : '';
 
   return `
-    <article class="order">
+    <article class="order" data-order-status="${esc(o.status || 'pending')}" data-payment-status="${esc(o.paymentStatus || 'pending')}" data-direct-payment-status="${esc(o.directPaymentStatus || '')}">
       <div>
         <b>${esc(o.serviceName)}</b>
         <p>${Number(o.price || 0).toLocaleString('ar-EG')} ج.م</p>
