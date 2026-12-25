@@ -47,7 +47,7 @@ function walletDefaults(data = {}) {
   };
 }
 
-function withdrawablePointsToConsume(wallet, amount) {
+export function withdrawablePointsToConsume(wallet, amount) {
   const nonWithdrawableAvailable = Math.max(0, wallet.availablePoints - wallet.withdrawablePoints);
   return Math.max(0, amount - nonWithdrawableAvailable);
 }

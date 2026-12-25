@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 
 (async () => {
-  const { toWholePoints, splitPointsCommission } = await import('../server/points-wallet.js');
+  const { toWholePoints, splitPointsCommission, withdrawablePointsToConsume } = await import('../server/points-wallet.js');
 
   assert.equal(toWholePoints(50), 50);
   assert.equal(toWholePoints('100'), 100);
@@ -12,6 +12,12 @@ const assert = require('node:assert/strict');
   assert.deepEqual(splitPointsCommission(50), { totalPoints: 50, platformFee: 5, sellerNetPoints: 45 });
   assert.throws(() => splitPointsCommission(15), error => error.message === 'POINTS_COMMISSION_REQUIRES_WHOLE_POINT_PERCENT');
   assert.throws(() => splitPointsCommission(0), error => error.message === 'INVALID_POINTS_AMOUNT');
+
+  // Purchased and promotional points are spent first; sale earnings remain withdrawable.
+  assert.equal(withdrawablePointsToConsume({ availablePoints: 200, withdrawablePoints: 50 }, 40), 0);
+  assert.equal(withdrawablePointsToConsume({ availablePoints: 200, withdrawablePoints: 50 }, 100), 0);
+  assert.equal(withdrawablePointsToConsume({ availablePoints: 200, withdrawablePoints: 50 }, 170), 20);
+  assert.equal(withdrawablePointsToConsume({ availablePoints: 200, withdrawablePoints: 200 }, 75), 75);
 
   console.log('Points wallet integer, exact 10% commission, and no-fraction tests passed.');
 })().catch(error => {
