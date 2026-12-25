@@ -1,13 +1,20 @@
-import assert from 'node:assert/strict';
-import { toWholePoints, splitPointsCommission } from '../server/points-wallet.js';
+const assert = require('node:assert/strict');
 
-assert.equal(toWholePoints(50), 50);
-assert.equal(toWholePoints('100'), 100);
-assert.equal(toWholePoints('50.5'), null);
-assert.equal(toWholePoints(-1), null);
-assert.equal(toWholePoints(''), null);
-assert.deepEqual(splitPointsCommission(100), { totalPoints: 100, platformFee: 10, sellerNetPoints: 90 });
-assert.deepEqual(splitPointsCommission(50), { totalPoints: 50, platformFee: 5, sellerNetPoints: 45 });
-assert.throws(() => splitPointsCommission(15), error => error.message === 'POINTS_COMMISSION_REQUIRES_WHOLE_POINT_PERCENT');
-assert.throws(() => splitPointsCommission(0), error => error.message === 'INVALID_POINTS_AMOUNT');
-console.log('Points wallet integer, exact 10% commission, and no-fraction tests passed.');
+(async () => {
+  const { toWholePoints, splitPointsCommission } = await import('../server/points-wallet.js');
+
+  assert.equal(toWholePoints(50), 50);
+  assert.equal(toWholePoints('100'), 100);
+  assert.equal(toWholePoints('50.5'), null);
+  assert.equal(toWholePoints(-1), null);
+  assert.equal(toWholePoints(''), null);
+  assert.deepEqual(splitPointsCommission(100), { totalPoints: 100, platformFee: 10, sellerNetPoints: 90 });
+  assert.deepEqual(splitPointsCommission(50), { totalPoints: 50, platformFee: 5, sellerNetPoints: 45 });
+  assert.throws(() => splitPointsCommission(15), error => error.message === 'POINTS_COMMISSION_REQUIRES_WHOLE_POINT_PERCENT');
+  assert.throws(() => splitPointsCommission(0), error => error.message === 'INVALID_POINTS_AMOUNT');
+
+  console.log('Points wallet integer, exact 10% commission, and no-fraction tests passed.');
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
