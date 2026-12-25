@@ -145,7 +145,7 @@ async function load(user) {
       if (!upload.ok) throw new Error(uploadResult.error || 'تعذر رفع الصورة.');
       await api('/api/points/topups/request', { amount, transferReference, proofPath: uploadResult.proofPath });
       message('pointsTopupMessage', '✅ تم إرسال طلب الشحن. ستضاف النقاط بعد مراجعة التحويل من الإدارة.');
-      event.currentTarget.reset();
+      form.reset();
       await loadDataOnly();
     } catch (error) {
       message('pointsTopupMessage', '❌ ' + error.message, true);
@@ -162,7 +162,7 @@ async function load(user) {
     try {
       await api('/api/points/withdrawals/request', { amount, account });
       message('pointsWithdrawalMessage', '✅ تم تسجيل طلب السحب وحجز النقاط لحين تحويل الإدارة.');
-      event.currentTarget.reset();
+      form.reset();
       await loadDataOnly();
     } catch (error) { message('pointsWithdrawalMessage', '❌ ' + error.message, true); }
     finally { button.disabled = false; }
