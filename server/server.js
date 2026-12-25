@@ -3115,17 +3115,24 @@ app.get('/api/points/wallet', requireFirebaseUser, requireUserPermission('wallet
 });
 
 app.post('/api/points/receipts/upload',
-  express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '8mb' }),
   requireFirebaseUser,
   requireUserPermission('wallet'),
   rateLimit({ name: 'points-receipt-upload', maxRequests: 5, windowMs: 300000 }),
+  express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '8mb' }),
   async (req, res) => {
     try {
       const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
       const contentType = String(req.headers['content-type'] || '').toLowerCase();
       const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
-      if (!extensions[contentType] || body.length < 1 || body.length > 8 * 1024 * 1024) {
-        return res.status(400).json({ error: 'ارفع صورة JPG أو PNG أو WEBP لا تتجاوز 8 ميجابايت.' });
+      const isJpeg = contentType === 'image/jpeg' && body.length >= 3 &&
+        body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff;
+      const isPng = contentType === 'image/png' && body.length >= 8 &&
+        body.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      const isWebp = contentType === 'image/webp' && body.length >= 12 &&
+        body.toString('ascii', 0, 4) === 'RIFF' && body.toString('ascii', 8, 12) === 'WEBP';
+      if (!extensions[contentType] || body.length < 1 || body.length > 8 * 1024 * 1024 ||
+        !(isJpeg || isPng || isWebp)) {
+        return res.status(400).json({ error: 'ارفع صورة JPG أو PNG أو WEBP سليمة، لا تتجاوز 8 ميجابايت.' });
       }
       const path = `points-receipts/${req.user.uid}/${crypto.randomUUID()}.${extensions[contentType]}`;
       const { error } = await supabase.storage.from(BUCKET).upload(path, body, { contentType, upsert: false, cacheControl: '3600' });
