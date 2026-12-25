@@ -78,6 +78,20 @@ import {
   markPlatformFeePaid
 } from './finance.js';
 import {
+  getPointsOverview,
+  requestPointsTopUp,
+  processPointsTopUp,
+  requestPointsWithdrawal,
+  processPointsWithdrawal,
+  spendPointsOnFeature,
+  requestPointsVerification,
+  claimPointsSignupReward,
+  claimFirstApprovedServiceReward,
+  payOrderWithPoints,
+  releasePointsOrder,
+  cancelPointsOrder
+} from './points-wallet.js';
+import {
   XPayApiError,
   getXPayConfig,
   createXPayCheckoutSession,
@@ -2893,11 +2907,14 @@ app.post(
       const orderId = String(req.body?.orderId || '').trim();
       if (!orderId) return res.status(400).json({ error: 'orderId is required' });
 
-      const result = await completeOrderAndRelease({
-        db: admin.firestore(),
-        uid: req.user.uid,
-        orderId
-      });
+      const orderForCompletion = await admin.firestore().collection('orders').doc(orderId).get();
+      const result = orderForCompletion.exists && orderForCompletion.data()?.paymentProvider === 'points'
+        ? await releasePointsOrder({ db: admin.firestore(), uid: req.user.uid, orderId })
+        : await completeOrderAndRelease({
+            db: admin.firestore(),
+            uid: req.user.uid,
+            orderId
+          });
 
       try {
         const db = admin.firestore();
@@ -2952,6 +2969,11 @@ app.post(
       const order = orderSnap.data() || {};
       if (order.userId !== req.user.uid) return res.status(403).json({ error: 'NOT_ORDER_BUYER' });
 
+      if (order.paymentProvider === 'points') {
+        const pointsRefund = await cancelPointsOrder({ db, uid: req.user.uid, orderId });
+        return res.json(pointsRefund);
+      }
+
       if (getFinanceConfig().provider === 'xpay' && order.paymentProvider === 'xpay' && order.paymentStatus === 'paid') {
         const begin = await beginXPayRefund({ db, uid: req.user.uid, orderId });
         if (begin.alreadyRefunded) return res.json(begin);
@@ -3004,6 +3026,231 @@ app.post(
     }
   }
 );
+
+
+/* ============================
+   EGP points wallet (1 point = 1 EGP)
+   All balance changes are server-side, transactional and ledgered.
+============================ */
+
+app.get('/api/points/wallet', requireFirebaseUser, requireUserPermission('wallet'), rateLimit({ name: 'points-wallet-read', maxRequests: 60 }), async (req, res) => {
+  try {
+    const db = admin.firestore();
+    const uid = req.user.uid;
+    const affiliateRef = db.collection('affiliateProfiles').doc(uid);
+    let affiliateSnap = await affiliateRef.get();
+    if (!affiliateSnap.exists) {
+      const code = 'ELA-' + uid;
+      await affiliateRef.set({ userId: uid, code, clicks: 0, referrals: 0, createdAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+      affiliateSnap = await affiliateRef.get();
+    }
+    const overview = await getPointsOverview({ db, uid });
+    return res.json({ ok: true, ...overview, referralCode: affiliateSnap.data()?.code || ('ELA-' + uid) });
+  } catch (error) {
+    console.error('POINTS WALLET READ ERROR:', error?.message || error);
+    return res.status(500).json({ error: 'تعذر تحميل محفظة النقاط.' });
+  }
+});
+
+app.post('/api/points/receipts/upload',
+  express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '8mb' }),
+  requireFirebaseUser,
+  requireUserPermission('wallet'),
+  rateLimit({ name: 'points-receipt-upload', maxRequests: 5, windowMs: 300000 }),
+  async (req, res) => {
+    try {
+      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const contentType = String(req.headers['content-type'] || '').toLowerCase();
+      const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+      if (!extensions[contentType] || body.length < 1 || body.length > 8 * 1024 * 1024) {
+        return res.status(400).json({ error: 'ارفع صورة JPG أو PNG أو WEBP لا تتجاوز 8 ميجابايت.' });
+      }
+      const path = `points-receipts/${req.user.uid}/${crypto.randomUUID()}.${extensions[contentType]}`;
+      const { error } = await supabase.storage.from(BUCKET).upload(path, body, { contentType, upsert: false, cacheControl: '3600' });
+      if (error) {
+        console.error('POINTS RECEIPT STORAGE ERROR:', error.message);
+        return res.status(500).json({ error: 'تعذر رفع صورة التحويل.' });
+      }
+      return res.status(201).json({ ok: true, proofPath: path });
+    } catch (error) {
+      console.error('POINTS RECEIPT UPLOAD ERROR:', error?.message || error);
+      return res.status(500).json({ error: 'تعذر رفع صورة التحويل.' });
+    }
+  }
+);
+
+app.post('/api/points/topups/request', requireFirebaseUser, requireUserPermission('wallet'), rateLimit({ name: 'points-topup-request', maxRequests: 5, windowMs: 300000 }), async (req, res) => {
+  try {
+    const proofPath = String(req.body?.proofPath || '');
+    const info = await storageObjectInfo(proofPath);
+    const allowedPrefix = `points-receipts/${req.user.uid}/`;
+    if (!proofPath.startsWith(allowedPrefix) || !info ||
+      !['image/jpeg', 'image/png', 'image/webp'].includes(String(info.contentType || '').toLowerCase()) ||
+      Number(info.size) < 1 || Number(info.size) > 8 * 1024 * 1024) {
+      return res.status(400).json({ error: 'صورة إثبات التحويل غير صالحة. ارفع الصورة من جديد.' });
+    }
+    const result = await requestPointsTopUp({
+      db: admin.firestore(), uid: req.user.uid,
+      amount: req.body?.amount, transferReference: req.body?.transferReference, proofPath
+    });
+    return res.status(201).json(result);
+  } catch (error) {
+    const status = ({ INVALID_TOPUP_AMOUNT: 400, INVALID_TRANSFER_REFERENCE: 400, INVALID_RECEIPT_PATH: 400, DUPLICATE_TOPUP_REFERENCE: 409 })[error?.message] || 500;
+    if (status >= 500) console.error('POINTS TOPUP REQUEST ERROR:', error?.message || error);
+    return res.status(status).json({ error: status >= 500 ? 'تعذر إرسال طلب الشحن.' : error.message });
+  }
+});
+
+app.get('/api/admin/points/queues', requireFirebaseUser, rateLimit({ name: 'admin-points-queues', maxRequests: 30 }), async (req, res) => {
+  try {
+    if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
+    const db = admin.firestore();
+    const [topupsSnap, withdrawalsSnap] = await Promise.all([
+      db.collection('pointTopUps').orderBy('createdAt', 'desc').limit(100).get(),
+      db.collection('pointWithdrawals').orderBy('createdAt', 'desc').limit(100).get()
+    ]);
+    const topups = await Promise.all(topupsSnap.docs.map(async item => {
+      const data = item.data() || {};
+      let proofUrl = '';
+      if (data.proofPath) {
+        const signed = await supabase.storage.from(BUCKET).createSignedUrl(data.proofPath, 60 * 60);
+        proofUrl = signed?.data?.signedUrl || '';
+      }
+      let user = {};
+      try { user = await admin.auth().getUser(data.userId); } catch {}
+      return { id: item.id, ...data, proofPath: undefined, proofUrl, email: user.email || '' };
+    }));
+    const withdrawals = await Promise.all(withdrawalsSnap.docs.map(async item => {
+      const data = item.data() || {};
+      let user = {};
+      try { user = await admin.auth().getUser(data.userId); } catch {}
+      return { id: item.id, ...data, email: user.email || '' };
+    }));
+    return res.json({
+      ok: true,
+      topups: topups.filter(item => item.status === 'pending'),
+      withdrawals: withdrawals.filter(item => item.status === 'pending')
+    });
+  } catch (error) {
+    console.error('ADMIN POINTS QUEUE ERROR:', error?.message || error);
+    return res.status(500).json({ error: 'تعذر تحميل طلبات محفظة النقاط.' });
+  }
+});
+
+app.post('/api/admin/points/topups/process', requireFirebaseUser, rateLimit({ name: 'admin-points-topup-process', maxRequests: 30 }), async (req, res) => {
+  try {
+    if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
+    const result = await processPointsTopUp({
+      db: admin.firestore(), adminUid: req.user.uid,
+      topupId: String(req.body?.topupId || '').trim(),
+      action: String(req.body?.action || '').trim(),
+      note: req.body?.note
+    });
+    await writeElaWamyAdminAuditLog(req, { action: 'points_topup_' + result.status, targetType: 'points_topup', targetId: result.topupId, details: { amountPoints: result.amountPoints } });
+    return res.json(result);
+  } catch (error) {
+    const status = ({ INVALID_TOPUP_ACTION: 400, TOPUP_NOT_FOUND: 404, TOPUP_NOT_PENDING: 409, TOPUP_DATA_INVALID: 409 })[error?.message] || 500;
+    if (status >= 500) console.error('ADMIN POINTS TOPUP PROCESS ERROR:', error?.message || error);
+    return res.status(status).json({ error: status >= 500 ? 'تعذر معالجة الشحن.' : error.message });
+  }
+});
+
+app.post('/api/admin/points/withdrawals/process', requireFirebaseUser, rateLimit({ name: 'admin-points-withdrawal-process', maxRequests: 30 }), async (req, res) => {
+  try {
+    if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
+    const result = await processPointsWithdrawal({
+      db: admin.firestore(), adminUid: req.user.uid,
+      withdrawalId: String(req.body?.withdrawalId || '').trim(),
+      action: String(req.body?.action || '').trim(),
+      transferReference: req.body?.transferReference,
+      note: req.body?.note
+    });
+    await writeElaWamyAdminAuditLog(req, { action: 'points_withdrawal_' + result.status, targetType: 'points_withdrawal', targetId: result.withdrawalId, details: { amountPoints: result.amountPoints } });
+    return res.json(result);
+  } catch (error) {
+    const status = ({ INVALID_WITHDRAWAL_ACTION: 400, TRANSFER_REFERENCE_REQUIRED: 400, WITHDRAWAL_NOT_FOUND: 404, WITHDRAWAL_NOT_PENDING: 409, WITHDRAWAL_DATA_INVALID: 409, WITHDRAWAL_LOCK_MISMATCH: 409 })[error?.message] || 500;
+    if (status >= 500) console.error('ADMIN POINTS WITHDRAWAL PROCESS ERROR:', error?.message || error);
+    return res.status(status).json({ error: status >= 500 ? 'تعذر معالجة طلب السحب.' : error.message });
+  }
+});
+
+app.post('/api/points/withdrawals/request', requireFirebaseUser, requireUserPermission('wallet'), rateLimit({ name: 'points-withdrawal-request', maxRequests: 3, windowMs: 300000 }), async (req, res) => {
+  try {
+    const result = await requestPointsWithdrawal({
+      db: admin.firestore(), uid: req.user.uid,
+      amount: req.body?.amount, account: req.body?.account
+    });
+    return res.status(201).json(result);
+  } catch (error) {
+    const status = ({ WITHDRAWAL_MINIMUM_200_WHOLE_POINTS: 400, INVALID_VODAFONE_CASH_NUMBER: 400, INSUFFICIENT_POINTS: 409 })[error?.message] || 500;
+    if (status >= 500) console.error('POINTS WITHDRAWAL REQUEST ERROR:', error?.message || error);
+    return res.status(status).json({ error: status >= 500 ? 'تعذر إنشاء طلب السحب.' : error.message });
+  }
+});
+
+app.post('/api/points/services/feature', requireFirebaseUser, requireUserPermission('selling'), rateLimit({ name: 'points-service-feature', maxRequests: 5, windowMs: 300000 }), async (req, res) => {
+  try {
+    const result = await spendPointsOnFeature({ db: admin.firestore(), uid: req.user.uid, serviceId: String(req.body?.serviceId || '').trim() });
+    return res.json(result);
+  } catch (error) {
+    const status = ({ INVALID_SERVICE_ID: 400, SERVICE_NOT_FOUND: 404, NOT_SERVICE_OWNER: 403, SERVICE_NOT_APPROVED: 409, SERVICE_ALREADY_FEATURED: 409, INSUFFICIENT_POINTS: 409 })[error?.message] || 500;
+    if (status >= 500) console.error('POINTS FEATURE SERVICE ERROR:', error?.message || error);
+    return res.status(status).json({ error: status >= 500 ? 'تعذر تمييز الخدمة.' : error.message });
+  }
+});
+
+app.post('/api/points/verification/request', requireFirebaseUser, requireUserPermission('verification'), rateLimit({ name: 'points-verification-request', maxRequests: 5, windowMs: 3600000 }), async (req, res) => {
+  try {
+    const result = await requestPointsVerification({ db: admin.firestore(), uid: req.user.uid, details: req.body || {} });
+    return res.status(201).json(result);
+  } catch (error) {
+    const status = ({ INVALID_VERIFICATION_DETAILS: 400, VERIFICATION_ALREADY_APPROVED: 409, VERIFICATION_ALREADY_PENDING: 409, INSUFFICIENT_POINTS: 409 })[error?.message] || 500;
+    if (status >= 500) console.error('POINTS VERIFICATION REQUEST ERROR:', error?.message || error);
+    return res.status(status).json({ error: status >= 500 ? 'تعذر إرسال طلب التوثيق.' : error.message });
+  }
+});
+
+app.post('/api/points/rewards/claim', requireFirebaseUser, requireUserPermission('wallet'), rateLimit({ name: 'points-signup-reward', maxRequests: 5, windowMs: 3600000 }), async (req, res) => {
+  try {
+    const user = await admin.auth().getUser(req.user.uid);
+    let referralCode = String(req.body?.referralCode || '').trim();
+    if (!referralCode) {
+      const referralSnap = await admin.firestore().collection('affiliateReferrals').where('referredId', '==', req.user.uid).limit(1).get();
+      if (!referralSnap.empty) referralCode = String(referralSnap.docs[0].data()?.code || '');
+    }
+    const result = await claimPointsSignupReward({
+      db: admin.firestore(), uid: req.user.uid, referralCode,
+      userCreatedAt: user.metadata?.creationTime,
+      emailVerified: user.emailVerified === true
+    });
+    return res.json(result);
+  } catch (error) {
+    const status = ({ EMAIL_VERIFICATION_REQUIRED: 403, SIGNUP_REWARD_WINDOW_EXPIRED: 409 })[error?.message] || 500;
+    if (status >= 500) console.error('POINTS SIGNUP REWARD ERROR:', error?.message || error);
+    return res.status(status).json({ error: status === 500 ? 'تعذر اعتماد مكافأة التسجيل.' : error.message });
+  }
+});
+
+app.post('/api/points/rewards/first-service', requireFirebaseUser, requireUserPermission('selling'), rateLimit({ name: 'points-first-service-reward', maxRequests: 5, windowMs: 3600000 }), async (req, res) => {
+  try {
+    return res.json(await claimFirstApprovedServiceReward({ db: admin.firestore(), uid: req.user.uid }));
+  } catch (error) {
+    console.error('POINTS FIRST SERVICE REWARD ERROR:', error?.message || error);
+    return res.status(500).json({ error: 'تعذر اعتماد مكافأة أول خدمة.' });
+  }
+});
+
+app.post('/api/points/orders/pay', requireFirebaseUser, requireUserPermission('buying'), rateLimit({ name: 'points-order-payment', maxRequests: 10 }), async (req, res) => {
+  try {
+    const orderId = String(req.body?.orderId || '').trim();
+    if (!orderId) return res.status(400).json({ error: 'orderId is required' });
+    return res.json(await payOrderWithPoints({ db: admin.firestore(), uid: req.user.uid, orderId }));
+  } catch (error) {
+    const status = ({ ORDER_NOT_FOUND: 404, NOT_ORDER_BUYER: 403, ORDER_NOT_PAYABLE: 409, INVALID_SELLER: 409, INVALID_POINTS_AMOUNT: 400, INSUFFICIENT_POINTS: 409 })[error?.message] || 500;
+    if (status >= 500) console.error('POINTS ORDER PAYMENT ERROR:', error?.message || error);
+    return res.status(status).json({ error: status >= 500 ? 'تعذر الدفع بالنقاط.' : error.message });
+  }
+});
 
 app.post(
   '/api/wallet/withdraw',
