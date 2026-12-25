@@ -28,6 +28,15 @@ async function loadQueues() {
   withdrawalsBox.innerHTML = '<p class="muted">جاري تحميل طلبات السحب...</p>';
   try {
     const data = await call('/api/admin/points/queues');
+    const platformBox = document.getElementById('adminPointsPlatform');
+    const platform = data.platformWallet || {};
+    if (platformBox) {
+      platformBox.innerHTML = [
+        ['عمولة متاحة للمنصة', platform.availablePoints],
+        ['عمولة معلّقة من الطلبات', platform.pendingPoints],
+        ['إجمالي عمولة المنصة', platform.totalEarnedPoints]
+      ].map(([label, value]) => `<div class="dashboard-stat"><span>${label}</span><strong>${fmt(value)} نقطة</strong><span class="muted">${fmt(value)} ج.م</span></div>`).join('');
+    }
     const topups = data.topups || [];
     topupsBox.innerHTML = topups.length ? topups.map(item => `
       <article class="card" style="padding:16px;margin:12px 0">

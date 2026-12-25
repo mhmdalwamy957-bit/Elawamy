@@ -3167,9 +3167,10 @@ app.get('/api/admin/points/queues', requireFirebaseUser, rateLimit({ name: 'admi
   try {
     if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
     const db = admin.firestore();
-    const [topupsSnap, withdrawalsSnap] = await Promise.all([
+    const [topupsSnap, withdrawalsSnap, platformSnap] = await Promise.all([
       db.collection('pointTopUps').orderBy('createdAt', 'desc').limit(100).get(),
-      db.collection('pointWithdrawals').orderBy('createdAt', 'desc').limit(100).get()
+      db.collection('pointWithdrawals').orderBy('createdAt', 'desc').limit(100).get(),
+      db.collection('pointPlatformWallets').doc('main').get()
     ]);
     const topups = await Promise.all(topupsSnap.docs.map(async item => {
       const data = item.data() || {};
@@ -3188,8 +3189,15 @@ app.get('/api/admin/points/queues', requireFirebaseUser, rateLimit({ name: 'admi
       try { user = await admin.auth().getUser(data.userId); } catch {}
       return { id: item.id, ...data, email: user.email || '' };
     }));
+    const platform = platformSnap.exists ? platformSnap.data() || {} : {};
+    const whole = value => Number.isSafeInteger(Number(value)) && Number(value) >= 0 ? Number(value) : 0;
     return res.json({
       ok: true,
+      platformWallet: {
+        availablePoints: whole(platform.availablePoints),
+        pendingPoints: whole(platform.pendingPoints),
+        totalEarnedPoints: whole(platform.totalEarnedPoints)
+      },
       topups: topups.filter(item => item.status === 'pending'),
       withdrawals: withdrawals.filter(item => item.status === 'pending')
     });
