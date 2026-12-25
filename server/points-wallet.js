@@ -65,18 +65,18 @@ export async function getPointsOverview({ db, uid }) {
   const walletRef = db.collection('pointWallets').doc(uid);
   const [walletSnap, txSnap, topupSnap, withdrawalSnap, servicesSnap] = await Promise.all([
     walletRef.get(),
-    db.collection('pointTransactions').where('userId', '==', uid).orderBy('createdAt', 'desc').limit(30).get(),
-    db.collection('pointTopUps').where('userId', '==', uid).orderBy('createdAt', 'desc').limit(10).get(),
-    db.collection('pointWithdrawals').where('userId', '==', uid).orderBy('createdAt', 'desc').limit(10).get(),
-    db.collection('services').where('ownerId', '==', uid).where('status', '==', 'approved').limit(50).get()
+    db.collection('pointTransactions').where('userId', '==', uid).limit(100).get(),
+    db.collection('pointTopUps').where('userId', '==', uid).limit(50).get(),
+    db.collection('pointWithdrawals').where('userId', '==', uid).limit(50).get(),
+    db.collection('services').where('ownerId', '==', uid).limit(100).get()
   ]);
   const wallet = walletDefaults(walletSnap.exists ? walletSnap.data() : {});
   return {
     wallet,
-    transactions: txSnap.docs.map(item => ({ id: item.id, ...item.data() })),
-    topups: topupSnap.docs.map(item => ({ id: item.id, ...item.data(), proofPath: undefined })),
-    withdrawals: withdrawalSnap.docs.map(item => ({ id: item.id, ...item.data() })),
-    services: servicesSnap.docs.map(item => ({ id: item.id, name: item.data()?.name || 'خدمة', featuredUntil: item.data()?.featuredUntil || null }))
+    transactions: txSnap.docs.map(item => ({ id: item.id, ...item.data() })).sort((a, b) => timestampMillis(b.createdAt) - timestampMillis(a.createdAt)).slice(0, 30),
+    topups: topupSnap.docs.map(item => { const data = { id: item.id, ...item.data() }; delete data.proofPath; return data; }).sort((a, b) => timestampMillis(b.createdAt) - timestampMillis(a.createdAt)).slice(0, 10),
+    withdrawals: withdrawalSnap.docs.map(item => ({ id: item.id, ...item.data() })).sort((a, b) => timestampMillis(b.createdAt) - timestampMillis(a.createdAt)).slice(0, 10),
+    services: servicesSnap.docs.filter(item => item.data()?.status === 'approved').map(item => ({ id: item.id, name: item.data()?.name || 'خدمة', featuredUntil: item.data()?.featuredUntil || null }))
   };
 }
 
@@ -313,6 +313,7 @@ export async function claimPointsSignupReward({ db, uid, referralCode = '', user
   const ownWalletRef = db.collection('pointWallets').doc(uid);
   const ownClaimRef = db.collection('pointBonusClaims').doc('signup_' + uid);
   const referralClaimRef = db.collection('pointReferrals').doc(uid);
+  const referrerWalletRef = referralValid ? db.collection('pointWallets').doc(referrerUid) : null;
   let profileRef = null;
   let statsRef = null;
   if (referralValid) {
@@ -337,12 +338,16 @@ export async function claimPointsSignupReward({ db, uid, referralCode = '', user
   return db.runTransaction(async tx => {
     const reads = [tx.get(ownWalletRef), tx.get(ownClaimRef)];
     if (referralValid) reads.push(tx.get(referralClaimRef));
-    if (referrerEligible) reads.push(tx.get(statsRef));
+    if (referrerEligible) {
+      reads.push(tx.get(statsRef));
+      reads.push(tx.get(referrerWalletRef));
+    }
     const snaps = await Promise.all(reads);
     const walletSnap = snaps[0];
     const claimSnap = snaps[1];
     const referralSnap = referralValid ? snaps[2] : null;
     const statsSnap = referrerEligible ? snaps[3] : null;
+    const referrerWalletSnap = referrerEligible ? snaps[4] : null;
     if (claimSnap.exists) return { ok: true, alreadyClaimed: true, signupPoints: 0, referralPoints: 0 };
     const wallet = walletDefaults(walletSnap.exists ? walletSnap.data() : {});
     tx.set(ownWalletRef, {
@@ -361,9 +366,7 @@ export async function claimPointsSignupReward({ db, uid, referralCode = '', user
       const stats = statsSnap?.exists ? statsSnap.data() || {} : {};
       const count = Number.isSafeInteger(stats.count) ? stats.count : 0;
       if (count < MAX_REFERRALS_PER_MONTH) {
-        const referrerWalletRef = db.collection('pointWallets').doc(referrerUid);
-        const referrerWalletSnap = await tx.get(referrerWalletRef);
-        const referrerWallet = walletDefaults(referrerWalletSnap.exists ? referrerWalletSnap.data() : {});
+        const referrerWallet = walletDefaults(referrerWalletSnap?.exists ? referrerWalletSnap.data() : {});
         tx.set(referrerWalletRef, {
           ...referrerWallet,
           availablePoints: referrerWallet.availablePoints + 5,
