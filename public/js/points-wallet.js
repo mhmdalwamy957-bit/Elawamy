@@ -64,6 +64,16 @@ function render(data) {
     ['نقاط محجوزة للسحب', wallet.lockedPoints]
   ].map(([title, amount]) => `<div class="dashboard-stat"><span>${title}</span><strong>${number(amount)} <small>نقطة</small></strong><span class="muted">${number(amount)} ج.م</span></div>`).join('');
 
+  const numberLabel = document.getElementById('pointsCollectionDetails');
+  const topupButton = document.querySelector('#pointsTopupForm button[type="submit"]');
+  if (data.collectionNumber) {
+    numberLabel.textContent = 'رقم Vodafone Cash الرسمي للشحن: ' + data.collectionNumber;
+    if (topupButton) topupButton.disabled = false;
+  } else {
+    numberLabel.textContent = 'الشحن متوقف مؤقتًا: الإدارة لم تضف رقم Vodafone Cash الرسمي بعد. لا تحوّل لأي رقم غير معلن هنا.';
+    if (topupButton) topupButton.disabled = true;
+  }
+
   const serviceSelect = document.getElementById('pointsFeatureService');
   serviceSelect.innerHTML = '<option value="">اختر خدمة معتمدة</option>' + (data.services || []).map(item =>
     `<option value="${esc(item.id)}">${esc(item.name)} — ${esc(item.id.slice(0, 8))}</option>`
@@ -121,6 +131,7 @@ async function load(user) {
     const file = document.getElementById('pointsReceiptFile').files?.[0];
     const amount = Number(document.getElementById('pointsTopupAmount').value);
     const transferReference = document.getElementById('pointsTransferReference').value.trim();
+    if (!walletData?.collectionNumber) return message('pointsTopupMessage', 'الشحن متوقف حتى يظهر رقم Vodafone Cash الرسمي.', true);
     if (!Number.isSafeInteger(amount) || amount < 1) return message('pointsTopupMessage', 'اكتب مبلغًا صحيحًا بدون كسور.', true);
     if (!file || !['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 8 * 1024 * 1024) return message('pointsTopupMessage', 'اختر صورة صحيحة لا تتجاوز 8 ميجابايت.', true);
     button.disabled = true;

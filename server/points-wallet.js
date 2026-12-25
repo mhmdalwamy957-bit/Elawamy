@@ -22,7 +22,8 @@ export function toWholePoints(value, { min = 0, max = 100000 } = {}) {
 export function splitPointsCommission(totalPoints) {
   const total = toWholePoints(totalPoints, { min: 1, max: 100000 });
   if (total === null) throw new Error('INVALID_POINTS_AMOUNT');
-  const platformFee = Math.round((total * COMMISSION_PERCENT) / 100);
+  if (total % 10 !== 0) throw new Error('POINTS_COMMISSION_REQUIRES_WHOLE_POINT_PERCENT');
+  const platformFee = total / 10;
   return { totalPoints: total, platformFee, sellerNetPoints: total - platformFee };
 }
 
@@ -90,7 +91,8 @@ export async function requestPointsTopUp({ db, uid, amount, transferReference, p
     throw new Error('INVALID_RECEIPT_PATH');
   }
 
-  const id = crypto.createHash('sha256').update(uid + ':' + reference.toLowerCase()).digest('hex').slice(0, 48);
+  // Global reference hash prevents the same transfer receipt from being credited to multiple accounts.
+  const id = crypto.createHash('sha256').update(reference.toLowerCase()).digest('hex').slice(0, 48);
   const ref = db.collection('pointTopUps').doc(id);
   await db.runTransaction(async tx => {
     const snap = await tx.get(ref);
@@ -389,11 +391,11 @@ export async function claimPointsSignupReward({ db, uid, referralCode = '', user
 export async function claimFirstApprovedServiceReward({ db, uid }) {
   const serviceQuery = await db.collection('services')
     .where('ownerId', '==', uid)
-    .where('status', '==', 'approved')
-    .limit(1)
+    .limit(100)
     .get();
-  if (serviceQuery.empty) return { ok: true, eligible: false, points: 0 };
-  const serviceRef = serviceQuery.docs[0].ref;
+  const firstApproved = serviceQuery.docs.find(item => item.data()?.status === 'approved');
+  if (!firstApproved) return { ok: true, eligible: false, points: 0 };
+  const serviceRef = firstApproved.ref;
   const walletRef = db.collection('pointWallets').doc(uid);
   const claimRef = db.collection('pointBonusClaims').doc('first_service_' + uid);
   return db.runTransaction(async tx => {

@@ -61,6 +61,9 @@ jobs:
       - name: Test AI Team growth metrics
         run: npm run test:growth-metrics
 
+      - name: Test points wallet
+        run: npm run test:points-wallet
+
       - name: Test marketplace UX
         run: |
           node scripts/test-search-intent.cjs
@@ -70,6 +73,13 @@ jobs:
       - name: Check server syntax
         run: |
           node --check server/server.js
+          node --check server/points-wallet.js
+          node --check public/js/points-wallet.js
+          node --check public/js/admin-points-wallet.js
+          node --check public/js/verification.js
+          node --check public/js/login.js
+          node --check public/js/order-checkout.js
+          node --check public/js/app.js
           node --check server/ai-team-github.js
 
       - name: Check C++ source and header syntax

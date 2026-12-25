@@ -3045,7 +3045,13 @@ app.get('/api/points/wallet', requireFirebaseUser, requireUserPermission('wallet
       affiliateSnap = await affiliateRef.get();
     }
     const overview = await getPointsOverview({ db, uid });
-    return res.json({ ok: true, ...overview, referralCode: affiliateSnap.data()?.code || ('ELA-' + uid) });
+    const collectionNumber = String(process.env.POINTS_VODAFONE_CASH_NUMBER || '').replace(/\s+/g, '');
+    return res.json({
+      ok: true,
+      ...overview,
+      referralCode: affiliateSnap.data()?.code || ('ELA-' + uid),
+      collectionNumber: /^01\d{9}$/.test(collectionNumber) ? collectionNumber : ''
+    });
   } catch (error) {
     console.error('POINTS WALLET READ ERROR:', error?.message || error);
     return res.status(500).json({ error: 'تعذر تحميل محفظة النقاط.' });
@@ -3081,6 +3087,10 @@ app.post('/api/points/receipts/upload',
 
 app.post('/api/points/topups/request', requireFirebaseUser, requireUserPermission('wallet'), rateLimit({ name: 'points-topup-request', maxRequests: 5, windowMs: 300000 }), async (req, res) => {
   try {
+    const collectionNumber = String(process.env.POINTS_VODAFONE_CASH_NUMBER || '').replace(/\s+/g, '');
+    if (!/^01\d{9}$/.test(collectionNumber)) {
+      return res.status(503).json({ error: 'لم يتم إعداد رقم Vodafone Cash الرسمي للشحن بعد. لا تحوّل قبل ظهور الرقم في صفحة المحفظة.' });
+    }
     const proofPath = String(req.body?.proofPath || '');
     const info = await storageObjectInfo(proofPath);
     const allowedPrefix = `points-receipts/${req.user.uid}/`;
@@ -3246,9 +3256,11 @@ app.post('/api/points/orders/pay', requireFirebaseUser, requireUserPermission('b
     if (!orderId) return res.status(400).json({ error: 'orderId is required' });
     return res.json(await payOrderWithPoints({ db: admin.firestore(), uid: req.user.uid, orderId }));
   } catch (error) {
-    const status = ({ ORDER_NOT_FOUND: 404, NOT_ORDER_BUYER: 403, ORDER_NOT_PAYABLE: 409, INVALID_SELLER: 409, INVALID_POINTS_AMOUNT: 400, INSUFFICIENT_POINTS: 409 })[error?.message] || 500;
+    const status = ({ ORDER_NOT_FOUND: 404, NOT_ORDER_BUYER: 403, ORDER_NOT_PAYABLE: 409, INVALID_SELLER: 409, INVALID_POINTS_AMOUNT: 400, POINTS_COMMISSION_REQUIRES_WHOLE_POINT_PERCENT: 400, INSUFFICIENT_POINTS: 409 })[error?.message] || 500;
     if (status >= 500) console.error('POINTS ORDER PAYMENT ERROR:', error?.message || error);
-    return res.status(status).json({ error: status >= 500 ? 'تعذر الدفع بالنقاط.' : error.message });
+    return res.status(status).json({ error: error?.message === 'POINTS_COMMISSION_REQUIRES_WHOLE_POINT_PERCENT'
+      ? 'قيمة الطلب لازم تكون من مضاعفات 10 حتى تكون عمولة 10% عددًا صحيحًا من النقاط بدون كسور.'
+      : status >= 500 ? 'تعذر الدفع بالنقاط.' : error.message });
   }
 });
 
