@@ -127,7 +127,8 @@ async function load(user) {
 
   document.getElementById('pointsTopupForm').onsubmit = async event => {
     event.preventDefault();
-    const button = event.currentTarget.querySelector('button[type="submit"]');
+    const form = event.currentTarget;
+    const button = form.querySelector('button[type="submit"]');
     const file = document.getElementById('pointsReceiptFile').files?.[0];
     const amount = Number(document.getElementById('pointsTopupAmount').value);
     const transferReference = document.getElementById('pointsTransferReference').value.trim();
@@ -154,7 +155,8 @@ async function load(user) {
 
   document.getElementById('pointsWithdrawalForm').onsubmit = async event => {
     event.preventDefault();
-    const button = event.currentTarget.querySelector('button[type="submit"]');
+    const form = event.currentTarget;
+    const button = form.querySelector('button[type="submit"]');
     const amount = Number(document.getElementById('pointsWithdrawalAmount').value);
     const account = document.getElementById('pointsWithdrawalPhone').value.trim();
     if (!Number.isSafeInteger(amount) || amount < 200) return message('pointsWithdrawalMessage', 'أقل سحب 200 نقطة كاملة.', true);
