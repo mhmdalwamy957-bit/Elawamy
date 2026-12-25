@@ -3256,9 +3256,11 @@ app.post('/api/points/withdrawals/request', requireFirebaseUser, requireUserPerm
     });
     return res.status(201).json(result);
   } catch (error) {
-    const status = ({ WITHDRAWAL_MINIMUM_200_WHOLE_POINTS: 400, INVALID_VODAFONE_CASH_NUMBER: 400, INSUFFICIENT_POINTS: 409 })[error?.message] || 500;
+    const status = ({ WITHDRAWAL_MINIMUM_200_WHOLE_POINTS: 400, INVALID_VODAFONE_CASH_NUMBER: 400, INSUFFICIENT_POINTS: 409, INSUFFICIENT_WITHDRAWABLE_POINTS: 409 })[error?.message] || 500;
     if (status >= 500) console.error('POINTS WITHDRAWAL REQUEST ERROR:', error?.message || error);
-    return res.status(status).json({ error: status >= 500 ? 'تعذر إنشاء طلب السحب.' : error.message });
+    return res.status(status).json({ error: error?.message === 'INSUFFICIENT_WITHDRAWABLE_POINTS'
+      ? 'السحب متاح من صافي أرباح المبيعات المكتملة فقط، وليس من نقاط الشحن أو المكافآت.'
+      : status >= 500 ? 'تعذر إنشاء طلب السحب.' : error.message });
   }
 });
 
