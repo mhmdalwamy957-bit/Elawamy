@@ -292,6 +292,8 @@ export async function requestPointsVerification({ db, uid, details }) {
       fullName, country, phone, note,
       status: 'pending',
       feePoints: VERIFICATION_COST,
+      reviewNote: '',
+      reviewedBy: null,
       updatedAt: now(),
       ...(previous?.createdAt ? {} : { createdAt: now() })
     }, { merge: true });

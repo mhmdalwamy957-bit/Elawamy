@@ -350,9 +350,12 @@ export function openOrderCheckout(service) {
               : payResult.error === 'INVALID_POINTS_AMOUNT'
                 ? 'سعر الطلب يحتوي على كسور. الدفع بالنقاط متاح فقط للمبالغ الصحيحة بدون كسور.'
                 : (payResult.error || 'تم إنشاء الطلب لكن لم يكتمل الدفع بالنقاط.');
-            button.disabled = false;
-            button.textContent = 'فتح الطلبات';
-            button.onclick = () => { location.href = `/orders?order=${encodeURIComponent(result.orderId || '')}`; };
+            button.disabled = true;
+            button.textContent = 'تم إنشاء الطلب';
+            message.textContent += ' سيتم فتح الطلب الآن لاختيار طريقة دفع أخرى أو إكماله لاحقًا.';
+            setTimeout(() => {
+              location.href = `/orders?order=${encodeURIComponent(result.orderId || '')}`;
+            }, 1300);
             return;
           }
           message.textContent = `✅ تم دفع ${Number(payResult.totalPoints).toLocaleString('ar-EG')} نقطة. تم حجز صافي البائع حتى اكتمال الطلب.`;

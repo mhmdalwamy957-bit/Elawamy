@@ -442,6 +442,55 @@ function rateLimit({ name, maxRequests, windowMs = 60_000 }) {
   };
 }
 
+function rateLimitPointsSignupByIp({ maxRequests = 10, windowMs = 24 * 60 * 60 * 1000 } = {}) {
+  return async (req, res, next) => {
+    try {
+      const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+      const ip = forwarded || String(req.ip || req.socket?.remoteAddress || 'unknown');
+      const secret = String(process.env.POINTS_ABUSE_SALT || process.env.CRON_SECRET || process.env.FIREBASE_SERVICE_ACCOUNT || '');
+      if (!secret || ip === 'unknown') {
+        return res.status(503).json({ error: 'مكافأة التسجيل متوقفة مؤقتًا حتى تكتمل إعدادات الحماية.' });
+      }
+      const key = crypto.createHmac('sha256', secret).update(ip).digest('hex');
+      const ref = admin.firestore().collection('_rateLimits').doc('points-signup-ip__' + key);
+      const nowMs = Date.now();
+      await admin.firestore().runTransaction(async tx => {
+        const snap = await tx.get(ref);
+        let windowStartMs = nowMs;
+        let count = 0;
+        if (snap.exists) {
+          const data = snap.data() || {};
+          const start = Number(data.windowStartMs);
+          const existingCount = Number(data.count);
+          if (Number.isFinite(start) && Number.isFinite(existingCount) && nowMs - start < windowMs) {
+            windowStartMs = start;
+            count = existingCount;
+          }
+        }
+        if (count >= maxRequests) {
+          const error = new Error('POINTS_SIGNUP_IP_LIMIT');
+          error.retryAfter = Math.max(1, Math.ceil((windowStartMs + windowMs - nowMs) / 1000));
+          throw error;
+        }
+        tx.set(ref, {
+          count: count + 1,
+          windowStartMs,
+          expiresAt: admin.firestore.Timestamp.fromMillis(windowStartMs + windowMs * 2),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+      });
+      return next();
+    } catch (error) {
+      if (error?.message === 'POINTS_SIGNUP_IP_LIMIT') {
+        res.set('Retry-After', String(error.retryAfter));
+        return res.status(429).json({ error: 'تم الوصول للحد اليومي لمكافآت التسجيل من نفس الشبكة. حاول غدًا.', retryAfter: error.retryAfter });
+      }
+      console.error('POINTS SIGNUP IP LIMIT ERROR:', error?.message || error);
+      return res.status(503).json({ error: 'مكافأة التسجيل غير متاحة مؤقتًا.' });
+    }
+  };
+}
+
 async function recalculateServiceRating(serviceId) {
   const db = admin.firestore();
   const serviceRef = db.collection('services').doc(serviceId);
@@ -3220,7 +3269,7 @@ app.post('/api/points/verification/request', requireFirebaseUser, requireUserPer
   }
 });
 
-app.post('/api/points/rewards/claim', requireFirebaseUser, requireUserPermission('wallet'), rateLimit({ name: 'points-signup-reward', maxRequests: 5, windowMs: 3600000 }), async (req, res) => {
+app.post('/api/points/rewards/claim', requireFirebaseUser, requireUserPermission('wallet'), rateLimit({ name: 'points-signup-reward', maxRequests: 5, windowMs: 3600000 }), rateLimitPointsSignupByIp({ maxRequests: 10, windowMs: 24 * 60 * 60 * 1000 }), async (req, res) => {
   try {
     const user = await admin.auth().getUser(req.user.uid);
     let referralCode = String(req.body?.referralCode || '').trim();
