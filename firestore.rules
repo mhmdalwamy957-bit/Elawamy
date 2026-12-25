@@ -515,6 +515,45 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // ElaWamy points are monetary value: reads are scoped, all writes are server-only.
+    match /pointWallets/{userId} {
+      allow read: if signedIn() && (request.auth.uid == userId || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    match /pointTransactions/{transactionId} {
+      allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    match /pointTopUps/{topupId} {
+      allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    match /pointWithdrawals/{withdrawalId} {
+      allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    match /pointBonusClaims/{claimId} {
+      allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    match /pointReferrals/{referredId} {
+      allow read: if isAdmin() || (signedIn() && (resource.data.referrerId == request.auth.uid || resource.data.referredId == request.auth.uid));
+      allow create, update, delete: if false;
+    }
+
+    match /pointReferralStats/{statsId} {
+      allow read, write: if false;
+    }
+
+    match /pointPlatformWallets/{walletId} {
+      allow read, write: if false;
+    }
+
     match /orders/{orderId}/files/{fileId} {
       allow read: if signedIn()
         && (
@@ -1089,48 +1128,8 @@ service cloud.firestore {
 
     match /verificationRequests/{userId} {
       allow read: if isAdmin() || (signedIn() && request.auth.uid == userId);
-      allow create: if signedIn()
-        && featureEnabled('verification')
-        && request.resource.data.keys().hasOnly([
-          'userId',
-          'email',
-          'fullName',
-          'country',
-          'phone',
-          'note',
-          'status',
-          'createdAt',
-          'updatedAt'
-        ])
-        && request.auth.uid == userId
-        && request.resource.data.userId == userId
-        && request.resource.data.fullName is string
-        && request.resource.data.fullName.size() >= 3
-        && request.resource.data.fullName.size() <= 120
-        && request.resource.data.country is string
-        && request.resource.data.country.size() >= 2
-        && request.resource.data.country.size() <= 60
-        && request.resource.data.phone is string
-        && request.resource.data.phone.size() >= 5
-        && request.resource.data.phone.size() <= 40
-        && request.resource.data.note is string
-        && request.resource.data.note.size() <= 1000
-        && request.resource.data.status == 'pending'
-        && request.resource.data.createdAt is timestamp
-        && request.resource.data.updatedAt is timestamp;
-
-      allow update: if signedIn()
-        && featureEnabled('verification')
-        && request.auth.uid == userId
-        && resource.data.status == 'rejected'
-        && request.resource.data.userId == resource.data.userId
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName','country','phone','note','status','updatedAt'])
-        && request.resource.data.status == 'pending'
-        && request.resource.data.updatedAt is timestamp;
-      allow update: if isAdmin()
-        && request.resource.data.userId == resource.data.userId
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedBy','reviewNote','updatedAt']);
-      allow delete: if false;
+      // A verification request charges points and is written only by the trusted API.
+      allow create, update, delete: if false;
     }
 
     match /notificationSettings/{userId} {
