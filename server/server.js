@@ -3512,7 +3512,7 @@ app.post(
           throw new Error('ORDER_NOT_ACCEPTABLE');
         }
 
-        if (order.paymentStatus !== 'paid' || !['escrowed', 'direct_paid'].includes(order.financeStatus)) {
+        if (order.paymentStatus !== 'paid' || !['escrowed', 'direct_paid', 'points_escrowed'].includes(order.financeStatus)) {
           throw new Error('ORDER_NOT_FUNDED');
         }
 
