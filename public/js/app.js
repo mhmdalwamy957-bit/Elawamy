@@ -300,6 +300,11 @@ function card(service) {
 
   const rating = getRating(service.rating);
   const ratingCount = Number(service.ratingCount || 0);
+  const featuredUntilMs = service.featuredUntil?.seconds
+    ? service.featuredUntil.seconds * 1000
+    : service.featuredUntil?.toDate?.()?.getTime?.() || 0;
+  const activePaidFeature = service.featured === true &&
+    (service.featuredByPoints !== true || featuredUntilMs > Date.now());
 
   return `
     <article class="card service-card">
@@ -328,6 +333,7 @@ function card(service) {
           <span class="badge">
             ${esc(service.category || 'عام')}
           </span>
+          ${activePaidFeature ? '<span class="badge">⭐ خدمة مميزة</span>' : ''}
 
           <span class="delivery">
             ⏱ ${formatDelivery(service.deliveryDays)}
@@ -545,6 +551,18 @@ function render() {
   });
 
   filtered.sort((a, b) => {
+    const isFeatured = service => {
+      if (service.featured !== true) return false;
+      if (service.featuredByPoints !== true) return true;
+      const until = service.featuredUntil?.seconds
+        ? service.featuredUntil.seconds * 1000
+        : service.featuredUntil?.toDate?.()?.getTime?.() || 0;
+      return until > Date.now();
+    };
+    if (selectedSort === 'latest') {
+      const difference = Number(isFeatured(b)) - Number(isFeatured(a));
+      if (difference) return difference;
+    }
     if (selectedSort === 'price-low') {
       return Number(a.price || 0) - Number(b.price || 0);
     }

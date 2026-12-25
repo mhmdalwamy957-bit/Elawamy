@@ -24,7 +24,77 @@
   <section class="box wide" id="walletPage">
     <p class="muted">جاري تحميل المحفظة...</p>
   </section>
+
+  <section class="box wide" id="pointsWallet">
+    <h2>💳 محفظة النقاط</h2>
+    <p class="muted">كل نقطة تساوي جنيهًا مصريًا واحدًا بالضبط، ولا توجد كسور. رصيد النقاط منفصل عن أرباح المحفظة القديمة.</p>
+    <div class="dashboard-stats" id="pointsStats">
+      <div class="dashboard-stat"><span>الرصيد المتاح</span><strong>— نقطة</strong></div>
+      <div class="dashboard-stat"><span>رصيد معلّق من الطلبات</span><strong>— نقطة</strong></div>
+      <div class="dashboard-stat"><span>نقاط محجوزة للسحب</span><strong>— نقطة</strong></div>
+    </div>
+    <p id="pointsWalletStatus" class="muted" aria-live="polite">جاري تحميل محفظة النقاط...</p>
+
+    <div class="dashboard-section">
+      <h3>شحن النقاط عبر Vodafone Cash</h3>
+      <p class="muted">حوّل المبلغ إلى وسيلة التحصيل التي تعلنها الإدارة، ثم ارفع صورة الإيصال وأدخل مرجع التحويل. لن تُضاف النقاط إلا بعد مراجعة الأدمن.</p>
+      <form id="pointsTopupForm" class="support-form">
+        <div class="form-grid">
+          <input id="pointsTopupAmount" type="number" min="1" max="100000" step="1" required placeholder="عدد النقاط / المبلغ بالجنيه">
+          <input id="pointsTransferReference" maxlength="120" required placeholder="رقم أو مرجع التحويل">
+        </div>
+        <label>صورة إثبات التحويل (JPG أو PNG أو WEBP، حتى 8 ميجابايت)
+          <input id="pointsReceiptFile" type="file" accept="image/jpeg,image/png,image/webp" required>
+        </label>
+        <button class="btn" type="submit" disabled>إرسال طلب الشحن للمراجعة</button>
+        <p id="pointsTopupMessage" class="muted" aria-live="polite"></p>
+      </form>
+    </div>
+
+    <div class="dashboard-section">
+      <h3>طلب سحب النقاط</h3>
+      <p class="muted">أقل سحب 200 نقطة من صافي أرباح المبيعات المكتملة فقط. نقاط الشحن ومكافآت التسجيل والإحالات متاحة للشراء والاستخدام، لكنها غير قابلة للسحب. يتم حجز نقاط الأرباح حتى تؤكد الإدارة التحويل أو ترفض الطلب.</p>
+      <form id="pointsWithdrawalForm" class="support-form">
+        <div class="form-grid">
+          <input id="pointsWithdrawalAmount" type="number" min="200" max="100000" step="1" required placeholder="عدد النقاط (200 على الأقل)">
+          <input id="pointsWithdrawalPhone" type="tel" inputmode="numeric" maxlength="11" pattern="01[0-9]{9}" required placeholder="رقم Vodafone Cash">
+        </div>
+        <button class="btn" type="submit">إرسال طلب السحب</button>
+        <p id="pointsWithdrawalMessage" class="muted" aria-live="polite"></p>
+      </form>
+    </div>
+
+    <div class="dashboard-section">
+      <h3>تمييز خدمة لمدة أسبوع</h3>
+      <p class="muted">التكلفة 50 نقطة كاملة، وتُخصم من الرصيد عند التأكيد. يجب أن تكون الخدمة معتمدة وغير مميزة حاليًا من خلال النقاط.</p>
+      <div class="form-grid">
+        <select id="pointsFeatureService"><option value="">اختر خدمة معتمدة</option></select>
+        <button class="btn" id="pointsFeatureButton" type="button">تمييز الخدمة مقابل 50 نقطة</button>
+      </div>
+      <p id="pointsFeatureMessage" class="muted" aria-live="polite"></p>
+    </div>
+
+    <div class="dashboard-section">
+      <h3>رابط دعوة الأصدقاء</h3>
+      <p class="muted">تحصل على 5 نقاط عن كل صديق جديد بعد تأكيد بريده الإلكتروني، بحد أقصى 5 إحالات مكافأة شهريًا. ومكافأة التسجيل 5 نقاط مرة واحدة.</p>
+      <div class="form-grid">
+        <input id="pointsReferralLink" readonly aria-label="رابط دعوة الأصدقاء">
+        <button class="btn secondary" id="pointsCopyReferral" type="button">نسخ الرابط</button>
+      </div>
+      <p class="muted">ومكافأة أول خدمة هي 10 نقاط بعد اعتمادها من الإدارة. لا تُمنح المكافآت أكثر من مرة للحساب نفسه.</p>
+    </div>
+
+    <div class="dashboard-section">
+      <h3>طلبات الشحن والسحب</h3>
+      <div id="pointsRequestsList"><p class="muted">جاري التحميل...</p></div>
+    </div>
+    <div class="dashboard-section">
+      <h3>سجل حركات النقاط</h3>
+      <div id="pointsTransactionsList"><p class="muted">جاري التحميل...</p></div>
+    </div>
+  </section>
 </main>
 <script type="module" src="/js/wallet.js?v=20261002-direct-pay-01"></script>
+<script type="module" src="/js/points-wallet.js?v=20261225-points-01"></script>
 <script type="module" src="/js/site-nav.js"></script><script type="module" src="/js/affiliate-tracker.js"></script></body>
 </html>

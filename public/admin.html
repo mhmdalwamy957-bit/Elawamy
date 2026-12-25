@@ -35,6 +35,9 @@
         <button class="btn secondary admin-tab" type="button" data-section="withdrawals">
           💰 طلبات السحب
         </button>
+        <button class="btn secondary admin-tab" type="button" data-section="points-wallet">
+          💳 محفظة النقاط
+        </button>
         <button class="btn secondary admin-tab" type="button" data-section="platform-fees">🧾 عمولات العوامي</button>
         <button class="btn secondary admin-tab" type="button" data-section="disputes">⚠️ النزاعات</button><button class="btn secondary admin-tab" type="button" data-section="users">👥 المستخدمون</button><button class="btn secondary admin-tab" type="button" data-section="orders">📦 الطلبات</button><button class="btn secondary admin-tab" type="button" data-section="offers">🤝 العروض</button>
         <button class="btn secondary admin-tab" type="button" data-section="about">
@@ -70,6 +73,23 @@
         <div id="withdrawalRequests">
           <p class="muted">جاري تحميل طلبات السحب...</p>
         </div>
+      </section>
+
+      <section id="admin-points-wallet" class="admin-section" hidden>
+        <div class="admin-section-head">
+          <h2>محفظة النقاط — الشحن والسحب</h2>
+          <button class="btn small" id="refreshPointsQueues" type="button">تحديث الطلبات</button>
+        </div>
+        <p class="muted">كل نقطة = جنيه واحد. راجع إثبات التحويل قبل اعتماد الشحن، ولا تضغط «تم التحويل» في السحب إلا بعد تحويل فودافون كاش فعليًا.</p>
+        <div id="adminPointsPlatform" class="dashboard-stats">
+          <div class="dashboard-stat"><span>عمولة متاحة للمنصة</span><strong>— نقطة</strong></div>
+          <div class="dashboard-stat"><span>عمولة معلّقة من الطلبات</span><strong>— نقطة</strong></div>
+          <div class="dashboard-stat"><span>إجمالي عمولة المنصة</span><strong>— نقطة</strong></div>
+        </div>
+        <h3>طلبات الشحن المعلّقة</h3>
+        <div id="adminPointsTopups"><p class="muted">جاري التحميل...</p></div>
+        <h3>طلبات السحب المعلّقة</h3>
+        <div id="adminPointsWithdrawals"><p class="muted">جاري التحميل...</p></div>
       </section>
 
       <section id="admin-platform-fees" class="admin-section" hidden>
@@ -160,5 +180,6 @@
 
 
 <script type="module" src="/js/admin.js?v=20261018-barber-approval-01"></script>
-<script type="module" src="/js/site-nav.js"></script><script type="module" src="/js/affiliate-tracker.js"></script><script type="module" src="/js/admin-v6.js"></script><script>document.getElementById('closeAdminUserDetails')?.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('close-admin-user-details')));document.querySelector('[data-close-user-details]')?.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('close-admin-user-details')));window.addEventListener('close-admin-user-details',()=>{const m=document.getElementById('adminUserDetailsModal');if(m){m.hidden=true;document.body.classList.remove('admin-modal-open');}});document.addEventListener('keydown',e=>{if(e.key==='Escape'){const m=document.getElementById('adminUserDetailsModal');if(m&&!m.hidden){m.hidden=true;document.body.classList.remove('admin-modal-open');}}});</script></body>
+<script type="module" src="/js/site-nav.js"></script><script type="module" src="/js/affiliate-tracker.js"></script><script type="module" src="/js/admin-v6.js"></script>
+<script type="module" src="/js/admin-points-wallet.js?v=20261225-points-01"></script><script>document.getElementById('closeAdminUserDetails')?.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('close-admin-user-details')));document.querySelector('[data-close-user-details]')?.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('close-admin-user-details')));window.addEventListener('close-admin-user-details',()=>{const m=document.getElementById('adminUserDetailsModal');if(m){m.hidden=true;document.body.classList.remove('admin-modal-open');}});document.addEventListener('keydown',e=>{if(e.key==='Escape'){const m=document.getElementById('adminUserDetailsModal');if(m&&!m.hidden){m.hidden=true;document.body.classList.remove('admin-modal-open');}}});</script></body>
 </html>

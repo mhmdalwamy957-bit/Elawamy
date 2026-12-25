@@ -9,6 +9,7 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
+  sendEmailVerification,
   onAuthStateChanged,
   getDoc,
   GoogleAuthProvider,
@@ -374,9 +375,15 @@ registerBtn?.addEventListener('click', async () => {
     show('جاري إنشاء الحساب وحفظ بياناتك بأمان...');
 
     let user = auth.currentUser;
+    let newlyCreated = false;
     if (!user || (user.email || '').toLowerCase() !== emailValue) {
       const result = await createUserWithEmailAndPassword(auth, emailValue, passwordValue);
       user = result.user;
+      newlyCreated = true;
+    }
+    if (newlyCreated) {
+      try { await sendEmailVerification(user); }
+      catch (verificationError) { console.warn('EMAIL VERIFICATION SEND ERROR:', verificationError?.message || verificationError); }
     }
 
     const batch = writeBatch(db);
@@ -402,7 +409,9 @@ registerBtn?.addEventListener('click', async () => {
 
     await batch.commit();
     registrationNeedsCompletion = false;
-    show('تم إنشاء الحساب وحفظ بيانات التسجيل بنجاح ✓');
+    show(newlyCreated
+      ? 'تم إنشاء الحساب وإرسال رابط تأكيد إلى بريدك الإلكتروني. أكّد البريد للحصول على 5 نقاط مكافأة التسجيل.'
+      : 'تم إنشاء الحساب وحفظ بيانات التسجيل بنجاح ✓');
     location.replace(redirect);
   } catch (error) {
     console.error('REGISTER ERROR:', error);

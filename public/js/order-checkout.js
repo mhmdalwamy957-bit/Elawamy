@@ -154,6 +154,16 @@ export function openOrderCheckout(service) {
           </div>
         </section>
 
+        <section class="checkout-section">
+          <h3>طريقة الدفع</h3>
+          <select id="checkoutPaymentMethod">
+            <option value="standard">طرق الدفع المتاحة حاليًا</option>
+            <option value="points">الدفع من رصيد النقاط (1 نقطة = 1 جنيه)</option>
+          </select>
+          <p id="checkoutPointsHint" class="muted">جاري معرفة رصيد النقاط...</p>
+          <p class="muted">عمولة المنصة 10% كاملة بلا كسور؛ يجب أن يكون إجمالي الطلب من مضاعفات 10 عند الدفع بالنقاط.</p>
+        </section>
+
         <p
           class="order-checkout-message"
           id="orderCheckoutMessage"></p>
@@ -236,6 +246,23 @@ export function openOrderCheckout(service) {
     input.addEventListener('change', updateTotal);
   });
 
+  (async () => {
+    try {
+      const user = auth.currentUser;
+      if (!user) return;
+      const token = await getIdToken(user, true);
+      const response = await fetch(`${API_BASE}/api/points/wallet`, { headers: { Authorization: `Bearer ${token}` } });
+      const result = await response.json().catch(() => ({}));
+      if (response.ok) {
+        modal.querySelector('#checkoutPointsHint').textContent = `رصيدك المتاح: ${Number(result.wallet?.availablePoints || 0).toLocaleString('ar-EG')} نقطة.`;
+      } else {
+        modal.querySelector('#checkoutPointsHint').textContent = 'يمكنك اختيار الدفع بالنقاط إذا كان لديك رصيد كافٍ.';
+      }
+    } catch {
+      modal.querySelector('#checkoutPointsHint').textContent = 'يمكنك اختيار الدفع بالنقاط إذا كان لديك رصيد كافٍ.';
+    }
+  })();
+
   modal
     .querySelector('#orderCheckoutSubmit')
     ?.addEventListener('click', async () => {
@@ -310,11 +337,36 @@ export function openOrderCheckout(service) {
           );
         }
 
-        message.textContent =
-          'تم إنشاء الطلب. افتح صفحة الطلبات لإكمال الدفع، وبعد تأكيد الدفع يستطيع البائع قبول الطلب.';
+        const paymentMethod = modal.querySelector('#checkoutPaymentMethod')?.value || 'standard';
+        if (paymentMethod === 'points') {
+          const payResponse = await fetch(`${API_BASE}/api/points/orders/pay`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ orderId: result.orderId })
+          });
+          const payResult = await payResponse.json().catch(() => ({}));
+          if (!payResponse.ok) {
+            message.textContent = payResult.error === 'INSUFFICIENT_POINTS'
+              ? 'تم إنشاء الطلب، لكن رصيد نقاطك غير كافٍ. اشحن النقاط أو افتح الطلبات لاستخدام وسيلة دفع أخرى.'
+              : payResult.error === 'INVALID_POINTS_AMOUNT'
+                ? 'سعر الطلب يحتوي على كسور. الدفع بالنقاط متاح فقط للمبالغ الصحيحة بدون كسور.'
+                : (payResult.error || 'تم إنشاء الطلب لكن لم يكتمل الدفع بالنقاط.');
+            button.disabled = true;
+            button.textContent = 'تم إنشاء الطلب';
+            message.textContent += ' سيتم فتح الطلب الآن لاختيار طريقة دفع أخرى أو إكماله لاحقًا.';
+            setTimeout(() => {
+              location.href = `/orders?order=${encodeURIComponent(result.orderId || '')}`;
+            }, 1300);
+            return;
+          }
+          message.textContent = `✅ تم دفع ${Number(payResult.totalPoints).toLocaleString('ar-EG')} نقطة. تم حجز صافي البائع حتى اكتمال الطلب.`;
+        } else {
+          message.textContent =
+            'تم إنشاء الطلب. افتح صفحة الطلبات لإكمال الدفع، وبعد تأكيد الدفع يستطيع البائع قبول الطلب.';
+        }
 
         button.textContent =
-          'تم إنشاء الطلب ✓';
+          paymentMethod === 'points' ? 'تم الدفع بالنقاط ✓' : 'تم إنشاء الطلب ✓';
 
         setTimeout(() => {
           location.href = `/orders?order=${encodeURIComponent(result.orderId || '')}`;
