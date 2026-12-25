@@ -67,13 +67,14 @@ function render(data) {
 
   const numberLabel = document.getElementById('pointsCollectionDetails');
   const topupButton = document.querySelector('#pointsTopupForm button[type="submit"]');
-  if (data.collectionNumber) {
-    numberLabel.textContent = 'رقم Vodafone Cash الرسمي للشحن: ' + data.collectionNumber;
-    if (topupButton) topupButton.disabled = false;
-  } else {
-    numberLabel.textContent = 'الشحن متوقف مؤقتًا: الإدارة لم تضف رقم Vodafone Cash الرسمي بعد. لا تحوّل لأي رقم غير معلن هنا.';
-    if (topupButton) topupButton.disabled = true;
+  if (numberLabel) {
+    if (data.collectionNumber) {
+      numberLabel.textContent = 'رقم Vodafone Cash الرسمي للشحن: ' + data.collectionNumber;
+    } else {
+      numberLabel.textContent = 'الشحن متوقف مؤقتًا: الإدارة لم تضف رقم Vodafone Cash الرسمي بعد. لا تحوّل لأي رقم غير معلن هنا.';
+    }
   }
+  if (topupButton) topupButton.disabled = !data.collectionNumber;
 
   const serviceSelect = document.getElementById('pointsFeatureService');
   serviceSelect.innerHTML = '<option value="">اختر خدمة معتمدة</option>' + (data.services || []).map(item =>
