@@ -61,6 +61,12 @@ jobs:
       - name: Test AI Team growth metrics
         run: npm run test:growth-metrics
 
+      - name: Test marketplace UX
+        run: |
+          node scripts/test-search-intent.cjs
+          node scripts/test-order-timeline.cjs
+          node scripts/test-seller-trust.cjs
+
       - name: Check server syntax
         run: |
           node --check server/server.js
