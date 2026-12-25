@@ -161,6 +161,7 @@ export function openOrderCheckout(service) {
             <option value="points">الدفع من رصيد النقاط (1 نقطة = 1 جنيه)</option>
           </select>
           <p id="checkoutPointsHint" class="muted">جاري معرفة رصيد النقاط...</p>
+          <p class="muted">عمولة المنصة 10% كاملة بلا كسور؛ يجب أن يكون إجمالي الطلب من مضاعفات 10 عند الدفع بالنقاط.</p>
         </section>
 
         <p
