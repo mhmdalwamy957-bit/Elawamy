@@ -59,7 +59,8 @@ function render(data) {
   const wallet = data.wallet || {};
   const stats = document.getElementById('pointsStats');
   stats.innerHTML = [
-    ['الرصيد المتاح', wallet.availablePoints],
+    ['الرصيد المتاح للشراء والاستخدام', wallet.availablePoints],
+    ['قابل للسحب من أرباح البيع المكتملة', wallet.withdrawablePoints],
     ['رصيد معلّق من الطلبات', wallet.pendingPoints],
     ['نقاط محجوزة للسحب', wallet.lockedPoints]
   ].map(([title, amount]) => `<div class="dashboard-stat"><span>${title}</span><strong>${number(amount)} <small>نقطة</small></strong><span class="muted">${number(amount)} ج.م</span></div>`).join('');

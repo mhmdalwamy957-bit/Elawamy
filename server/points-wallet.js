@@ -32,8 +32,11 @@ function walletDefaults(data = {}) {
     const n = Number(value ?? 0);
     return Number.isSafeInteger(n) && n >= 0 ? n : 0;
   };
+  const availablePoints = whole(data.availablePoints);
+  const withdrawablePoints = Math.min(availablePoints, whole(data.withdrawablePoints));
   return {
-    availablePoints: whole(data.availablePoints),
+    availablePoints,
+    withdrawablePoints,
     pendingPoints: whole(data.pendingPoints),
     lockedPoints: whole(data.lockedPoints),
     totalPurchasedPoints: whole(data.totalPurchasedPoints),
@@ -42,6 +45,11 @@ function walletDefaults(data = {}) {
     currency: 'EGP',
     pointValue: POINTS_PER_EGP
   };
+}
+
+function withdrawablePointsToConsume(wallet, amount) {
+  const nonWithdrawableAvailable = Math.max(0, wallet.availablePoints - wallet.withdrawablePoints);
+  return Math.max(0, amount - nonWithdrawableAvailable);
 }
 
 function txnRef(db) {
@@ -155,9 +163,11 @@ export async function requestPointsWithdrawal({ db, uid, amount, account }) {
     const walletSnap = await tx.get(walletRef);
     const wallet = walletDefaults(walletSnap.exists ? walletSnap.data() : {});
     if (wallet.availablePoints < points) throw new Error('INSUFFICIENT_POINTS');
+    if (wallet.withdrawablePoints < points) throw new Error('INSUFFICIENT_WITHDRAWABLE_POINTS');
     tx.set(walletRef, {
       ...wallet,
       availablePoints: wallet.availablePoints - points,
+      withdrawablePoints: wallet.withdrawablePoints - points,
       lockedPoints: wallet.lockedPoints + points,
       updatedAt: now()
     }, { merge: true });
@@ -211,6 +221,7 @@ export async function processPointsWithdrawal({ db, adminUid, withdrawalId, acti
         ...wallet,
         lockedPoints: wallet.lockedPoints - amount,
         availablePoints: wallet.availablePoints + amount,
+        withdrawablePoints: wallet.withdrawablePoints + amount,
         updatedAt: now()
       }, { merge: true });
       writeTxn(tx, db, {
@@ -245,9 +256,11 @@ export async function spendPointsOnFeature({ db, uid, serviceId }) {
     }
     const wallet = walletDefaults(walletSnap.exists ? walletSnap.data() : {});
     if (wallet.availablePoints < FEATURE_SERVICE_COST) throw new Error('INSUFFICIENT_POINTS');
+    const withdrawableUsed = withdrawablePointsToConsume(wallet, FEATURE_SERVICE_COST);
     tx.set(walletRef, {
       ...wallet,
       availablePoints: wallet.availablePoints - FEATURE_SERVICE_COST,
+      withdrawablePoints: wallet.withdrawablePoints - withdrawableUsed,
       totalSpentPoints: wallet.totalSpentPoints + FEATURE_SERVICE_COST,
       updatedAt: now()
     }, { merge: true });
@@ -281,9 +294,11 @@ export async function requestPointsVerification({ db, uid, details }) {
     if (previous?.status === 'pending') throw new Error('VERIFICATION_ALREADY_PENDING');
     const wallet = walletDefaults(walletSnap.exists ? walletSnap.data() : {});
     if (wallet.availablePoints < VERIFICATION_COST) throw new Error('INSUFFICIENT_POINTS');
+    const withdrawableUsed = withdrawablePointsToConsume(wallet, VERIFICATION_COST);
     tx.set(walletRef, {
       ...wallet,
       availablePoints: wallet.availablePoints - VERIFICATION_COST,
+      withdrawablePoints: wallet.withdrawablePoints - withdrawableUsed,
       totalSpentPoints: wallet.totalSpentPoints + VERIFICATION_COST,
       updatedAt: now()
     }, { merge: true });
@@ -444,9 +459,11 @@ export async function payOrderWithPoints({ db, uid, orderId }) {
     const seller = walletDefaults(sellerSnap.exists ? sellerSnap.data() : {});
     const platform = walletDefaults(platformSnap.exists ? platformSnap.data() : {});
     if (buyer.availablePoints < split.totalPoints) throw new Error('INSUFFICIENT_POINTS');
+    const buyerWithdrawablePointsUsed = withdrawablePointsToConsume(buyer, split.totalPoints);
     tx.set(buyerWalletRef, {
       ...buyer,
       availablePoints: buyer.availablePoints - split.totalPoints,
+      withdrawablePoints: buyer.withdrawablePoints - buyerWithdrawablePointsUsed,
       totalSpentPoints: buyer.totalSpentPoints + split.totalPoints,
       updatedAt: now()
     }, { merge: true });
@@ -484,6 +501,7 @@ export async function payOrderWithPoints({ db, uid, orderId }) {
       pointsAmount: split.totalPoints,
       pointsCommission: split.platformFee,
       sellerNetPoints: split.sellerNetPoints,
+      buyerWithdrawablePointsUsed,
       updatedAt: now()
     });
     return { ok: true, orderId, ...split, paymentProvider: 'points' };
@@ -512,6 +530,7 @@ export async function releasePointsOrder({ db, uid, orderId }) {
       ...seller,
       pendingPoints: seller.pendingPoints - sellerAmount,
       availablePoints: seller.availablePoints + sellerAmount,
+      withdrawablePoints: seller.withdrawablePoints + sellerAmount,
       totalEarnedPoints: seller.totalEarnedPoints + sellerAmount,
       updatedAt: now()
     }, { merge: true });
@@ -554,7 +573,8 @@ export async function cancelPointsOrder({ db, uid, orderId }) {
     const total = toWholePoints(order.pointsAmount, { min: 1, max: 100000 });
     const sellerAmount = toWholePoints(order.sellerNetPoints, { min: 0, max: 100000 });
     const fee = toWholePoints(order.pointsCommission, { min: 0, max: 100000 });
-    if (total === null || sellerAmount === null || fee === null) throw new Error('INVALID_POINTS_ORDER');
+    const buyerWithdrawablePointsUsed = toWholePoints(order.buyerWithdrawablePointsUsed ?? 0, { min: 0, max: total ?? 0 });
+    if (total === null || sellerAmount === null || fee === null || buyerWithdrawablePointsUsed === null) throw new Error('INVALID_POINTS_ORDER');
     const buyerRef = db.collection('pointWallets').doc(uid);
     const sellerRef = db.collection('pointWallets').doc(order.sellerId);
     const platformRef = db.collection('pointPlatformWallets').doc('main');
@@ -562,10 +582,12 @@ export async function cancelPointsOrder({ db, uid, orderId }) {
     const buyer = walletDefaults(buyerSnap.exists ? buyerSnap.data() : {});
     const seller = walletDefaults(sellerSnap.exists ? sellerSnap.data() : {});
     const platform = walletDefaults(platformSnap.exists ? platformSnap.data() : {});
-    if (seller.pendingPoints < sellerAmount || platform.pendingPoints < fee) throw new Error('POINTS_ESCROW_MISMATCH');
+    if (seller.pendingPoints < sellerAmount || platform.pendingPoints < fee || buyer.totalSpentPoints < total) throw new Error('POINTS_ESCROW_MISMATCH');
     tx.set(buyerRef, {
       ...buyer,
       availablePoints: buyer.availablePoints + total,
+      withdrawablePoints: buyer.withdrawablePoints + buyerWithdrawablePointsUsed,
+      totalSpentPoints: buyer.totalSpentPoints - total,
       updatedAt: now()
     }, { merge: true });
     tx.set(sellerRef, {

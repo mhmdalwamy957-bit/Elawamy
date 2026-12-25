@@ -2996,7 +2996,9 @@ app.post(
         ORDER_NOT_DELIVERED: 409,
         ORDER_NOT_FUNDED: 409,
         INVALID_FINANCIAL_DATA: 409,
-        SELLER_PENDING_BALANCE_MISMATCH: 409
+        SELLER_PENDING_BALANCE_MISMATCH: 409,
+        INVALID_POINTS_ORDER: 409,
+        POINTS_ESCROW_MISMATCH: 409
       }[error?.message] || 500;
       return res.status(status).json({
         error: status === 500 ? 'Could not complete order' : error.message
@@ -3070,7 +3072,9 @@ app.post(
         XPAY_PAYMENT_INTENT_MISSING: 409,
         XPAY_PAYMENT_PENDING_CANNOT_CANCEL: 409,
         XPAY_NOT_CONFIGURED: 503,
-        ORDER_REFUND_STATE_INVALID: 409
+        ORDER_REFUND_STATE_INVALID: 409,
+        INVALID_POINTS_ORDER: 409,
+        POINTS_ESCROW_MISMATCH: 409
       }[error?.message] || error?.status || 500;
       return res.status(status).json({
         error: status === 500 ? 'Could not cancel order' : (error?.code || error?.message)
