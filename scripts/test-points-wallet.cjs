@@ -13,7 +13,8 @@ const assert = require('node:assert/strict');
   assert.throws(() => splitPointsCommission(15), error => error.message === 'POINTS_COMMISSION_REQUIRES_WHOLE_POINT_PERCENT');
   assert.throws(() => splitPointsCommission(0), error => error.message === 'INVALID_POINTS_AMOUNT');
 
-  const serverSource = require('node:fs').readFileSync(new URL('../server/server.js', import.meta.url), 'utf8');
+  const path = require('node:path');
+  const serverSource = require('node:fs').readFileSync(path.join(__dirname, '../server/server.js'), 'utf8');
   assert.ok(serverSource.includes("['escrowed', 'direct_paid', 'points_escrowed']"), 'seller acceptance must allow escrowed points orders');
 
   // Purchased and promotional points are spent first; sale earnings remain withdrawable.
