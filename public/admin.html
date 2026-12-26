@@ -86,6 +86,15 @@
           <div class="dashboard-stat"><span>عمولة معلّقة من الطلبات</span><strong>— نقطة</strong></div>
           <div class="dashboard-stat"><span>إجمالي عمولة المنصة</span><strong>— نقطة</strong></div>
         </div>
+        <div class="card" style="padding:16px;margin:16px 0">
+          <div class="admin-section-head">
+            <h3>تسوية أرصدة النقاط</h3>
+            <button class="btn small" id="runPointsReconciliation" type="button">فحص التسوية</button>
+          </div>
+          <p class="muted">فحص قراءة فقط يقارن الطلبات المدفوعة بالنقاط والأرصدة المعلّقة للبائعين والمنصة. لا يغيّر أي رصيد أو معاملة.</p>
+          <p id="pointsReconciliationStatus" role="status" aria-live="polite">لم يتم إجراء فحص في الجلسة دي.</p>
+          <div id="pointsReconciliationResults"></div>
+        </div>
         <h3>طلبات الشحن المعلّقة</h3>
         <div id="adminPointsTopups"><p class="muted">جاري التحميل...</p></div>
         <h3>طلبات السحب المعلّقة</h3>
@@ -181,5 +190,5 @@
 
 <script type="module" src="/js/admin.js?v=20261018-barber-approval-01"></script>
 <script type="module" src="/js/site-nav.js"></script><script type="module" src="/js/affiliate-tracker.js"></script><script type="module" src="/js/admin-v6.js"></script>
-<script type="module" src="/js/admin-points-wallet.js?v=20261225-points-01"></script><script>document.getElementById('closeAdminUserDetails')?.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('close-admin-user-details')));document.querySelector('[data-close-user-details]')?.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('close-admin-user-details')));window.addEventListener('close-admin-user-details',()=>{const m=document.getElementById('adminUserDetailsModal');if(m){m.hidden=true;document.body.classList.remove('admin-modal-open');}});document.addEventListener('keydown',e=>{if(e.key==='Escape'){const m=document.getElementById('adminUserDetailsModal');if(m&&!m.hidden){m.hidden=true;document.body.classList.remove('admin-modal-open');}}});</script></body>
+<script type="module" src="/js/admin-points-wallet.js?v=20261226-reconciliation-01"></script><script>document.getElementById('closeAdminUserDetails')?.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('close-admin-user-details')));document.querySelector('[data-close-user-details]')?.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('close-admin-user-details')));window.addEventListener('close-admin-user-details',()=>{const m=document.getElementById('adminUserDetailsModal');if(m){m.hidden=true;document.body.classList.remove('admin-modal-open');}});document.addEventListener('keydown',e=>{if(e.key==='Escape'){const m=document.getElementById('adminUserDetailsModal');if(m&&!m.hidden){m.hidden=true;document.body.classList.remove('admin-modal-open');}}});</script></body>
 </html>
