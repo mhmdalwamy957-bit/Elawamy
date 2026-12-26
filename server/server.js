@@ -5404,6 +5404,7 @@ app.post(
 app.get(
   '/api/ai/team/health',
   requireFirebaseUser,
+  rateLimit({ name: 'ai-team-health-probes', maxRequests: 10, windowMs: 60000 }),
   async (req, res) => {
     if (req.user.admin !== true) {
       return res.status(403).json({ error: 'Admin access required' });

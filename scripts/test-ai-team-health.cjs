@@ -88,6 +88,7 @@ const path = require('node:path');
   assert.match(server, /getElaWamyAiTeamHealth/);
   assert.match(server, /'\/api\/ai\/team\/health'/);
   assert.match(server, /req\.user\.admin !== true/);
+  assert.match(server, /name: 'ai-team-health-probes'/);
   assert.match(html, /id="teamHealthPanel"/);
   assert.match(html, /id="teamHealthRefreshButton"/);
   assert.match(html, /id="teamHealthGrid"/);
