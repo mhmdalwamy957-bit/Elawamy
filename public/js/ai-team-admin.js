@@ -451,7 +451,11 @@ async function loadAdminAuditLogs() {
 
 const TEAM_HEALTH_SERVICES = [
   { key: 'backend', label: 'خادم Vercel', ok: 'يعمل' },
-  { key: 'firestore', label: 'قاعدة Firestore', ok: 'متصلة' },
+  { key: 'firestore', label: 'اتصال Firestore', ok: 'متصل' },
+  { key: 'serviceCatalog', label: 'كتالوج الخدمات', ok: 'قابل للقراءة' },
+  { key: 'orders', label: 'بيانات الطلبات', ok: 'قابلة للقراءة' },
+  { key: 'pointsLedger', label: 'دفتر معاملات النقاط', ok: 'قابل للقراءة' },
+  { key: 'pointsPlatformWallet', label: 'محفظة المنصة', ok: 'قابلة للقراءة' },
   { key: 'supabaseStorage', label: 'تخزين الملفات', ok: 'متصل' },
   { key: 'gemini', label: 'إعداد Gemini', ok: 'الإعداد موجود', missing: 'غير مضبوط' },
   { key: 'openRouter', label: 'إعداد OpenRouter', ok: 'الإعداد موجود', missing: 'غير مضبوط' },

@@ -13,7 +13,7 @@
     "test:cpp": "node scripts/check-cpp.cjs --self-test",
     "test:offline-drafts": "node scripts/test-service-draft.cjs",
     "test:growth-metrics": "node scripts/test-ai-team-growth.cjs",
-    "test:points-wallet": "node scripts/test-points-wallet.cjs"
+    "test:points-wallet": "node scripts/test-points-wallet.cjs && node scripts/test-points-wallet-reconciliation.cjs"
   },
   "engines": {
     "node": ">=18"

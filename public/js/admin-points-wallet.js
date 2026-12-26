@@ -86,6 +86,69 @@ async function loadQueues() {
     withdrawalsBox.innerHTML = '<div class="empty">تعذر تحميل الطلبات.</div>';
   }
 }
+const reconciliationButton = document.getElementById('runPointsReconciliation');
+const reconciliationStatus = document.getElementById('pointsReconciliationStatus');
+const reconciliationResults = document.getElementById('pointsReconciliationResults');
+
+async function runPointsReconciliation() {
+  if (!reconciliationButton || !reconciliationStatus || !reconciliationResults) return;
+  reconciliationButton.disabled = true;
+  reconciliationStatus.textContent = 'جاري فحص الأرصدة المعلّقة...';
+  reconciliationResults.replaceChildren();
+  try {
+    const report = await call('/api/admin/points/reconciliation');
+    const stateText = report.status === 'balanced' && report.complete
+      ? 'الأرصدة متطابقة في كل السجلات التي تم فحصها.'
+      : report.status === 'incomplete'
+        ? 'الفحص جزئي بسبب حد العينة. لا تعتبر النتيجة تأكيدًا على توازن كل السجلات.'
+        : 'تم اكتشاف فروق تحتاج مراجعة إدارية.';
+    reconciliationStatus.textContent = stateText;
+
+    const cards = [
+      ['طلبات معلّقة تم فحصها', report.checkedOrders],
+      ['أرصدة بائعين تم فحصها', report.checkedSellerWallets],
+      ['المعلّق المتوقع للبائعين', report.expectedSellerPendingPoints],
+      ['المعلّق الفعلي للبائعين', report.actualSellerPendingPoints],
+      ['عمولة المنصة المتوقعة معلّقة', report.expectedPlatformPendingPoints],
+      ['عمولة المنصة الفعلية معلّقة', report.actualPlatformPendingPoints],
+      ['عدد الفروق', report.discrepancyCount]
+    ];
+    reconciliationResults.innerHTML = '<div class="dashboard-stats">' + cards.map(([label, value]) =>
+      '<div class="dashboard-stat"><span>' + esc(label) + '</span><strong>' +
+      (value === null || value === undefined ? 'غير متاح' : fmt(value)) + '</strong></div>'
+    ).join('') + '</div>';
+
+    const issues = Array.isArray(report.discrepancies) ? report.discrepancies : [];
+    if (issues.length) {
+      const labels = {
+        invalid_order_split: 'بيانات توزيع الطلب غير صحيحة',
+        seller_pending_mismatch: 'فرق في رصيد البائع المعلّق',
+        invalid_seller_pending_balance: 'رصيد البائع ليس عددًا صحيحًا',
+        platform_pending_mismatch: 'فرق في رصيد عمولة المنصة',
+        invalid_platform_pending_balance: 'رصيد المنصة ليس عددًا صحيحًا'
+      };
+      reconciliationResults.innerHTML += '<h4>تفاصيل تحتاج مراجعة</h4>' + issues.map(item =>
+        '<article class="card" style="padding:12px;margin:8px 0"><strong>' +
+        esc(labels[item.type] || 'ملاحظة تسوية') + '</strong><p>' + esc(item.reference || '') +
+        '</p><p>المتوقع: ' + (item.expectedPoints === null ? 'غير متاح' : fmt(item.expectedPoints)) +
+        ' · الفعلي: ' + (item.actualPoints === null ? 'غير متاح' : fmt(item.actualPoints)) +
+        '</p></article>'
+      ).join('');
+    } else {
+      reconciliationResults.innerHTML += '<p class="muted">لا توجد فروق في السجلات التي تم فحصها.</p>';
+    }
+    if (!report.complete) {
+      reconciliationResults.innerHTML += '<p class="muted">وصل الفحص إلى حد العينة (' + fmt(report.sampleLimit) +
+        '). اعتمد على مراجعة أوسع قبل أي استنتاج نهائي.</p>';
+    }
+  } catch (error) {
+    reconciliationStatus.textContent = 'تعذر إجراء فحص التسوية: ' + error.message;
+  } finally {
+    reconciliationButton.disabled = false;
+  }
+}
+
+reconciliationButton?.addEventListener('click', runPointsReconciliation);
 refreshButton?.addEventListener('click', loadQueues);
 onAuthStateChanged(auth, async user => {
   if (!user) return;

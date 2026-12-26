@@ -22,8 +22,9 @@ export function toWholePoints(value, { min = 0, max = 100000 } = {}) {
 export function splitPointsCommission(totalPoints) {
   const total = toWholePoints(totalPoints, { min: 1, max: 100000 });
   if (total === null) throw new Error('INVALID_POINTS_AMOUNT');
-  if (total % 10 !== 0) throw new Error('POINTS_COMMISSION_REQUIRES_WHOLE_POINT_PERCENT');
-  const platformFee = total / 10;
+  // Points are indivisible: round the fee down so the seller is never charged
+  // more than the configured 10% rate. The remainder stays with the seller.
+  const platformFee = Math.floor((total * COMMISSION_PERCENT) / 100);
   return { totalPoints: total, platformFee, sellerNetPoints: total - platformFee };
 }
 

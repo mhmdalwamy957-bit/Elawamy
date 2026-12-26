@@ -91,6 +91,7 @@ import {
   releasePointsOrder,
   cancelPointsOrder
 } from './points-wallet.js';
+import { getPointsWalletReconciliation } from './points-wallet-reconciliation.js';
 import {
   XPayApiError,
   getXPayConfig,
@@ -3218,6 +3219,21 @@ app.get('/api/admin/points/queues', requireFirebaseUser, rateLimit({ name: 'admi
   }
 });
 
+app.get('/api/admin/points/reconciliation',
+  requireFirebaseUser,
+  rateLimit({ name: 'admin-points-reconciliation', maxRequests: 10, windowMs: 60000 }),
+  async (req, res) => {
+    if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
+    try {
+      const report = await getPointsWalletReconciliation({ db: admin.firestore() });
+      return res.json(report);
+    } catch (error) {
+      console.error('ADMIN POINTS RECONCILIATION ERROR:', error?.message || error);
+      return res.status(500).json({ error: 'تعذر إجراء فحص تسوية النقاط.' });
+    }
+  }
+);
+
 app.post('/api/admin/points/topups/process', requireFirebaseUser, rateLimit({ name: 'admin-points-topup-process', maxRequests: 30 }), async (req, res) => {
   try {
     if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
@@ -3329,11 +3345,9 @@ app.post('/api/points/orders/pay', requireFirebaseUser, requireUserPermission('b
     if (!orderId) return res.status(400).json({ error: 'orderId is required' });
     return res.json(await payOrderWithPoints({ db: admin.firestore(), uid: req.user.uid, orderId }));
   } catch (error) {
-    const status = ({ ORDER_NOT_FOUND: 404, NOT_ORDER_BUYER: 403, ORDER_NOT_PAYABLE: 409, INVALID_SELLER: 409, INVALID_POINTS_AMOUNT: 400, POINTS_COMMISSION_REQUIRES_WHOLE_POINT_PERCENT: 400, INSUFFICIENT_POINTS: 409 })[error?.message] || 500;
+    const status = ({ ORDER_NOT_FOUND: 404, NOT_ORDER_BUYER: 403, ORDER_NOT_PAYABLE: 409, INVALID_SELLER: 409, INVALID_POINTS_AMOUNT: 400, INSUFFICIENT_POINTS: 409 })[error?.message] || 500;
     if (status >= 500) console.error('POINTS ORDER PAYMENT ERROR:', error?.message || error);
-    return res.status(status).json({ error: error?.message === 'POINTS_COMMISSION_REQUIRES_WHOLE_POINT_PERCENT'
-      ? 'قيمة الطلب لازم تكون من مضاعفات 10 حتى تكون عمولة 10% عددًا صحيحًا من النقاط بدون كسور.'
-      : status >= 500 ? 'تعذر الدفع بالنقاط.' : error.message });
+    return res.status(status).json({ error: status >= 500 ? 'تعذر الدفع بالنقاط.' : error.message });
   }
 });
 
@@ -5390,6 +5404,7 @@ app.post(
 app.get(
   '/api/ai/team/health',
   requireFirebaseUser,
+  rateLimit({ name: 'ai-team-health-probes', maxRequests: 10, windowMs: 60000 }),
   async (req, res) => {
     if (req.user.admin !== true) {
       return res.status(403).json({ error: 'Admin access required' });
