@@ -11,13 +11,19 @@ const path = require('node:path');
   const now = () => baseTime + tick++ * 7;
   const firestore = {
     collection(name) {
-      assert.equal(name, '_systemHealth');
-      return {
-        doc(id) {
-          assert.equal(id, 'read-only-probe');
-          return { get: async () => ({ exists: false }) };
-        }
-      };
+      if (name === '_systemHealth' || name === 'pointPlatformWallets') {
+        return {
+          doc(id) {
+            assert.equal(id, name === '_systemHealth' ? 'read-only-probe' : 'main');
+            return { get: async () => ({ exists: false }) };
+          }
+        };
+      }
+      assert.ok(['services', 'orders', 'pointTransactions'].includes(name));
+      return { limit: count => {
+        assert.equal(count, 1);
+        return { get: async () => ({ docs: [] }) };
+      } };
     }
   };
   const supabase = {
@@ -37,6 +43,10 @@ const path = require('node:path');
   assert.equal(healthy.overallStatus, 'healthy');
   assert.equal(healthy.services.backend.status, 'ok');
   assert.equal(healthy.services.firestore.status, 'ok');
+  assert.equal(healthy.services.serviceCatalog.status, 'ok');
+  assert.equal(healthy.services.orders.status, 'ok');
+  assert.equal(healthy.services.pointsLedger.status, 'ok');
+  assert.equal(healthy.services.pointsPlatformWallet.status, 'ok');
   assert.equal(healthy.services.supabaseStorage.status, 'ok');
   assert.equal(healthy.services.gemini.status, 'configured');
   assert.equal(healthy.services.openRouter.status, 'configured');
@@ -45,12 +55,19 @@ const path = require('node:path');
   assert.ok(Number.isFinite(Date.parse(healthy.checkedAt)));
 
   const failing = await getElaWamyAiTeamHealth({
-    firestore: { collection: () => ({ doc: () => ({ get: async () => { throw new Error('private firestore project and token'); } }) }) },
+    firestore: { collection: () => ({
+      doc: () => ({ get: async () => { throw new Error('private firestore project and token'); } }),
+      limit: () => ({ get: async () => { throw new Error('private firestore project and token'); } })
+    }) },
     supabase: { storage: { getBucket: async () => ({ data: null, error: new Error('private storage url and service key') }) } },
     env: {}, now
   });
   assert.equal(failing.overallStatus, 'degraded');
   assert.equal(failing.services.firestore.status, 'error');
+  assert.equal(failing.services.serviceCatalog.status, 'error');
+  assert.equal(failing.services.orders.status, 'error');
+  assert.equal(failing.services.pointsLedger.status, 'error');
+  assert.equal(failing.services.pointsPlatformWallet.status, 'error');
   assert.equal(failing.services.supabaseStorage.status, 'error');
   assert.equal(failing.services.gemini.status, 'missing');
   assert.equal(failing.services.openRouter.status, 'missing');
@@ -60,6 +77,8 @@ const path = require('node:path');
   const attention = await getElaWamyAiTeamHealth({ firestore, supabase, env: {}, now });
   assert.equal(attention.overallStatus, 'attention');
   assert.equal(attention.services.firestore.status, 'ok');
+  assert.equal(attention.services.serviceCatalog.status, 'ok');
+  assert.equal(attention.services.pointsLedger.status, 'ok');
 
   const server = fs.readFileSync(path.join(__dirname, '../server/server.js'), 'utf8');
   const html = fs.readFileSync(path.join(__dirname, '../public/ai-team-admin.html'), 'utf8');
@@ -77,7 +96,7 @@ const path = require('node:path');
   assert.match(ui, /teamHealthStatus\.textContent/);
   assert.match(packageJson.scripts['test:ai-team'], /test-ai-team-health\.cjs/);
 
-  console.log('AI Team health tests passed: read-only probes, bounded latency, private error redaction, configuration status, admin-only route, and dashboard wiring.');
+  console.log('AI Team health tests passed: read-only infrastructure and marketplace/points collection probes, bounded latency, private error redaction, configuration status, admin-only route, and dashboard wiring.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

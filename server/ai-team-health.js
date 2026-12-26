@@ -37,9 +37,32 @@ export async function getElaWamyAiTeamHealth({
     throw new Error('AI_TEAM_HEALTH_STORAGE_UNAVAILABLE');
   }
 
-  const [firestoreStatus, storageStatus] = await Promise.all([
+  const [
+    firestoreStatus,
+    catalogStatus,
+    ordersStatus,
+    pointsLedgerStatus,
+    pointsPlatformWalletStatus,
+    storageStatus
+  ] = await Promise.all([
     measureElaWamyHealthProbe(
       () => firestore.collection('_systemHealth').doc('read-only-probe').get(),
+      now
+    ),
+    measureElaWamyHealthProbe(
+      () => firestore.collection('services').limit(1).get(),
+      now
+    ),
+    measureElaWamyHealthProbe(
+      () => firestore.collection('orders').limit(1).get(),
+      now
+    ),
+    measureElaWamyHealthProbe(
+      () => firestore.collection('pointTransactions').limit(1).get(),
+      now
+    ),
+    measureElaWamyHealthProbe(
+      () => firestore.collection('pointPlatformWallets').doc('main').get(),
       now
     ),
     measureElaWamyHealthProbe(async () => {
@@ -51,13 +74,24 @@ export async function getElaWamyAiTeamHealth({
   const services = {
     backend: { status: 'ok' },
     firestore: firestoreStatus,
+    serviceCatalog: catalogStatus,
+    orders: ordersStatus,
+    pointsLedger: pointsLedgerStatus,
+    pointsPlatformWallet: pointsPlatformWalletStatus,
     supabaseStorage: storageStatus,
     gemini: { status: env.GEMINI_API_KEY ? 'configured' : 'missing' },
     openRouter: { status: env.OPENROUTER_API_KEY ? 'configured' : 'missing' },
     webPush: { status: env.FCM_VAPID_KEY ? 'configured' : 'default' }
   };
 
-  const infrastructureFailed = firestoreStatus.status === 'error' || storageStatus.status === 'error';
+  const infrastructureFailed = [
+    firestoreStatus,
+    catalogStatus,
+    ordersStatus,
+    pointsLedgerStatus,
+    pointsPlatformWalletStatus,
+    storageStatus
+  ].some(item => item.status === 'error');
   const aiConfigurationMissing = services.gemini.status === 'missing' || services.openRouter.status === 'missing';
 
   return {
