@@ -53,6 +53,21 @@ export function withdrawablePointsToConsume(wallet, amount) {
   return Math.max(0, amount - nonWithdrawableAvailable);
 }
 
+export function buildPointsWithdrawalId(uid, idempotencyKey) {
+  const owner = String(uid || '').trim();
+  const key = String(idempotencyKey || '').trim();
+  if (!owner || !/^[A-Za-z0-9_-]{16,128}$/.test(key)) {
+    throw new Error('INVALID_WITHDRAWAL_IDEMPOTENCY_KEY');
+  }
+  return 'wd_' + crypto.createHash('sha256').update(owner + String.fromCharCode(0) + key).digest('hex');
+}
+
+function pointsWithdrawalFingerprint(amountPoints, phone) {
+  return crypto.createHash('sha256')
+    .update(String(amountPoints) + String.fromCharCode(0) + String(phone))
+    .digest('hex');
+}
+
 function txnRef(db) {
   return db.collection('pointTransactions').doc();
 }
@@ -75,17 +90,17 @@ export async function getPointsOverview({ db, uid }) {
   const walletRef = db.collection('pointWallets').doc(uid);
   const [walletSnap, txSnap, topupSnap, withdrawalSnap, servicesSnap] = await Promise.all([
     walletRef.get(),
-    db.collection('pointTransactions').where('userId', '==', uid).limit(100).get(),
-    db.collection('pointTopUps').where('userId', '==', uid).limit(50).get(),
-    db.collection('pointWithdrawals').where('userId', '==', uid).limit(50).get(),
+    db.collection('pointTransactions').where('userId', '==', uid).orderBy('createdAt', 'desc').limit(100).get(),
+    db.collection('pointTopUps').where('userId', '==', uid).orderBy('createdAt', 'desc').limit(50).get(),
+    db.collection('pointWithdrawals').where('userId', '==', uid).orderBy('createdAt', 'desc').limit(50).get(),
     db.collection('services').where('ownerId', '==', uid).limit(100).get()
   ]);
   const wallet = walletDefaults(walletSnap.exists ? walletSnap.data() : {});
   return {
     wallet,
-    transactions: txSnap.docs.map(item => ({ id: item.id, ...item.data() })).sort((a, b) => timestampMillis(b.createdAt) - timestampMillis(a.createdAt)).slice(0, 30),
-    topups: topupSnap.docs.map(item => { const data = { id: item.id, ...item.data() }; delete data.proofPath; return data; }).sort((a, b) => timestampMillis(b.createdAt) - timestampMillis(a.createdAt)).slice(0, 10),
-    withdrawals: withdrawalSnap.docs.map(item => ({ id: item.id, ...item.data() })).sort((a, b) => timestampMillis(b.createdAt) - timestampMillis(a.createdAt)).slice(0, 10),
+    transactions: txSnap.docs.slice(0, 30).map(item => ({ id: item.id, ...item.data() })),
+    topups: topupSnap.docs.slice(0, 10).map(item => { const data = { id: item.id, ...item.data() }; delete data.proofPath; return data; }),
+    withdrawals: withdrawalSnap.docs.slice(0, 10).map(item => ({ id: item.id, ...item.data() })),
     services: servicesSnap.docs.filter(item => item.data()?.status === 'approved').map(item => ({ id: item.id, name: item.data()?.name || 'خدمة', featuredUntil: item.data()?.featuredUntil || null }))
   };
 }
@@ -153,14 +168,35 @@ export async function processPointsTopUp({ db, adminUid, topupId, action, note =
   return result;
 }
 
-export async function requestPointsWithdrawal({ db, uid, amount, account }) {
+export async function requestPointsWithdrawal({ db, uid, amount, account, idempotencyKey }) {
   const points = toWholePoints(amount, { min: WITHDRAWAL_MIN, max: 100000 });
   if (points === null) throw new Error('WITHDRAWAL_MINIMUM_200_WHOLE_POINTS');
   const phone = String(account ?? '').replace(/\s+/g, '');
   if (!/^01\d{9}$/.test(phone)) throw new Error('INVALID_VODAFONE_CASH_NUMBER');
+
+  // The same browser retry resolves to the same document. Firestore transaction
+  // retries ensure parallel requests cannot reserve a user's balance twice.
+  const withdrawalId = buildPointsWithdrawalId(uid, idempotencyKey);
+  const requestFingerprint = pointsWithdrawalFingerprint(points, phone);
   const walletRef = db.collection('pointWallets').doc(uid);
-  const withdrawalRef = db.collection('pointWithdrawals').doc();
-  await db.runTransaction(async tx => {
+  const withdrawalRef = db.collection('pointWithdrawals').doc(withdrawalId);
+
+  return db.runTransaction(async tx => {
+    const withdrawalSnap = await tx.get(withdrawalRef);
+    if (withdrawalSnap.exists) {
+      const previous = withdrawalSnap.data() || {};
+      if (previous.userId !== uid || previous.requestFingerprint !== requestFingerprint) {
+        throw new Error('WITHDRAWAL_IDEMPOTENCY_KEY_REUSED');
+      }
+      return {
+        ok: true,
+        withdrawalId,
+        amountPoints: points,
+        status: String(previous.status || 'pending'),
+        alreadyRequested: true
+      };
+    }
+
     const walletSnap = await tx.get(walletRef);
     const wallet = walletDefaults(walletSnap.exists ? walletSnap.data() : {});
     if (wallet.availablePoints < points) throw new Error('INSUFFICIENT_POINTS');
@@ -177,16 +213,17 @@ export async function requestPointsWithdrawal({ db, uid, amount, account }) {
       amountPoints: points,
       method: 'vodafone_cash',
       account: phone,
+      requestFingerprint,
       status: 'pending',
       createdAt: now(),
       updatedAt: now()
     });
     writeTxn(tx, db, {
       userId: uid, type: 'withdrawal_hold', direction: 'debit', amountPoints: points,
-      status: 'pending', referenceId: withdrawalRef.id, note: 'حجز النقاط لحين تحويل Vodafone Cash'
+      status: 'pending', referenceId: withdrawalId, note: 'حجز النقاط لحين تحويل Vodafone Cash'
     });
+    return { ok: true, withdrawalId, amountPoints: points, status: 'pending', alreadyRequested: false };
   });
-  return { ok: true, withdrawalId: withdrawalRef.id, amountPoints: points, status: 'pending' };
 }
 
 export async function processPointsWithdrawal({ db, adminUid, withdrawalId, action, transferReference = '', note = '' }) {
