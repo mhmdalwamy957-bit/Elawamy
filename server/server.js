@@ -3180,11 +3180,20 @@ app.get('/api/admin/points/queues', requireFirebaseUser, rateLimit({ name: 'admi
     if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
     const db = admin.firestore();
     const [topupsSnap, withdrawalsSnap, platformSnap] = await Promise.all([
-      db.collection('pointTopUps').where('status', '==', 'pending').orderBy('createdAt', 'desc').limit(251).get(),
-      db.collection('pointWithdrawals').where('status', '==', 'pending').orderBy('createdAt', 'desc').limit(251).get(),
+      // Status has a single-field index; sort the bounded pending sample in memory
+      // so hosting-only release workflows do not need a separate Firestore index deploy.
+      db.collection('pointTopUps').where('status', '==', 'pending').limit(1001).get(),
+      db.collection('pointWithdrawals').where('status', '==', 'pending').limit(1001).get(),
       db.collection('pointPlatformWallets').doc('main').get()
     ]);
-    const topups = await Promise.all(topupsSnap.docs.slice(0, 250).map(async item => {
+    const createdAtMillis = value => {
+      if (value?.toMillis) return value.toMillis();
+      const milliseconds = new Date(value || 0).getTime();
+      return Number.isFinite(milliseconds) ? milliseconds : 0;
+    };
+    const newestFirst = (left, right) =>
+      createdAtMillis(right.data()?.createdAt) - createdAtMillis(left.data()?.createdAt);
+    const topups = await Promise.all(topupsSnap.docs.slice().sort(newestFirst).slice(0, 250).map(async item => {
       const data = item.data() || {};
       let proofUrl = '';
       if (data.proofPath) {
@@ -3195,7 +3204,7 @@ app.get('/api/admin/points/queues', requireFirebaseUser, rateLimit({ name: 'admi
       try { user = await admin.auth().getUser(data.userId); } catch {}
       return { id: item.id, ...data, proofPath: undefined, proofUrl, email: user.email || '' };
     }));
-    const withdrawals = await Promise.all(withdrawalsSnap.docs.slice(0, 250).map(async item => {
+    const withdrawals = await Promise.all(withdrawalsSnap.docs.slice().sort(newestFirst).slice(0, 250).map(async item => {
       const data = item.data() || {};
       let user = {};
       try { user = await admin.auth().getUser(data.userId); } catch {}
