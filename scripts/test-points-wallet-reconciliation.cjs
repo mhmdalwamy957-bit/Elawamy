@@ -160,6 +160,9 @@ function mockDb({ orders = [], withdrawals = [], wallets = {}, platform = undefi
   assert.match(html, /id="pointsReconciliationResults"/);
   assert.match(ui, /call\('\/api\/admin\/points\/reconciliation'\)/);
   assert.match(ui, /runPointsReconciliation/);
+  assert.match(ui, /report\.checkedWithdrawals/);
+  assert.match(ui, /report\.expectedWithdrawalLockedPoints/);
+  assert.match(ui, /report\.actualWithdrawalLockedPoints/);
   assert.match(packageJson.scripts['test:points-wallet'], /test-points-wallet-reconciliation\.cjs/);
 
   console.log('Points wallet reconciliation tests passed: seller/platform escrow, withdrawal locks, mismatches, malformed splits, bounded samples, read-only behavior, admin-only route, and dashboard wiring.');
