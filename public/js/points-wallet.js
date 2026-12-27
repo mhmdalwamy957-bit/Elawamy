@@ -207,7 +207,9 @@ async function load(user) {
     } catch (error) {
       const text = error.message === 'WITHDRAWAL_IDEMPOTENCY_KEY_REUSED'
         ? 'هناك محاولة سحب سابقة مرتبطة بهذا الطلب. راجع طلبات السحب قبل إرسال طلب جديد، ولا تغيّر البيانات حتى تتأكد من حالة المحاولة.'
-        : error.message;
+        : error.message === 'WITHDRAWAL_ALREADY_PENDING'
+          ? 'لديك طلب سحب معلّق بالفعل. انتظر اعتماده أو رفضه قبل إنشاء طلب سحب آخر.'
+          : error.message;
       message('pointsWithdrawalMessage', '❌ ' + text, true);
     } finally { button.disabled = false; }
   };
