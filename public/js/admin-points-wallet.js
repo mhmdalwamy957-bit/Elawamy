@@ -112,7 +112,7 @@ async function runPointsReconciliation() {
   try {
     const report = await call('/api/admin/points/reconciliation');
     const stateText = report.status === 'balanced' && report.complete
-      ? 'الأرصدة متطابقة في كل السجلات التي تم فحصها.'
+      ? 'الأرصدة المعلّقة وأقفال السحب متطابقة في كل السجلات التي تم فحصها.'
       : report.status === 'incomplete'
         ? 'الفحص جزئي بسبب حد العينة. لا تعتبر النتيجة تأكيدًا على توازن كل السجلات.'
         : 'تم اكتشاف فروق تحتاج مراجعة إدارية.';
@@ -125,6 +125,9 @@ async function runPointsReconciliation() {
       ['المعلّق الفعلي للبائعين', report.actualSellerPendingPoints],
       ['عمولة المنصة المتوقعة معلّقة', report.expectedPlatformPendingPoints],
       ['عمولة المنصة الفعلية معلّقة', report.actualPlatformPendingPoints],
+      ['طلبات سحب تم فحصها', report.checkedWithdrawals],
+      ['أقفال السحب المتوقعة', report.expectedWithdrawalLockedPoints],
+      ['أقفال السحب الفعلية', report.actualWithdrawalLockedPoints],
       ['عدد الفروق', report.discrepancyCount]
     ];
     reconciliationResults.innerHTML = '<div class="dashboard-stats">' + cards.map(([label, value]) =>
@@ -139,7 +142,10 @@ async function runPointsReconciliation() {
         seller_pending_mismatch: 'فرق في رصيد البائع المعلّق',
         invalid_seller_pending_balance: 'رصيد البائع ليس عددًا صحيحًا',
         platform_pending_mismatch: 'فرق في رصيد عمولة المنصة',
-        invalid_platform_pending_balance: 'رصيد المنصة ليس عددًا صحيحًا'
+        invalid_platform_pending_balance: 'رصيد المنصة ليس عددًا صحيحًا',
+        invalid_withdrawal_data: 'بيانات طلب السحب غير صحيحة',
+        withdrawal_lock_mismatch: 'فرق بين طلبات السحب والنقاط المحجوزة',
+        invalid_withdrawal_locked_balance: 'رصيد النقاط المحجوزة ليس عددًا صحيحًا'
       };
       reconciliationResults.innerHTML += '<h4>تفاصيل تحتاج مراجعة</h4>' + issues.map(item =>
         '<article class="card" style="padding:12px;margin:8px 0"><strong>' +
