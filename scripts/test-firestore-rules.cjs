@@ -39,6 +39,15 @@ const fs = require('node:fs');
       await setDoc(doc(db, 'aiTeamAdminSettings/admin-user'), { notifications: { proposals: true } });
       await setDoc(doc(db, 'barberBookings/booking-private'), { owner: 'alice' });
       await setDoc(doc(db, 'services/public-approved'), { ownerId: 'seller-1', status: 'approved' });
+      const networkTimestamp = Timestamp.now();
+      await setDoc(doc(db, 'networkMembers/alice'), {
+        displayName: 'Alice Network', bio: 'Visible network profile', discoverable: true,
+        lastSeen: networkTimestamp, createdAt: networkTimestamp, updatedAt: networkTimestamp
+      });
+      await setDoc(doc(db, 'networkMembers/private-member'), {
+        displayName: 'Private Member', bio: '', discoverable: false,
+        lastSeen: networkTimestamp, createdAt: networkTimestamp, updatedAt: networkTimestamp
+      });
       await setDoc(doc(db, 'pointWallets/alice'), { availablePoints: 100, withdrawablePoints: 20 });
       await setDoc(doc(db, 'pointTransactions/tx-alice'), { userId: 'alice', amountPoints: 5, type: 'signup_reward' });
       await setDoc(doc(db, 'pointTopUps/topup-alice'), { userId: 'alice', amountPoints: 100, status: 'pending' });
@@ -112,6 +121,18 @@ const fs = require('node:fs');
     await assertSucceeds(updateDoc(doc(admin, 'verificationRequests/alice'), {
       status: 'approved', reviewedBy: 'admin-user', reviewNote: 'verified', updatedAt: Timestamp.now()
     }));
+
+    // Network directory is opt-in, signed-in only, and each member owns their profile.
+    await assertSucceeds(getDoc(doc(alice, 'networkMembers/alice')));
+    await assertSucceeds(getDoc(doc(bob, 'networkMembers/alice')));
+    await assertFails(getDoc(doc(anonymous, 'networkMembers/alice')));
+    await assertFails(getDoc(doc(bob, 'networkMembers/private-member')));
+    await assertFails(updateDoc(doc(bob, 'networkMembers/alice'), { displayName: 'Impersonated' }));
+    await assertSucceeds(updateDoc(doc(alice, 'networkMembers/alice'), {
+      discoverable: false, updatedAt: Timestamp.now()
+    }));
+    await assertFails(getDoc(doc(bob, 'networkMembers/alice')));
+    await assertSucceeds(getDoc(doc(alice, 'networkMembers/alice')));
 
     await assertSucceeds(getDoc(doc(anonymous, 'services/public-approved')));
     console.log('Firestore Emulator tests passed: private user isolation, admin-only controls, immutable monetary points wallets/ledger/topups/withdrawals, server-only verification charges, and approved public service reads.');
