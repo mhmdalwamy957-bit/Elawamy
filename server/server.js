@@ -4759,6 +4759,7 @@ async function requestElaWamyOpenRouterReview({ prompt, systemInstruction, maxTo
 }
 
 
+
 function isElaWamyGeminiFreeFailoverEligible(error) {
   const status = Number(error?.status || 0);
   if (status) return [408, 409, 425, 429, 500, 502, 503, 504].includes(status);
@@ -4769,10 +4770,25 @@ function isElaWamyGeminiFreeFailoverEligible(error) {
   return /Gemini returned an empty response/i.test(String(error?.message || ''));
 }
 
-// Gemini is primary. On transient outages only, use the zero-cost OpenRouter pool.
-// That pool contains :free models only and enforces ZDR + zero prompt/completion
-// price at request time, so no paid endpoint is eligible for failover.
+// Use only the free OpenRouter model pool by default. Gemini is disabled unless
+// an administrator has independently confirmed that this Google project is on
+// a genuinely free tier and explicitly opts in with the environment flag.
+async function requestElaWamyOpenRouterFreeText(options = {}) {
+  const fallbackText = await requestElaWamyOpenRouterReview({
+    systemInstruction: String(options.systemInstruction || 'أنت مساعد فريق العوامي. أجب بدقة ولا تخترع معلومات.'),
+    prompt: String(options.prompt || ''),
+    maxTokens: Math.max(1, Math.min(14_000, Math.floor(Number(options.maxOutputTokens) || 1100))),
+    reasoningEffort: options.thinkingLevel || 'low'
+  });
+  if (!fallbackText) throw new Error('No free AI provider is configured for Elawamy.');
+  return fallbackText.slice(0, Math.max(1_000, Math.min(Number(options.maxTextChars) || 18_000, 140_000)));
+}
+
 async function requestElaWamyGeminiText(options = {}) {
+  if (process.env.ELAWAMY_GEMINI_FREE_TIER_CONFIRMED !== 'true') {
+    return requestElaWamyOpenRouterFreeText(options);
+  }
+
   try {
     return await requestElaWamyGeminiTextPrimary(options);
   } catch (geminiError) {
@@ -4781,22 +4797,16 @@ async function requestElaWamyGeminiText(options = {}) {
     }
 
     try {
-      const fallbackText = await requestElaWamyOpenRouterReview({
-        systemInstruction: String(options.systemInstruction || 'أنت مساعد فريق العوامي. أجب بدقة ولا تخترع معلومات.'),
-        prompt: String(options.prompt || ''),
-        maxTokens: Math.max(1, Math.min(14_000, Math.floor(Number(options.maxOutputTokens) || 1100))),
-        reasoningEffort: options.thinkingLevel || 'low'
-      });
-      if (!fallbackText) throw new Error('OpenRouter free fallback returned no text.');
+      const fallbackText = await requestElaWamyOpenRouterFreeText(options);
       console.warn('ELAWAMY AI FREE FAILOVER SUCCEEDED:', JSON.stringify({
-        primary: 'gemini',
+        primary: 'gemini-free-tier-opt-in',
         fallback: 'openrouter-free-pool',
         geminiStatus: Number(geminiError?.status || 0) || null
       }));
-      return fallbackText.slice(0, Math.max(1_000, Math.min(Number(options.maxTextChars) || 18_000, 140_000)));
+      return fallbackText;
     } catch (fallbackError) {
-      const primaryMessage = String(geminiError?.message || 'Gemini unavailable').replace(/\s+/g, ' ').slice(0, 160);
-      const fallbackMessage = String(fallbackError?.message || 'Free fallback unavailable').replace(/\s+/g, ' ').slice(0, 220);
+      const primaryMessage = String(geminiError?.message || 'Gemini unavailable').replace(/\\s+/g, ' ').slice(0, 160);
+      const fallbackMessage = String(fallbackError?.message || 'Free fallback unavailable').replace(/\\s+/g, ' ').slice(0, 220);
       const combined = new Error('Gemini primary failed (' + primaryMessage + '); OpenRouter free fallback failed (' + fallbackMessage + ').');
       combined.code = 'ELAWAMY_FREE_PROVIDER_FAILOVER_UNAVAILABLE';
       combined.status = Number(fallbackError?.status || geminiError?.status || 503);
