@@ -105,7 +105,7 @@ jobs:
           node <<'NODE'
           const credentials = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT || '{}');
           const email = String(credentials.client_email || '').trim();
-          if (!/^[^\s@]+@[^\s@]+\.iam\\.gserviceaccount\\.com$/.test(email)) {
+          if (!/^[^\s@]+@[^\s@]+\.iam\.gserviceaccount\.com$/.test(email)) {
             throw new Error('FIREBASE_SERVICE_ACCOUNT must contain a valid service-account client_email.');
           }
           console.log('Firebase deployment principal:', email);
