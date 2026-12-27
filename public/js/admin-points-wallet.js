@@ -30,12 +30,26 @@ async function loadQueues() {
     const data = await call('/api/admin/points/queues');
     const platformBox = document.getElementById('adminPointsPlatform');
     const platform = data.platformWallet || {};
+    const summary = data.queueSummary || {};
+    const collectionDetails = document.getElementById('adminPointsCollectionDetails');
+    if (collectionDetails) {
+      collectionDetails.textContent = data.collectionNumber
+        ? 'رقم Vodafone Cash الرسمي لاستقبال شحن النقاط: ' + data.collectionNumber
+        : 'تحذير: رقم Vodafone Cash الرسمي غير مضبوط. الشحن متوقف ولن تظهر للمستخدمين تعليمات تحويل.';
+    }
     if (platformBox) {
-      platformBox.innerHTML = [
-        ['عمولة متاحة للمنصة', platform.availablePoints],
-        ['عمولة معلّقة من الطلبات', platform.pendingPoints],
-        ['إجمالي عمولة المنصة', platform.totalEarnedPoints]
-      ].map(([label, value]) => `<div class="dashboard-stat"><span>${label}</span><strong>${fmt(value)} نقطة</strong><span class="muted">${fmt(value)} ج.م</span></div>`).join('');
+      const stats = [
+        ['عمولة متاحة للمنصة', platform.availablePoints, 'نقطة'],
+        ['عمولة معلّقة من الطلبات', platform.pendingPoints, 'نقطة'],
+        ['إجمالي عمولة المنصة', platform.totalEarnedPoints, 'نقطة'],
+        ['طلبات شحن في الدفعة الحالية', summary.pendingTopupsCount, 'طلب'],
+        ['قيمة الشحن المعلّقة', summary.pendingTopupsPoints, 'ج.م'],
+        ['طلبات سحب في الدفعة الحالية', summary.pendingWithdrawalsCount, 'طلب'],
+        ['قيمة السحب المحجوزة', summary.pendingWithdrawalsPoints, 'ج.م']
+      ];
+      platformBox.innerHTML = stats.map(([label, value, unit]) =>
+        `<div class="dashboard-stat"><span>${esc(label)}</span><strong>${fmt(value)} <small>${unit}</small></strong></div>`
+      ).join('');
     }
     const topups = data.topups || [];
     topupsBox.innerHTML = topups.length ? topups.map(item => `
@@ -79,7 +93,12 @@ async function loadQueues() {
       }
       button.disabled = true;
       try { await call('/api/admin/points/withdrawals/process', {withdrawalId:id, action: action === 'paid' ? 'mark_paid' : 'reject', transferReference, note}); await loadQueues(); }
-      catch (error) { alert(error.message); button.disabled = false; }
+      catch (error) {
+        alert(error.message === 'DUPLICATE_WITHDRAWAL_TRANSFER_REFERENCE'
+          ? 'مرجع التحويل مستخدم في طلب سحب آخر. أدخل مرجع التحويل الصحيح حتى لا تُسجّل عملية الدفع مرتين.'
+          : error.message);
+        button.disabled = false;
+      }
     });
   } catch (error) {
     topupsBox.innerHTML = `<div class="empty">تعذر تحميل الطلبات: ${esc(error.message)}</div>`;
@@ -98,7 +117,7 @@ async function runPointsReconciliation() {
   try {
     const report = await call('/api/admin/points/reconciliation');
     const stateText = report.status === 'balanced' && report.complete
-      ? 'الأرصدة متطابقة في كل السجلات التي تم فحصها.'
+      ? 'الأرصدة المعلّقة وأقفال السحب متطابقة في كل السجلات التي تم فحصها.'
       : report.status === 'incomplete'
         ? 'الفحص جزئي بسبب حد العينة. لا تعتبر النتيجة تأكيدًا على توازن كل السجلات.'
         : 'تم اكتشاف فروق تحتاج مراجعة إدارية.';
@@ -111,6 +130,9 @@ async function runPointsReconciliation() {
       ['المعلّق الفعلي للبائعين', report.actualSellerPendingPoints],
       ['عمولة المنصة المتوقعة معلّقة', report.expectedPlatformPendingPoints],
       ['عمولة المنصة الفعلية معلّقة', report.actualPlatformPendingPoints],
+      ['طلبات سحب تم فحصها', report.checkedWithdrawals],
+      ['أقفال السحب المتوقعة', report.expectedWithdrawalLockedPoints],
+      ['أقفال السحب الفعلية', report.actualWithdrawalLockedPoints],
       ['عدد الفروق', report.discrepancyCount]
     ];
     reconciliationResults.innerHTML = '<div class="dashboard-stats">' + cards.map(([label, value]) =>
@@ -125,7 +147,10 @@ async function runPointsReconciliation() {
         seller_pending_mismatch: 'فرق في رصيد البائع المعلّق',
         invalid_seller_pending_balance: 'رصيد البائع ليس عددًا صحيحًا',
         platform_pending_mismatch: 'فرق في رصيد عمولة المنصة',
-        invalid_platform_pending_balance: 'رصيد المنصة ليس عددًا صحيحًا'
+        invalid_platform_pending_balance: 'رصيد المنصة ليس عددًا صحيحًا',
+        invalid_withdrawal_data: 'بيانات طلب السحب غير صحيحة',
+        withdrawal_lock_mismatch: 'فرق بين طلبات السحب والنقاط المحجوزة',
+        invalid_withdrawal_locked_balance: 'رصيد النقاط المحجوزة ليس عددًا صحيحًا'
       };
       reconciliationResults.innerHTML += '<h4>تفاصيل تحتاج مراجعة</h4>' + issues.map(item =>
         '<article class="card" style="padding:12px;margin:8px 0"><strong>' +

@@ -104,6 +104,9 @@ const fs = require('node:fs');
     await assertFails(getDoc(doc(bob, 'pointWithdrawals/withdrawal-alice')));
     await assertFails(updateDoc(doc(alice, 'pointWithdrawals/withdrawal-alice'), { status: 'paid' }));
     await assertFails(updateDoc(doc(admin, 'pointWithdrawals/withdrawal-alice'), { status: 'paid' }));
+    await assertFails(getDoc(doc(alice, 'pointWithdrawalPayoutRefs/reference-hash')));
+    await assertFails(getDoc(doc(admin, 'pointWithdrawalPayoutRefs/reference-hash')));
+    await assertFails(setDoc(doc(admin, 'pointWithdrawalPayoutRefs/client-write'), { withdrawalId: 'forged' }));
 
     await assertSucceeds(getDoc(doc(alice, 'verificationRequests/alice')));
     await assertFails(getDoc(doc(bob, 'verificationRequests/alice')));

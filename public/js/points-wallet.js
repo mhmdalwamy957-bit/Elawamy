@@ -34,6 +34,32 @@ const dateText = value => {
 };
 let activeUser = null;
 let walletData = null;
+let pendingWithdrawalIdempotencyKey = '';
+
+function getWithdrawalIdempotencyKey() {
+  const storageKey = 'elawamy:points-withdrawal-request:' + String(activeUser?.uid || '');
+  try {
+    const saved = sessionStorage.getItem(storageKey) || '';
+    if (/^[A-Za-z0-9_-]{16,128}$/.test(saved)) {
+      pendingWithdrawalIdempotencyKey = saved;
+      return saved;
+    }
+  } catch {}
+
+  if (!pendingWithdrawalIdempotencyKey) {
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    pendingWithdrawalIdempotencyKey = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
+  }
+  try { sessionStorage.setItem(storageKey, pendingWithdrawalIdempotencyKey); } catch {}
+  return pendingWithdrawalIdempotencyKey;
+}
+
+function clearWithdrawalIdempotencyKey() {
+  const storageKey = 'elawamy:points-withdrawal-request:' + String(activeUser?.uid || '');
+  pendingWithdrawalIdempotencyKey = '';
+  try { sessionStorage.removeItem(storageKey); } catch {}
+}
 
 async function token() {
   if (!activeUser) throw new Error('سجّل الدخول أولًا.');
@@ -62,7 +88,10 @@ function render(data) {
     ['الرصيد المتاح للشراء والاستخدام', wallet.availablePoints],
     ['قابل للسحب من أرباح البيع المكتملة', wallet.withdrawablePoints],
     ['رصيد معلّق من الطلبات', wallet.pendingPoints],
-    ['نقاط محجوزة للسحب', wallet.lockedPoints]
+    ['نقاط محجوزة للسحب', wallet.lockedPoints],
+    ['إجمالي النقاط المشتراة', wallet.totalPurchasedPoints],
+    ['إجمالي الأرباح والمكافآت', wallet.totalEarnedPoints],
+    ['إجمالي النقاط المستخدمة', wallet.totalSpentPoints]
   ].map(([title, amount]) => `<div class="dashboard-stat"><span>${title}</span><strong>${number(amount)} <small>نقطة</small></strong><span class="muted">${number(amount)} ج.م</span></div>`).join('');
 
   const numberLabel = document.getElementById('pointsCollectionDetails');
@@ -164,12 +193,25 @@ async function load(user) {
     if (!Number.isSafeInteger(amount) || amount < 200) return message('pointsWithdrawalMessage', 'أقل سحب 200 نقطة كاملة.', true);
     button.disabled = true;
     try {
-      await api('/api/points/withdrawals/request', { amount, account });
-      message('pointsWithdrawalMessage', '✅ تم تسجيل طلب السحب وحجز النقاط لحين تحويل الإدارة.');
+      const result = await api('/api/points/withdrawals/request', {
+        amount,
+        account,
+        idempotencyKey: getWithdrawalIdempotencyKey()
+      });
+      clearWithdrawalIdempotencyKey();
+      message('pointsWithdrawalMessage', result.alreadyRequested
+        ? '✅ تم العثور على طلب السحب السابق نفسه. لم يتم حجز النقاط مرة ثانية.'
+        : '✅ تم تسجيل طلب السحب وحجز النقاط لحين تحويل الإدارة.');
       form.reset();
       await loadDataOnly();
-    } catch (error) { message('pointsWithdrawalMessage', '❌ ' + error.message, true); }
-    finally { button.disabled = false; }
+    } catch (error) {
+      const text = error.message === 'WITHDRAWAL_IDEMPOTENCY_KEY_REUSED'
+        ? 'هناك محاولة سحب سابقة مرتبطة بهذا الطلب. راجع طلبات السحب قبل إرسال طلب جديد، ولا تغيّر البيانات حتى تتأكد من حالة المحاولة.'
+        : error.message === 'WITHDRAWAL_ALREADY_PENDING'
+          ? 'لديك طلب سحب معلّق بالفعل. انتظر اعتماده أو رفضه قبل إنشاء طلب سحب آخر.'
+          : error.message;
+      message('pointsWithdrawalMessage', '❌ ' + text, true);
+    } finally { button.disabled = false; }
   };
 
   document.getElementById('pointsFeatureButton').onclick = async event => {

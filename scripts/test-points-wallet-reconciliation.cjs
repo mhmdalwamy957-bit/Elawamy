@@ -8,7 +8,7 @@ function snapshot(id, data) {
   return { id, exists: data !== undefined, data: () => data };
 }
 
-function mockDb({ orders = [], wallets = {}, platform = undefined } = {}) {
+function mockDb({ orders = [], withdrawals = [], wallets = {}, platform = undefined } = {}) {
   const walletEntries = Object.entries(wallets);
   return {
     collection(name) {
@@ -50,6 +50,23 @@ function mockDb({ orders = [], wallets = {}, platform = undefined } = {}) {
           }
         };
       }
+      if (name === 'pointWithdrawals') {
+        return {
+          where(field, operator, value) {
+            return {
+              limit(count) {
+                return {
+                  async get() {
+                    const filtered = withdrawals.filter(item => operator === '=='
+                      && item.data[field] === value);
+                    return { docs: filtered.slice(0, count).map(item => snapshot(item.id, item.data)) };
+                  }
+                };
+              }
+            };
+          }
+        };
+      }
       if (name === 'pointPlatformWallets') {
         return { doc: id => ({ get: async () => snapshot(id, id === 'main' ? platform : undefined) }) };
       }
@@ -71,7 +88,14 @@ function mockDb({ orders = [], wallets = {}, platform = undefined } = {}) {
   const balanced = await getPointsWalletReconciliation({
     db: mockDb({
       orders,
-      wallets: { 'seller-aaaaaa': { pendingPoints: 90 }, 'seller-bbbbbb': { pendingPoints: 14 } },
+      withdrawals: [
+        { id: 'withdrawal-200', data: { userId: 'seller-aaaaaa', amountPoints: 200, status: 'pending' } },
+        { id: 'withdrawal-050', data: { userId: 'seller-bbbbbb', amountPoints: 50, status: 'pending' } }
+      ],
+      wallets: {
+        'seller-aaaaaa': { pendingPoints: 90, lockedPoints: 200 },
+        'seller-bbbbbb': { pendingPoints: 14, lockedPoints: 50 }
+      },
       platform: { pendingPoints: 11 }
     })
   });
@@ -82,15 +106,22 @@ function mockDb({ orders = [], wallets = {}, platform = undefined } = {}) {
   assert.equal(balanced.actualSellerPendingPoints, 104);
   assert.equal(balanced.expectedPlatformPendingPoints, 11);
   assert.equal(balanced.actualPlatformPendingPoints, 11);
+  assert.equal(balanced.checkedWithdrawals, 2);
+  assert.equal(balanced.expectedWithdrawalLockedPoints, 250);
+  assert.equal(balanced.actualWithdrawalLockedPoints, 250);
   assert.equal(balanced.discrepancyCount, 0);
 
   const mismatch = await getPointsWalletReconciliation({
     db: mockDb({
       orders,
+      withdrawals: [
+        { id: 'withdrawal-200', data: { userId: 'seller-aaaaaa', amountPoints: 200, status: 'pending' } }
+      ],
       wallets: {
-        'seller-aaaaaa': { pendingPoints: 80 },
+        'seller-aaaaaa': { pendingPoints: 80, lockedPoints: 150 },
         'seller-bbbbbb': { pendingPoints: 14 },
-        'seller-orphan': { pendingPoints: 4 }
+        'seller-orphan': { pendingPoints: 4 },
+        'seller-extra-lock': { lockedPoints: 20 }
       },
       platform: { pendingPoints: 10 }
     })
@@ -98,6 +129,7 @@ function mockDb({ orders = [], wallets = {}, platform = undefined } = {}) {
   assert.equal(mismatch.status, 'mismatch');
   assert.ok(mismatch.discrepancies.some(item => item.type === 'seller_pending_mismatch'));
   assert.ok(mismatch.discrepancies.some(item => item.type === 'platform_pending_mismatch'));
+  assert.ok(mismatch.discrepancies.some(item => item.type === 'withdrawal_lock_mismatch'));
   assert.ok(mismatch.discrepancies.every(item => !JSON.stringify(item).includes('seller-aaaaaa')));
 
   const incomplete = await getPointsWalletReconciliation({
@@ -128,9 +160,12 @@ function mockDb({ orders = [], wallets = {}, platform = undefined } = {}) {
   assert.match(html, /id="pointsReconciliationResults"/);
   assert.match(ui, /call\('\/api\/admin\/points\/reconciliation'\)/);
   assert.match(ui, /runPointsReconciliation/);
+  assert.match(ui, /report\.checkedWithdrawals/);
+  assert.match(ui, /report\.expectedWithdrawalLockedPoints/);
+  assert.match(ui, /report\.actualWithdrawalLockedPoints/);
   assert.match(packageJson.scripts['test:points-wallet'], /test-points-wallet-reconciliation\.cjs/);
 
-  console.log('Points wallet reconciliation tests passed: balanced escrow, seller/platform mismatches, malformed splits, bounded samples, read-only behavior, admin-only route, and dashboard wiring.');
+  console.log('Points wallet reconciliation tests passed: seller/platform escrow, withdrawal locks, mismatches, malformed splits, bounded samples, read-only behavior, admin-only route, and dashboard wiring.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
