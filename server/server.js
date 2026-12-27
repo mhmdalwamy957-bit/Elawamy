@@ -3180,11 +3180,11 @@ app.get('/api/admin/points/queues', requireFirebaseUser, rateLimit({ name: 'admi
     if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
     const db = admin.firestore();
     const [topupsSnap, withdrawalsSnap, platformSnap] = await Promise.all([
-      db.collection('pointTopUps').orderBy('createdAt', 'desc').limit(100).get(),
-      db.collection('pointWithdrawals').orderBy('createdAt', 'desc').limit(100).get(),
+      db.collection('pointTopUps').where('status', '==', 'pending').orderBy('createdAt', 'desc').limit(251).get(),
+      db.collection('pointWithdrawals').where('status', '==', 'pending').orderBy('createdAt', 'desc').limit(251).get(),
       db.collection('pointPlatformWallets').doc('main').get()
     ]);
-    const topups = await Promise.all(topupsSnap.docs.map(async item => {
+    const topups = await Promise.all(topupsSnap.docs.slice(0, 250).map(async item => {
       const data = item.data() || {};
       let proofUrl = '';
       if (data.proofPath) {
@@ -3195,7 +3195,7 @@ app.get('/api/admin/points/queues', requireFirebaseUser, rateLimit({ name: 'admi
       try { user = await admin.auth().getUser(data.userId); } catch {}
       return { id: item.id, ...data, proofPath: undefined, proofUrl, email: user.email || '' };
     }));
-    const withdrawals = await Promise.all(withdrawalsSnap.docs.map(async item => {
+    const withdrawals = await Promise.all(withdrawalsSnap.docs.slice(0, 250).map(async item => {
       const data = item.data() || {};
       let user = {};
       try { user = await admin.auth().getUser(data.userId); } catch {}
@@ -3210,8 +3210,10 @@ app.get('/api/admin/points/queues', requireFirebaseUser, rateLimit({ name: 'admi
         pendingPoints: whole(platform.pendingPoints),
         totalEarnedPoints: whole(platform.totalEarnedPoints)
       },
-      topups: topups.filter(item => item.status === 'pending'),
-      withdrawals: withdrawals.filter(item => item.status === 'pending')
+      topups,
+      withdrawals,
+      topupsHasMore: topupsSnap.docs.length > 250,
+      withdrawalsHasMore: withdrawalsSnap.docs.length > 250
     });
   } catch (error) {
     console.error('ADMIN POINTS QUEUE ERROR:', error?.message || error);
@@ -3275,11 +3277,12 @@ app.post('/api/points/withdrawals/request', requireFirebaseUser, requireUserPerm
   try {
     const result = await requestPointsWithdrawal({
       db: admin.firestore(), uid: req.user.uid,
-      amount: req.body?.amount, account: req.body?.account
+      amount: req.body?.amount, account: req.body?.account,
+      idempotencyKey: req.body?.idempotencyKey
     });
     return res.status(201).json(result);
   } catch (error) {
-    const status = ({ WITHDRAWAL_MINIMUM_200_WHOLE_POINTS: 400, INVALID_VODAFONE_CASH_NUMBER: 400, INSUFFICIENT_POINTS: 409, INSUFFICIENT_WITHDRAWABLE_POINTS: 409 })[error?.message] || 500;
+    const status = ({ WITHDRAWAL_MINIMUM_200_WHOLE_POINTS: 400, INVALID_VODAFONE_CASH_NUMBER: 400, INVALID_WITHDRAWAL_REQUEST_ID: 400, WITHDRAWAL_IDEMPOTENCY_CONFLICT: 409, INSUFFICIENT_POINTS: 409, INSUFFICIENT_WITHDRAWABLE_POINTS: 409 })[error?.message] || 500;
     if (status >= 500) console.error('POINTS WITHDRAWAL REQUEST ERROR:', error?.message || error);
     return res.status(status).json({ error: error?.message === 'INSUFFICIENT_WITHDRAWABLE_POINTS'
       ? 'السحب متاح من صافي أرباح المبيعات المكتملة فقط، وليس من نقاط الشحن أو المكافآت.'
