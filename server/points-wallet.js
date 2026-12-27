@@ -100,7 +100,11 @@ export async function getPointsOverview({ db, uid }) {
     wallet,
     transactions: txSnap.docs.slice(0, 30).map(item => ({ id: item.id, ...item.data() })),
     topups: topupSnap.docs.slice(0, 10).map(item => { const data = { id: item.id, ...item.data() }; delete data.proofPath; return data; }),
-    withdrawals: withdrawalSnap.docs.slice(0, 10).map(item => ({ id: item.id, ...item.data() })),
+    withdrawals: withdrawalSnap.docs.slice(0, 10).map(item => {
+      const data = { id: item.id, ...item.data() };
+      delete data.requestFingerprint;
+      return data;
+    }),
     services: servicesSnap.docs.filter(item => item.data()?.status === 'approved').map(item => ({ id: item.id, name: item.data()?.name || 'خدمة', featuredUntil: item.data()?.featuredUntil || null }))
   };
 }
