@@ -122,6 +122,14 @@ const fs = require('node:fs');
       status: 'approved', reviewedBy: 'admin-user', reviewNote: 'verified', updatedAt: Timestamp.now()
     }));
 
+    const newMemberTimestamp = Timestamp.now();
+    await assertSucceeds(setDoc(doc(bob, 'networkMembers/bob'), {
+      displayName: 'Bob Network', bio: '', discoverable: false,
+      lastSeen: newMemberTimestamp, createdAt: newMemberTimestamp, updatedAt: newMemberTimestamp
+    }));
+    await assertSucceeds(getDoc(doc(bob, 'networkMembers/bob')));
+    await assertFails(getDoc(doc(alice, 'networkMembers/bob')));
+
     // Network directory is opt-in, signed-in only, and each member owns their profile.
     await assertSucceeds(getDoc(doc(alice, 'networkMembers/alice')));
     await assertSucceeds(getDoc(doc(bob, 'networkMembers/alice')));
