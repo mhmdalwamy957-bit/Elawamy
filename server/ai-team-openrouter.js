@@ -99,6 +99,7 @@ function isFreeZdrChatModel(model) {
 
   // Chat endpoint and parameter support are filtered by the Models API query below.
   // The public catalog model objects do not consistently include endpoint-level metadata.
+  return true;
 }
 
 export function selectElaWamyOpenRouterFreeZdrModels(models, { preferredModels = [], maxModels = MAX_FREE_FALLBACK_MODELS } = {}) {
