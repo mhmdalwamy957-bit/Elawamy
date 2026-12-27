@@ -1092,6 +1092,69 @@ service cloud.firestore {
         && resource.data.buyerId == request.auth.uid);
     }
 
+    // Public network profiles are visible only after explicit opt-in. Personal contact and location data are never accepted.
+    match /networkMembers/{userId} {
+      allow read: if signedIn()
+        && (request.auth.uid == userId || resource.data.discoverable == true);
+
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'displayName',
+          'bio',
+          'discoverable',
+          'lastSeen',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'displayName',
+          'bio',
+          'discoverable',
+          'lastSeen',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() >= 2
+        && request.resource.data.displayName.size() <= 60
+        && request.resource.data.bio is string
+        && request.resource.data.bio.size() <= 240
+        && request.resource.data.discoverable is bool
+        && request.resource.data.lastSeen is timestamp
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.updatedAt is timestamp;
+
+      allow update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'displayName',
+          'bio',
+          'discoverable',
+          'lastSeen',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName',
+          'bio',
+          'discoverable',
+          'lastSeen',
+          'updatedAt'
+        ])
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() >= 2
+        && request.resource.data.displayName.size() <= 60
+        && request.resource.data.bio is string
+        && request.resource.data.bio.size() <= 240
+        && request.resource.data.discoverable is bool
+        && request.resource.data.lastSeen is timestamp
+        && request.resource.data.updatedAt is timestamp;
+
+      allow delete: if signedIn() && request.auth.uid == userId;
+    }
+
     match /communityPosts/{postId} {
       allow read: if true;
       allow create: if signedIn()
