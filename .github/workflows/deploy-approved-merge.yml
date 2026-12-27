@@ -97,6 +97,20 @@ jobs:
           npx --yes vercel@latest link --yes --project elawamy-file-server --scope elawamymohammed2-9828 --token "$VERCEL_TOKEN"
           npx --yes vercel@latest --prod --yes --token "$VERCEL_TOKEN"
 
+      - name: Identify Firebase deployment principal
+        if: steps.route.outputs.skip != 'true'
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          node <<'NODE'
+          const credentials = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT || '{}');
+          const email = String(credentials.client_email || '').trim();
+          if (!/^[^\s@]+@[^\s@]+\.iam\.gserviceaccount\.com$/.test(email)) {
+            throw new Error('FIREBASE_SERVICE_ACCOUNT must contain a valid service-account client_email.');
+          }
+          console.log('Firebase deployment principal:', email);
+          NODE
+
       - name: Deploy Firebase Hosting
         if: steps.route.outputs.skip != 'true'
         env:
