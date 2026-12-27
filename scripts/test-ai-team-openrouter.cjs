@@ -132,12 +132,19 @@ const assert = require('node:assert/strict');
     })
   ];
 
+  const largeFreeCatalog = Array.from({ length: 100 }, (_, index) => makeCatalogModel('pool/model-' + index + ':free'));
+  const selectedEightyModels = selectElaWamyOpenRouterFreeZdrModels(largeFreeCatalog, {
+    preferredModels: ['openrouter/free'],
+    maxModels: 80
+  });
+  assert.equal(selectedEightyModels.length, 80, 'Runtime discovery must expose at most 80 eligible free model routes.');
+
   assert.deepEqual(
     selectElaWamyOpenRouterFreeZdrModels(catalogModels, {
       preferredModels: ['openrouter/free', 'provider/preferred-zdr:free', 'provider/missing:free']
     }),
-    ['openrouter/free', 'provider/preferred-zdr:free', 'provider/popular-zdr:free'],
-    'The adaptive free router is preferred before free text models proven by the ZDR-filtered catalogue.'
+    ['openrouter/free', 'provider/preferred-zdr:free', 'provider/popular-zdr:free', 'provider/second-zdr:free'],
+    'The adaptive free router is preferred before all free text models proven by the ZDR-filtered catalogue.'
   );
 
   let discoveryCalls = 0;
