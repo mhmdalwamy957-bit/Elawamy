@@ -3210,8 +3210,8 @@ app.get('/api/admin/points/queues', requireFirebaseUser, rateLimit({ name: 'admi
         pendingPoints: whole(platform.pendingPoints),
         totalEarnedPoints: whole(platform.totalEarnedPoints)
       },
-      collectionNumber: /^01\\d{9}$/.test(String(process.env.POINTS_VODAFONE_CASH_NUMBER || '').replace(/\\s+/g, ''))
-        ? String(process.env.POINTS_VODAFONE_CASH_NUMBER).replace(/\\s+/g, '')
+      collectionNumber: /^01\d{9}$/.test(String(process.env.POINTS_VODAFONE_CASH_NUMBER || '').replace(/\s+/g, ''))
+        ? String(process.env.POINTS_VODAFONE_CASH_NUMBER).replace(/\s+/g, '')
         : '',
       queueSummary: {
         pendingTopupsCount: topups.length,
