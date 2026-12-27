@@ -23,6 +23,7 @@ let currentUser = null;
 let profileSaved = false;
 let heartbeatTimer = null;
 let membersUnsubscribe = null;
+let latestMemberDocuments = [];
 
 function profileRef(uid = currentUser?.uid) {
   return doc(db, 'networkMembers', uid);
@@ -94,7 +95,8 @@ function watchMembers() {
   );
 
   membersUnsubscribe = onSnapshot(membersQuery, snapshot => {
-    renderMembers(snapshot.docs);
+    latestMemberDocuments = snapshot.docs;
+    renderMembers(latestMemberDocuments);
   }, error => {
     console.error('NETWORK DIRECTORY ERROR:', error);
     membersContainer.innerHTML = '<div class="empty">تعذر تحميل أعضاء الشبكة حاليًا. حدّث الصفحة وحاول مرة أخرى.</div>';
@@ -119,6 +121,11 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') updateOwnStatus();
 });
 
+// Recompute presence labels as heartbeats age, even when no new snapshot arrives.
+setInterval(() => {
+  if (currentUser && latestMemberDocuments.length) renderMembers(latestMemberDocuments);
+}, 15000);
+
 hideButton.addEventListener('click', async () => {
   if (!currentUser || !profileSaved) return;
   hideButton.disabled = true;
@@ -130,6 +137,7 @@ hideButton.addEventListener('click', async () => {
     });
     discoverableInput.checked = false;
     hideButton.hidden = true;
+    statusLabel.textContent = 'ملفك مخفي عن الأعضاء';
     profileMessage.textContent = 'تم إيقاف ظهور ملفك للأعضاء. تقدر ترجع تفعّله في أي وقت.';
   } catch (error) {
     console.error('NETWORK HIDE PROFILE ERROR:', error);
