@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="شبكة العوامي العالمية للتواصل بين الأعضاء عبر الإنترنت.">
+  <meta name="theme-color" content="#15947f">
+  <title>شبكة العوامي | ElaWamy</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/network.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="logo" href="/">ElaWamy</a>
+      <nav id="mainNav">
+        <a href="/">الرئيسية</a>
+        <a href="/community">المجتمع</a>
+        <a href="/messages" data-auth hidden>الرسائل</a>
+        <a href="/login" data-guest>دخول / تسجيل</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="network-page">
+    <section class="network-hero">
+      <div class="network-orbit" aria-hidden="true">🌐</div>
+      <div>
+        <p class="network-kicker">ElaWamy Global Network</p>
+        <h1>شبكة العوامي العالمية</h1>
+        <p>اتواصل مع أعضاء العوامي من أي مكان في العالم عبر اتصال الإنترنت العادي، من غير راوتر أو شبكة واي فاي خاصة.</p>
+        <div class="network-live-status" id="networkStatus" role="status" aria-live="polite">جارٍ التحقق من حسابك...</div>
+      </div>
+    </section>
+
+    <section class="network-panel">
+      <div class="network-section-heading">
+        <div>
+          <p class="network-kicker">ملفك في الشبكة</p>
+          <h2>اختار طريقة ظهورك</h2>
+          <p class="muted">الانضمام اختياري. لن نعرض بريدك أو رقم هاتفك أو موقعك.</p>
+        </div>
+        <span class="network-lock" aria-hidden="true">🔒</span>
+      </div>
+
+      <form id="networkProfileForm" class="network-profile-form">
+        <label for="networkDisplayName">الاسم الظاهر للأعضاء</label>
+        <input id="networkDisplayName" name="displayName" type="text" minlength="2" maxlength="60" autocomplete="nickname" required placeholder="اكتب الاسم الذي تريد أن يراه الأعضاء">
+
+        <label for="networkBio">نبذة قصيرة (اختياري)</label>
+        <textarea id="networkBio" name="bio" maxlength="240" rows="3" placeholder="اكتب نبذة بسيطة عنك"></textarea>
+
+        <label class="network-consent" for="networkDiscoverable">
+          <input id="networkDiscoverable" name="discoverable" type="checkbox">
+          <span>أوافق على إظهار اسمي ونبذتي وحالة اتصالي لأعضاء شبكة العوامي المسجلين.</span>
+        </label>
+
+        <div class="network-actions">
+          <button class="btn" id="saveNetworkProfile" type="submit">حفظ إعدادات الشبكة</button>
+          <button class="btn network-secondary" id="hideNetworkProfile" type="button" hidden>إيقاف الظهور للأعضاء</button>
+        </div>
+        <p class="network-feedback" id="networkProfileMessage" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <section class="network-panel">
+      <div class="network-section-heading">
+        <div>
+          <p class="network-kicker">حول العالم</p>
+          <h2>الأعضاء الموجودون في الشبكة</h2>
+          <p class="muted">يعرض هذا الدليل الأعضاء الذين اختاروا الظهور فقط.</p>
+        </div>
+        <div class="network-counts" aria-live="polite">
+          <strong id="networkMemberCount">0</strong>
+          <span>عضو ظاهر</span>
+          <strong id="networkOnlineCount">0</strong>
+          <span>متصل الآن</span>
+        </div>
+      </div>
+      <div id="networkMembers" class="network-members" aria-live="polite">
+        <p class="empty">جاري تحميل أعضاء الشبكة...</p>
+      </div>
+    </section>
+
+    <p class="network-footnote">الشبكة تعمل عبر الإنترنت من خلال بيانات الهاتف أو أي اتصال متاح. لا تنشئ اتصال إنترنت مستقلًا ولا تعمل بدون إنترنت.</p>
+  </main>
+
+  <script type="module" src="/js/network.js"></script>
+  <script type="module" src="/js/site-nav.js"></script>
+</body>
+</html>

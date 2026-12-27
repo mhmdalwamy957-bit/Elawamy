@@ -15,6 +15,7 @@ function injectNav(user, isAdmin = false) {
     addLink(nav, '/messages', 'الرسائل', 'messages');
     addLink(nav, '/offers', 'العروض', 'offers');
     addLink(nav, '/community', 'المجتمع', 'community');
+    addLink(nav, '/network', '🌐 شبكة العوامي', 'network');
     addLink(nav, '/service-requests', 'طلبات الخدمات', 'requests');
     addLink(nav, '/cart', '🛒 السلة', 'cart');
     if (user) {
