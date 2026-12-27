@@ -236,7 +236,7 @@ const assert = require('node:assert/strict');
       const parsedUrl = new URL(requestUrl);
       assert.equal(parsedUrl.searchParams.get('zdr'), 'true');
       assert.equal(parsedUrl.searchParams.get('max_price'), '0');
-      assert.equal(parsedUrl.searchParams.get('max_output_price'), '0');
+      assert.equal(parsedUrl.searchParams.has('max_output_price'), false);
       return { ok: true, status: 200, json: async () => ({ data: [] }) };
     },
     cacheTtlMs: 0
