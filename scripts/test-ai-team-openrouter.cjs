@@ -155,7 +155,7 @@ const assert = require('node:assert/strict');
     assert.equal(parsedUrl.pathname, '/api/v1/models');
     assert.equal(parsedUrl.searchParams.get('zdr'), 'true');
     assert.equal(parsedUrl.searchParams.get('max_price'), '0');
-    assert.equal(parsedUrl.searchParams.has('max_output_price'), false);
+    assert.equal(parsedUrl.searchParams.get('max_output_price'), '0');
     assert.equal(parsedUrl.searchParams.get('input_modalities'), 'text');
     assert.equal(parsedUrl.searchParams.get('output_modalities'), 'text');
     assert.equal(parsedUrl.searchParams.get('endpoints'), '/api/v1/chat/completions');
@@ -243,7 +243,7 @@ const assert = require('node:assert/strict');
       const parsedUrl = new URL(requestUrl);
       assert.equal(parsedUrl.searchParams.get('zdr'), 'true');
       assert.equal(parsedUrl.searchParams.get('max_price'), '0');
-      assert.equal(parsedUrl.searchParams.has('max_output_price'), false);
+      assert.equal(parsedUrl.searchParams.get('max_output_price'), '0');
       return { ok: true, status: 200, json: async () => ({ data: [] }) };
     },
     cacheTtlMs: 0
@@ -268,7 +268,7 @@ const assert = require('node:assert/strict');
   assert.match(serverSource, /zdr:\s*true/);
   assert.match(serverSource, /require_parameters:\s*true/);
   assert.match(serverSource, /max_price:\s*\{\s*prompt:\s*0,\s*completion:\s*0\s*\}/);
-  assert.doesNotMatch(openRouterSource, /max_output_price/);
+  assert.match(openRouterSource, /max_output_price/);
   assert.match(openRouterSource, /MAX_FREE_FALLBACK_MODELS = 80/);
   assert.match(openRouterSource, /supported_parameters/);
   assert.match(openRouterSource, /endpoints/);
