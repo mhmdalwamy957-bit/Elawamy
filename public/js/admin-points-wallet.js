@@ -93,7 +93,12 @@ async function loadQueues() {
       }
       button.disabled = true;
       try { await call('/api/admin/points/withdrawals/process', {withdrawalId:id, action: action === 'paid' ? 'mark_paid' : 'reject', transferReference, note}); await loadQueues(); }
-      catch (error) { alert(error.message); button.disabled = false; }
+      catch (error) {
+        alert(error.message === 'DUPLICATE_WITHDRAWAL_TRANSFER_REFERENCE'
+          ? 'مرجع التحويل مستخدم في طلب سحب آخر. أدخل مرجع التحويل الصحيح حتى لا تُسجّل عملية الدفع مرتين.'
+          : error.message);
+        button.disabled = false;
+      }
     });
   } catch (error) {
     topupsBox.innerHTML = `<div class="empty">تعذر تحميل الطلبات: ${esc(error.message)}</div>`;
