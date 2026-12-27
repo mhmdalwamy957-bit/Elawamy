@@ -30,12 +30,26 @@ async function loadQueues() {
     const data = await call('/api/admin/points/queues');
     const platformBox = document.getElementById('adminPointsPlatform');
     const platform = data.platformWallet || {};
+    const summary = data.queueSummary || {};
+    const collectionDetails = document.getElementById('adminPointsCollectionDetails');
+    if (collectionDetails) {
+      collectionDetails.textContent = data.collectionNumber
+        ? 'رقم Vodafone Cash الرسمي لاستقبال شحن النقاط: ' + data.collectionNumber
+        : 'تحذير: رقم Vodafone Cash الرسمي غير مضبوط. الشحن متوقف ولن تظهر للمستخدمين تعليمات تحويل.';
+    }
     if (platformBox) {
-      platformBox.innerHTML = [
-        ['عمولة متاحة للمنصة', platform.availablePoints],
-        ['عمولة معلّقة من الطلبات', platform.pendingPoints],
-        ['إجمالي عمولة المنصة', platform.totalEarnedPoints]
-      ].map(([label, value]) => `<div class="dashboard-stat"><span>${label}</span><strong>${fmt(value)} نقطة</strong><span class="muted">${fmt(value)} ج.م</span></div>`).join('');
+      const stats = [
+        ['عمولة متاحة للمنصة', platform.availablePoints, 'نقطة'],
+        ['عمولة معلّقة من الطلبات', platform.pendingPoints, 'نقطة'],
+        ['إجمالي عمولة المنصة', platform.totalEarnedPoints, 'نقطة'],
+        ['طلبات شحن معلّقة', summary.pendingTopupsCount, 'طلب'],
+        ['قيمة الشحن المعلّقة', summary.pendingTopupsPoints, 'ج.م'],
+        ['طلبات سحب معلّقة', summary.pendingWithdrawalsCount, 'طلب'],
+        ['قيمة السحب المحجوزة', summary.pendingWithdrawalsPoints, 'ج.م']
+      ];
+      platformBox.innerHTML = stats.map(([label, value, unit]) =>
+        `<div class="dashboard-stat"><span>${esc(label)}</span><strong>${fmt(value)} <small>${unit}</small></strong></div>`
+      ).join('');
     }
     const topups = data.topups || [];
     topupsBox.innerHTML = topups.length ? topups.map(item => `
