@@ -65,7 +65,8 @@ function createFakeDb(initial = {}) {
     splitPointsCommission,
     withdrawablePointsToConsume,
     buildPointsWithdrawalId,
-    requestPointsWithdrawal
+    requestPointsWithdrawal,
+    processPointsWithdrawal
   } = await import('../server/points-wallet.js');
 
   assert.equal(toWholePoints(50), 50);
@@ -105,8 +106,8 @@ function createFakeDb(initial = {}) {
 
   const db = createFakeDb({
     'pointWallets/user-one': {
-      availablePoints: 300,
-      withdrawablePoints: 300,
+      availablePoints: 600,
+      withdrawablePoints: 600,
       lockedPoints: 0,
       totalSpentPoints: 0
     }
@@ -124,8 +125,8 @@ function createFakeDb(initial = {}) {
   assert.equal(firstWithdrawal.alreadyRequested, false);
   assert.equal(retryWithdrawal.alreadyRequested, true);
   assert.equal(retryWithdrawal.status, 'pending');
-  assert.equal(db.read('pointWallets', 'user-one').availablePoints, 100);
-  assert.equal(db.read('pointWallets', 'user-one').withdrawablePoints, 100);
+  assert.equal(db.read('pointWallets', 'user-one').availablePoints, 400);
+  assert.equal(db.read('pointWallets', 'user-one').withdrawablePoints, 400);
   assert.equal(db.read('pointWallets', 'user-one').lockedPoints, 200);
   assert.equal(db.all('pointWithdrawals').length, 1);
   assert.equal(db.all('pointTransactions').length, 1);
@@ -136,6 +137,53 @@ function createFakeDb(initial = {}) {
   );
   assert.equal(db.read('pointWallets', 'user-one').lockedPoints, 200);
   assert.equal(db.all('pointWithdrawals').length, 1);
+
+  await assert.rejects(
+    requestPointsWithdrawal({
+      ...request,
+      idempotencyKey: 'abcdef0123456789abcdef0123456789'
+    }),
+    error => error.message === 'WITHDRAWAL_ALREADY_PENDING'
+  );
+
+  const paid = await processPointsWithdrawal({
+    db,
+    adminUid: 'admin-one',
+    withdrawalId: firstWithdrawal.withdrawalId,
+    action: 'mark_paid',
+    transferReference: 'VC-REF-0001'
+  });
+  assert.equal(paid.status, 'paid');
+  assert.equal(db.read('pointWallets', 'user-one').lockedPoints, 0);
+  assert.equal(db.read('pointWallets', 'user-one').totalSpentPoints, 200);
+
+  const secondWithdrawal = await requestPointsWithdrawal({
+    ...request,
+    amount: 200,
+    idempotencyKey: 'abcdef0123456789abcdef0123456789'
+  });
+  await assert.rejects(
+    processPointsWithdrawal({
+      db,
+      adminUid: 'admin-two',
+      withdrawalId: secondWithdrawal.withdrawalId,
+      action: 'mark_paid',
+      transferReference: 'VC-REF-0001'
+    }),
+    error => error.message === 'DUPLICATE_WITHDRAWAL_TRANSFER_REFERENCE'
+  );
+  assert.equal(db.read('pointWallets', 'user-one').lockedPoints, 200);
+  const secondPaid = await processPointsWithdrawal({
+    db,
+    adminUid: 'admin-two',
+    withdrawalId: secondWithdrawal.withdrawalId,
+    action: 'mark_paid',
+    transferReference: 'VC-REF-0002'
+  });
+  assert.equal(secondPaid.status, 'paid');
+  assert.equal(db.read('pointWallets', 'user-one').lockedPoints, 0);
+  assert.equal(db.all('pointWithdrawalPayoutRefs').length, 2);
+
 
   const insufficientDb = createFakeDb({
     'pointWallets/user-three': {
@@ -171,6 +219,12 @@ function createFakeDb(initial = {}) {
   assert.match(walletSource, /orderBy\('createdAt', 'desc'\)/);
   assert.match(walletUi, /getWithdrawalIdempotencyKey/);
   assert.match(walletUi, /alreadyRequested/);
+  assert.match(serverSource, /WITHDRAWAL_ALREADY_PENDING/);
+  assert.match(serverSource, /DUPLICATE_WITHDRAWAL_TRANSFER_REFERENCE/);
+  assert.match(walletSource, /pointWithdrawalPayoutRefs/);
+  const rulesSource = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
+  assert.match(rulesSource, /match \/pointWithdrawalPayoutRefs/);
+  assert.match(rulesSource, /DUPLICATE_WITHDRAWAL_TRANSFER_REFERENCE|pointWithdrawalPayoutRefs/);
   assert.match(adminUi, /pendingWithdrawalsPoints/);
   assert.match(checkoutUi, /تُقرّب لأسفل/);
   for (const collection of ['pointTransactions', 'pointTopUps', 'pointWithdrawals']) {
@@ -185,7 +239,7 @@ function createFakeDb(initial = {}) {
     && index.fields.some(field => field.fieldPath === 'status')
     && index.fields.some(field => field.fieldPath === 'createdAt')));
 
-  console.log('Points wallet tests passed: whole points, commission conservation, withdrawal eligibility, retry idempotency, locked-balance protection, ordered history, admin queues, and Firestore indexes.');
+  console.log('Points wallet tests passed: whole points, commission conservation, withdrawal eligibility, retry idempotency, one pending withdrawal per user, duplicate payout-reference blocking, locked-balance protection, ordered history, admin queues, and Firestore indexes.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
