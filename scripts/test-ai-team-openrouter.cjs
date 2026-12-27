@@ -38,8 +38,8 @@ const assert = require('node:assert/strict');
 
   const chain = buildElaWamyOpenRouterModelFallbacks();
   assert.equal(chain[0], 'openrouter/free');
-  assert.equal(chain.length, 3, 'OpenRouter accepts no more than three total model entries.');
   assert.ok(chain.length > 1);
+  assert.ok(chain.length <= 80, 'The default free fallback list stays within the configured 80-model ceiling.');
   assert.ok(chain.slice(1).every(model => model.endsWith(':free')));
   assert.deepEqual(
     buildElaWamyOpenRouterModelFallbacks('openrouter/free', [
@@ -50,9 +50,10 @@ const assert = require('node:assert/strict');
     [
       'openrouter/free',
       'mistralai/mistral-small-3.1-24b-instruct:free',
-      'google/gemma-4-31b-it:free'
+      'google/gemma-4-31b-it:free',
+      'nvidia/nemotron-3.5-lightning:free'
     ],
-    'The primary plus fallbacks must be capped at three models.'
+    'The primary model and configured free fallbacks are preserved up to the 80-model cap.'
   );
 
   assert.deepEqual(
@@ -62,6 +63,11 @@ const assert = require('node:assert/strict');
     ]),
     ['openrouter/free', 'google/gemma-4-31b-it:free']
   );
+
+  const eightyConfiguredModels = Array.from({ length: 100 }, (_, index) => 'pool/model-' + index + ':free');
+  const eightyFallbackChain = buildElaWamyOpenRouterModelFallbacks('openrouter/free', eightyConfiguredModels);
+  assert.equal(eightyFallbackChain.length, 80, 'The configured failover list is capped at 80 free model routes.');
+  assert.ok(eightyFallbackChain.every(model => model === 'openrouter/free' || model.endsWith(':free')));
 
   assert.equal(
     buildElaWamyOpenRouterModelFallbacks()[0],
@@ -110,8 +116,6 @@ const assert = require('node:assert/strict');
     id,
     pricing: { prompt: '0', completion: '0' },
     architecture: { input_modalities: ['text'], output_modalities: ['text'] },
-    endpoints: ['/api/v1/chat/completions'],
-    supported_parameters: ['max_tokens', 'temperature', 'reasoning'],
     ...overrides
   });
 
@@ -123,23 +127,24 @@ const assert = require('node:assert/strict');
     makeCatalogModel('provider/paid-prompt-model:free', {
       pricing: { prompt: '0.000001', completion: '0' }
     }),
-    makeCatalogModel('provider/no-reasoning:free', {
-      supported_parameters: ['max_tokens', 'temperature']
-    }),
-    makeCatalogModel('provider/no-chat-api:free', {
-      endpoints: ['/api/v1/responses']
-    }),
     makeCatalogModel('provider/image-only:free', {
       architecture: { input_modalities: ['image'], output_modalities: ['text'] }
     })
   ];
 
+  const largeFreeCatalog = Array.from({ length: 100 }, (_, index) => makeCatalogModel('pool/model-' + index + ':free'));
+  const selectedEightyModels = selectElaWamyOpenRouterFreeZdrModels(largeFreeCatalog, {
+    preferredModels: ['openrouter/free'],
+    maxModels: 80
+  });
+  assert.equal(selectedEightyModels.length, 80, 'Runtime discovery must expose at most 80 eligible free model routes.');
+
   assert.deepEqual(
     selectElaWamyOpenRouterFreeZdrModels(catalogModels, {
       preferredModels: ['openrouter/free', 'provider/preferred-zdr:free', 'provider/missing:free']
     }),
-    ['openrouter/free', 'provider/preferred-zdr:free', 'provider/popular-zdr:free'],
-    'The adaptive free router is preferred before free text models proven by the ZDR-filtered catalogue.'
+    ['openrouter/free', 'provider/preferred-zdr:free', 'provider/popular-zdr:free', 'provider/second-zdr:free'],
+    'The adaptive free router is preferred before all free text models proven by the ZDR-filtered catalogue.'
   );
 
   let discoveryCalls = 0;
@@ -254,10 +259,19 @@ const assert = require('node:assert/strict');
   assert.match(serverSource, /await discoverElaWamyOpenRouterFreeZdrModels/);
   assert.match(serverSource, /process\.env\.OPENROUTER_REVIEW_MODEL \|\| 'openrouter\/free'/);
   assert.match(serverSource, /data_collection:\s*'deny'/);
+  assert.match(serverSource, /allow_fallbacks:\s*true/);
+  assert.match(serverSource, /requestElaWamyGeminiTextPrimary/);
+  assert.match(serverSource, /ELAWAMY_GEMINI_FREE_TIER_CONFIRMED !== 'true'/);
+  assert.match(serverSource, /requestElaWamyOpenRouterFreeText\(options\)/);
+  assert.match(serverSource, /isElaWamyGeminiFreeFailoverEligible/);
+  assert.match(serverSource, /openrouter-free-pool/);
   assert.match(serverSource, /zdr:\s*true/);
   assert.match(serverSource, /require_parameters:\s*true/);
   assert.match(serverSource, /max_price:\s*\{\s*prompt:\s*0,\s*completion:\s*0\s*\}/);
   assert.match(openRouterSource, /max_output_price/);
+  assert.match(openRouterSource, /MAX_FREE_FALLBACK_MODELS = 80/);
+  assert.match(openRouterSource, /supported_parameters/);
+  assert.match(openRouterSource, /endpoints/);
   assert.match(serverSource, /OPENROUTER_ZDR_ENDPOINTS_UNAVAILABLE/);
   assert.match(serverSource, /OpenRouter independent review unavailable/);
   assert.doesNotMatch(serverSource, /Gemini remains the no-payment fallback/);
@@ -265,7 +279,7 @@ const assert = require('node:assert/strict');
   assert.match(serverSource, /const maxAttempts = 2;[\s\S]*?35_000/);
   assert.match(serverSource, /const maxAttempts = 2;[\s\S]*?30_000/);
 
-  console.log('AI Team OpenRouter fallback tests passed: adaptive free routing, ZDR-filtered catalogue, input/output price caps, and safe fallback behavior.');
+  console.log('AI Team OpenRouter fallback tests passed: adaptive free routing, up to 80 free models, ZDR enforcement, zero-price routing, and Gemini outage failover.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

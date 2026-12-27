@@ -4558,7 +4558,7 @@ function extractElaWamyGeminiText(result) {
     .trim();
 }
 
-async function requestElaWamyGeminiText({ apiKey, model, systemInstruction, prompt, maxOutputTokens = 1100, maxTextChars = 18_000, thinkingLevel = 'low' }) {
+async function requestElaWamyGeminiTextPrimary({ apiKey, model, systemInstruction, prompt, maxOutputTokens = 1100, maxTextChars = 18_000, thinkingLevel = 'low' }) {
   let providerResponse = null;
   let lastNetworkError = null;
   const maxAttempts = 2;
@@ -4634,7 +4634,7 @@ async function requestElaWamyGeminiText({ apiKey, model, systemInstruction, prom
   return text.slice(0, Math.max(1_000, Math.min(Number(maxTextChars) || 18_000, 140_000)));
 }
 
-async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900, reasoningEffort = 'low' }) {
+async function requestElaWamyOpenRouterReview({ prompt, systemInstruction, maxTokens = 900, reasoningEffort = 'low' }) {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) return null;
 
@@ -4653,7 +4653,7 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900, reasoni
   const requestBody = JSON.stringify({
     models: fallbackModels,
     messages: [
-      { role: 'system', content: 'أنت مراجع مستقل لإجابات فريق العوامي. لا تخترع معلومات أو حقائق أو قدرات غير مثبتة. صحح الأخطاء والنواقص فقط، وحافظ على اللغة العربية المصرية الواضحة. أعد الإجابة النهائية مباشرة دون شرح داخلي أو ذكر سلسلة التفكير.' },
+      { role: 'system', content: String(systemInstruction || 'أنت مراجع مستقل لإجابات فريق العوامي. لا تخترع معلومات أو حقائق أو قدرات غير مثبتة. صحح الأخطاء والنواقص فقط، وحافظ على اللغة العربية المصرية الواضحة. أعد الإجابة النهائية مباشرة دون شرح داخلي أو ذكر سلسلة التفكير.') },
       { role: 'user', content: prompt }
     ],
     max_tokens: maxTokens,
@@ -4662,6 +4662,7 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900, reasoni
     provider: {
       data_collection: 'deny',
       zdr: true,
+      allow_fallbacks: true,
       require_parameters: true,
       max_price: { prompt: 0, completion: 0 }
     }
@@ -4755,6 +4756,63 @@ async function requestElaWamyOpenRouterReview({ prompt, maxTokens = 900, reasoni
   }
 
   throw lastError || new Error('OPENROUTER_REVIEW_UNAVAILABLE');
+}
+
+
+
+function isElaWamyGeminiFreeFailoverEligible(error) {
+  const status = Number(error?.status || 0);
+  if (status) return [408, 409, 425, 429, 500, 502, 503, 504].includes(status);
+  const name = String(error?.name || '');
+  const code = String(error?.code || error?.cause?.code || '');
+  if (['AbortError', 'TimeoutError', 'TypeError'].includes(name)) return true;
+  if (['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH'].includes(code)) return true;
+  return /Gemini returned an empty response/i.test(String(error?.message || ''));
+}
+
+// Use only the free OpenRouter model pool by default. Gemini is disabled unless
+// an administrator has independently confirmed that this Google project is on
+// a genuinely free tier and explicitly opts in with the environment flag.
+async function requestElaWamyOpenRouterFreeText(options = {}) {
+  const fallbackText = await requestElaWamyOpenRouterReview({
+    systemInstruction: String(options.systemInstruction || 'أنت مساعد فريق العوامي. أجب بدقة ولا تخترع معلومات.'),
+    prompt: String(options.prompt || ''),
+    maxTokens: Math.max(1, Math.min(14_000, Math.floor(Number(options.maxOutputTokens) || 1100))),
+    reasoningEffort: options.thinkingLevel || 'low'
+  });
+  if (!fallbackText) throw new Error('No free AI provider is configured for Elawamy.');
+  return fallbackText.slice(0, Math.max(1_000, Math.min(Number(options.maxTextChars) || 18_000, 140_000)));
+}
+
+async function requestElaWamyGeminiText(options = {}) {
+  if (process.env.ELAWAMY_GEMINI_FREE_TIER_CONFIRMED !== 'true') {
+    return requestElaWamyOpenRouterFreeText(options);
+  }
+
+  try {
+    return await requestElaWamyGeminiTextPrimary(options);
+  } catch (geminiError) {
+    if (!process.env.OPENROUTER_API_KEY || !isElaWamyGeminiFreeFailoverEligible(geminiError)) {
+      throw geminiError;
+    }
+
+    try {
+      const fallbackText = await requestElaWamyOpenRouterFreeText(options);
+      console.warn('ELAWAMY AI FREE FAILOVER SUCCEEDED:', JSON.stringify({
+        primary: 'gemini-free-tier-opt-in',
+        fallback: 'openrouter-free-pool',
+        geminiStatus: Number(geminiError?.status || 0) || null
+      }));
+      return fallbackText;
+    } catch (fallbackError) {
+      const primaryMessage = String(geminiError?.message || 'Gemini unavailable').replace(/\\s+/g, ' ').slice(0, 160);
+      const fallbackMessage = String(fallbackError?.message || 'Free fallback unavailable').replace(/\\s+/g, ' ').slice(0, 220);
+      const combined = new Error('Gemini primary failed (' + primaryMessage + '); OpenRouter free fallback failed (' + fallbackMessage + ').');
+      combined.code = 'ELAWAMY_FREE_PROVIDER_FAILOVER_UNAVAILABLE';
+      combined.status = Number(fallbackError?.status || geminiError?.status || 503);
+      throw combined;
+    }
+  }
 }
 
 async function reviewElaWamyAiOutput({ apiKey, model, originalPrompt, draft, purpose = 'customer' }) {

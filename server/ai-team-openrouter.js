@@ -5,6 +5,7 @@ const DEFAULT_FREE_FALLBACK_MODELS = Object.freeze([
 ]);
 
 const FREE_MODEL_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+:free$/;
+const MAX_FREE_FALLBACK_MODELS = 80;
 const RETRYABLE_OPENROUTER_STATUSES = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
 
 export function isElaWamyOpenRouterRetryableStatus(status) {
@@ -44,7 +45,7 @@ export function getElaWamyOpenRouterRetryDelayMs({ attempt = 1, retryAfter = '' 
   return Math.max(250, Math.min(10_000, requestedMs || fallback));
 }
 
-export function buildElaWamyOpenRouterModelFallbacks(primaryModel = 'openrouter/free', configuredModels) {
+export function buildElaWamyOpenRouterModelFallbacks(primaryModel = 'openrouter/free', configuredModels, maxModels = MAX_FREE_FALLBACK_MODELS) {
   const primary = String(primaryModel || 'openrouter/free').trim();
   if (primary !== 'openrouter/free' && !FREE_MODEL_PATTERN.test(primary)) {
     throw new Error('OPENROUTER_REVIEW_MODEL must be openrouter/free or a :free model ID');
@@ -66,7 +67,8 @@ export function buildElaWamyOpenRouterModelFallbacks(primaryModel = 'openrouter/
     }
   }
 
-  return [...new Set([primary, ...fallbacks])].slice(0, 3);
+  const limit = Math.max(1, Math.min(MAX_FREE_FALLBACK_MODELS, Math.floor(Number(maxModels) || MAX_FREE_FALLBACK_MODELS)));
+  return [...new Set([primary, ...fallbacks])].slice(0, limit);
 }
 
 export function getElaWamyOpenRouterFreeFallbackDefaults() {
@@ -95,13 +97,12 @@ function isFreeZdrChatModel(model) {
   if (!Array.isArray(architecture.input_modalities) || !architecture.input_modalities.includes('text')) return false;
   if (!Array.isArray(architecture.output_modalities) || !architecture.output_modalities.includes('text')) return false;
 
-  if (!Array.isArray(model?.endpoints) || !model.endpoints.includes('/api/v1/chat/completions')) return false;
-
-  const supported = new Set(Array.isArray(model?.supported_parameters) ? model.supported_parameters : []);
-  return ['max_tokens', 'temperature', 'reasoning'].every(parameter => supported.has(parameter));
+  // Chat endpoint and parameter support are filtered by the Models API query below.
+  // The public catalog model objects do not consistently include endpoint-level metadata.
+  return true;
 }
 
-export function selectElaWamyOpenRouterFreeZdrModels(models, { preferredModels = [], maxModels = 3 } = {}) {
+export function selectElaWamyOpenRouterFreeZdrModels(models, { preferredModels = [], maxModels = MAX_FREE_FALLBACK_MODELS } = {}) {
   const safeModels = Array.isArray(models) ? models.filter(isFreeZdrChatModel) : [];
   const available = new Set(safeModels.map(model => model.id));
   const preferred = Array.isArray(preferredModels)
@@ -112,7 +113,7 @@ export function selectElaWamyOpenRouterFreeZdrModels(models, { preferredModels =
     ...safeModels.map(model => model.id)
   ];
   const unique = [...new Set(ordered)];
-  const limit = Math.max(1, Math.min(3, Math.floor(Number(maxModels) || 3)));
+  const limit = Math.max(1, Math.min(MAX_FREE_FALLBACK_MODELS, Math.floor(Number(maxModels) || MAX_FREE_FALLBACK_MODELS)));
   return unique.slice(0, limit);
 }
 
@@ -178,7 +179,8 @@ export async function discoverElaWamyOpenRouterFreeZdrModels({
   fetchImpl = globalThis.fetch,
   now = Date.now,
   cacheTtlMs = OPENROUTER_ZDR_MODEL_CACHE_TTL_MS,
-  timeoutMs = 10_000
+  timeoutMs = 10_000,
+  maxModels = MAX_FREE_FALLBACK_MODELS
 } = {}) {
   const token = String(apiKey || '').trim();
   if (!token) {
@@ -228,7 +230,7 @@ export async function discoverElaWamyOpenRouterFreeZdrModels({
     }
   }
 
-  const selected = selectElaWamyOpenRouterFreeZdrModels(catalog, { preferredModels, maxModels: 3 });
+  const selected = selectElaWamyOpenRouterFreeZdrModels(catalog, { preferredModels, maxModels });
   if (!selected.length) {
     const error = new Error('No endpoints found matching your data policy: no free text model with a confirmed ZDR endpoint is currently available.');
     error.status = 404;
