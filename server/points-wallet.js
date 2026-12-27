@@ -153,15 +153,36 @@ export async function processPointsTopUp({ db, adminUid, topupId, action, note =
   return result;
 }
 
-export async function requestPointsWithdrawal({ db, uid, amount, account }) {
+export async function requestPointsWithdrawal({ db, uid, amount, account, idempotencyKey }) {
   const points = toWholePoints(amount, { min: WITHDRAWAL_MIN, max: 100000 });
   if (points === null) throw new Error('WITHDRAWAL_MINIMUM_200_WHOLE_POINTS');
-  const phone = String(account ?? '').replace(/\s+/g, '');
-  if (!/^01\d{9}$/.test(phone)) throw new Error('INVALID_VODAFONE_CASH_NUMBER');
+  const phone = String(account ?? '').replace(/\\s+/g, '');
+  if (!/^01\\d{9}$/.test(phone)) throw new Error('INVALID_VODAFONE_CASH_NUMBER');
+  const requestKey = String(idempotencyKey ?? '').trim().toLowerCase();
+  if (!/^[a-f0-9]{32}$/.test(requestKey)) throw new Error('INVALID_WITHDRAWAL_REQUEST_ID');
+
+  // The stable, user-scoped document ID makes a retry safe even if the first
+  // response was lost after Firestore committed the withdrawal.
+  const requestHash = crypto.createHash('sha256').update(uid + ':' + requestKey).digest('hex').slice(0, 48);
   const walletRef = db.collection('pointWallets').doc(uid);
-  const withdrawalRef = db.collection('pointWithdrawals').doc();
-  await db.runTransaction(async tx => {
-    const walletSnap = await tx.get(walletRef);
+  const withdrawalRef = db.collection('pointWithdrawals').doc('req_' + requestHash);
+  return db.runTransaction(async tx => {
+    const [walletSnap, existingSnap] = await Promise.all([tx.get(walletRef), tx.get(withdrawalRef)]);
+    if (existingSnap.exists) {
+      const existing = existingSnap.data() || {};
+      const existingAmount = toWholePoints(existing.amountPoints, { min: WITHDRAWAL_MIN, max: 100000 });
+      if (existing.userId !== uid || existingAmount !== points || existing.account !== phone) {
+        throw new Error('WITHDRAWAL_IDEMPOTENCY_CONFLICT');
+      }
+      return {
+        ok: true,
+        withdrawalId: withdrawalRef.id,
+        amountPoints: points,
+        status: String(existing.status || 'pending'),
+        replayed: true
+      };
+    }
+
     const wallet = walletDefaults(walletSnap.exists ? walletSnap.data() : {});
     if (wallet.availablePoints < points) throw new Error('INSUFFICIENT_POINTS');
     if (wallet.withdrawablePoints < points) throw new Error('INSUFFICIENT_WITHDRAWABLE_POINTS');
@@ -178,6 +199,7 @@ export async function requestPointsWithdrawal({ db, uid, amount, account }) {
       method: 'vodafone_cash',
       account: phone,
       status: 'pending',
+      idempotencyKeyHash: requestHash,
       createdAt: now(),
       updatedAt: now()
     });
@@ -185,8 +207,8 @@ export async function requestPointsWithdrawal({ db, uid, amount, account }) {
       userId: uid, type: 'withdrawal_hold', direction: 'debit', amountPoints: points,
       status: 'pending', referenceId: withdrawalRef.id, note: 'حجز النقاط لحين تحويل Vodafone Cash'
     });
+    return { ok: true, withdrawalId: withdrawalRef.id, amountPoints: points, status: 'pending', replayed: false };
   });
-  return { ok: true, withdrawalId: withdrawalRef.id, amountPoints: points, status: 'pending' };
 }
 
 export async function processPointsWithdrawal({ db, adminUid, withdrawalId, action, transferReference = '', note = '' }) {
