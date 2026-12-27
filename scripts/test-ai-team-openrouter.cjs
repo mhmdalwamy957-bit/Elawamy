@@ -261,6 +261,8 @@ const assert = require('node:assert/strict');
   assert.match(serverSource, /data_collection:\s*'deny'/);
   assert.match(serverSource, /allow_fallbacks:\s*true/);
   assert.match(serverSource, /requestElaWamyGeminiTextPrimary/);
+  assert.match(serverSource, /ELAWAMY_GEMINI_FREE_TIER_CONFIRMED !== 'true'/);
+  assert.match(serverSource, /requestElaWamyOpenRouterFreeText\(options\)/);
   assert.match(serverSource, /isElaWamyGeminiFreeFailoverEligible/);
   assert.match(serverSource, /openrouter-free-pool/);
   assert.match(serverSource, /zdr:\s*true/);
