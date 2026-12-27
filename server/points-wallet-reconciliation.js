@@ -12,9 +12,9 @@ function shortReference(prefix, value) {
 }
 
 /**
- * Read-only reconciliation for points-funded orders that are still in escrow.
- * Compares active order splits with seller and platform pending balances.
- * Performs no writes and does not read user profiles or payment account details.
+ * Read-only reconciliation for points-funded orders in escrow and pending
+ * withdrawals. Compares seller/platform pending balances and user locked points.
+ * Performs no writes and does not read user profiles or payout account details.
  */
 export async function getPointsWalletReconciliation({ db, limit = DEFAULT_LIMIT } = {}) {
   if (!db || typeof db.collection !== 'function') {
