@@ -47,6 +47,7 @@ async function loadQueues() {
         <button class="btn small" data-topup="${esc(item.id)}" data-action="approve">اعتماد وإضافة ${fmt(item.amountPoints)} نقطة</button>
         <button class="btn small secondary" data-topup="${esc(item.id)}" data-action="reject">رفض الطلب</button>
       </article>`).join('') : '<div class="empty">لا توجد طلبات شحن معلّقة.</div>';
+    if (data.topupsHasMore) topupsBox.insertAdjacentHTML('afterbegin', '<p class="muted">يتم عرض أحدث 250 طلب شحن معلّق؛ توجد طلبات أخرى.</p>');
 
     const withdrawals = data.withdrawals || [];
     withdrawalsBox.innerHTML = withdrawals.length ? withdrawals.map(item => `
@@ -57,6 +58,7 @@ async function loadQueues() {
         <button class="btn small" data-withdrawal="${esc(item.id)}" data-action="paid">تم التحويل</button>
         <button class="btn small secondary" data-withdrawal="${esc(item.id)}" data-action="reject">رفض وإرجاع النقاط</button>
       </article>`).join('') : '<div class="empty">لا توجد طلبات سحب معلّقة.</div>';
+    if (data.withdrawalsHasMore) withdrawalsBox.insertAdjacentHTML('afterbegin', '<p class="muted">يتم عرض أحدث 250 طلب سحب معلّق؛ توجد طلبات أخرى.</p>');
 
     topupsBox.querySelectorAll('[data-topup]').forEach(button => button.onclick = async () => {
       const id = button.dataset.topup, action = button.dataset.action;

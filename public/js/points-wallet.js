@@ -35,6 +35,22 @@ const dateText = value => {
 let activeUser = null;
 let walletData = null;
 
+const withdrawalKeyStorage = 'elawamy_points_withdrawal_request_key';
+function getWithdrawalIdempotencyKey() {
+  try {
+    const existing = sessionStorage.getItem(withdrawalKeyStorage);
+    if (/^[a-f0-9]{32}$/.test(existing || '')) return existing;
+  } catch {}
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const key = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
+  try { sessionStorage.setItem(withdrawalKeyStorage, key); } catch {}
+  return key;
+}
+function clearWithdrawalIdempotencyKey() {
+  try { sessionStorage.removeItem(withdrawalKeyStorage); } catch {}
+}
+
 async function token() {
   if (!activeUser) throw new Error('سجّل الدخول أولًا.');
   return getIdToken(activeUser, true);
@@ -164,11 +180,24 @@ async function load(user) {
     if (!Number.isSafeInteger(amount) || amount < 200) return message('pointsWithdrawalMessage', 'أقل سحب 200 نقطة كاملة.', true);
     button.disabled = true;
     try {
-      await api('/api/points/withdrawals/request', { amount, account });
-      message('pointsWithdrawalMessage', '✅ تم تسجيل طلب السحب وحجز النقاط لحين تحويل الإدارة.');
+      const result = await api('/api/points/withdrawals/request', {
+        amount, account, idempotencyKey: getWithdrawalIdempotencyKey()
+      });
+      clearWithdrawalIdempotencyKey();
+      const resultMessage = result.status === 'paid'
+        ? 'تم تنفيذ طلب السحب السابق بالفعل.'
+        : result.status === 'rejected'
+          ? 'طلب السحب السابق مرفوض وتمت إعادة النقاط.'
+          : result.replayed
+            ? 'طلب السحب مسجل بالفعل؛ لم يتم حجز النقاط مرة ثانية.'
+            : '✅ تم تسجيل طلب السحب وحجز النقاط لحين تحويل الإدارة.';
+      message('pointsWithdrawalMessage', resultMessage);
       form.reset();
       await loadDataOnly();
-    } catch (error) { message('pointsWithdrawalMessage', '❌ ' + error.message, true); }
+    } catch (error) {
+      if (error.message === 'WITHDRAWAL_IDEMPOTENCY_CONFLICT') clearWithdrawalIdempotencyKey();
+      message('pointsWithdrawalMessage', '❌ ' + error.message, true);
+    }
     finally { button.disabled = false; }
   };
 
