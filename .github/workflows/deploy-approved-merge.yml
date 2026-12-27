@@ -106,7 +106,7 @@ jobs:
           set -eu
           trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
-          npx --yes firebase-tools@latest deploy --only hosting --project elawamy-8d7e9
+          npx --yes firebase-tools@latest deploy --only hosting,firestore:indexes --project elawamy-8d7e9
 
       - name: Verify frontend, admin preview, creator page and backend
         if: steps.route.outputs.skip != 'true'
