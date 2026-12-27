@@ -554,6 +554,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Withdrawal payout references are global idempotency guards written only by the server.
+    match /pointWithdrawalPayoutRefs/{referenceHash} {
+      allow read, write: if false;
+    }
+
     match /orders/{orderId}/files/{fileId} {
       allow read: if signedIn()
         && (
