@@ -3199,6 +3199,7 @@ app.get('/api/admin/points/queues', requireFirebaseUser, rateLimit({ name: 'admi
       const data = item.data() || {};
       let user = {};
       try { user = await admin.auth().getUser(data.userId); } catch {}
+      delete data.requestFingerprint;
       return { id: item.id, ...data, email: user.email || '' };
     }));
     const platform = platformSnap.exists ? platformSnap.data() || {} : {};
@@ -3274,7 +3275,7 @@ app.post('/api/admin/points/withdrawals/process', requireFirebaseUser, rateLimit
     await writeElaWamyAdminAuditLog(req, { action: 'points_withdrawal_' + result.status, targetType: 'points_withdrawal', targetId: result.withdrawalId, details: { amountPoints: result.amountPoints } });
     return res.json(result);
   } catch (error) {
-    const status = ({ INVALID_WITHDRAWAL_ACTION: 400, TRANSFER_REFERENCE_REQUIRED: 400, WITHDRAWAL_NOT_FOUND: 404, WITHDRAWAL_NOT_PENDING: 409, WITHDRAWAL_DATA_INVALID: 409, WITHDRAWAL_LOCK_MISMATCH: 409 })[error?.message] || 500;
+    const status = ({ INVALID_WITHDRAWAL_ACTION: 400, TRANSFER_REFERENCE_REQUIRED: 400, WITHDRAWAL_NOT_FOUND: 404, WITHDRAWAL_NOT_PENDING: 409, WITHDRAWAL_DATA_INVALID: 409, WITHDRAWAL_LOCK_MISMATCH: 409, DUPLICATE_WITHDRAWAL_TRANSFER_REFERENCE: 409 })[error?.message] || 500;
     if (status >= 500) console.error('ADMIN POINTS WITHDRAWAL PROCESS ERROR:', error?.message || error);
     return res.status(status).json({ error: status >= 500 ? 'تعذر معالجة طلب السحب.' : error.message });
   }
@@ -3294,6 +3295,7 @@ app.post('/api/points/withdrawals/request', requireFirebaseUser, requireUserPerm
       INVALID_VODAFONE_CASH_NUMBER: 400,
       INVALID_WITHDRAWAL_IDEMPOTENCY_KEY: 400,
       WITHDRAWAL_IDEMPOTENCY_KEY_REUSED: 409,
+      WITHDRAWAL_ALREADY_PENDING: 409,
       INSUFFICIENT_POINTS: 409,
       INSUFFICIENT_WITHDRAWABLE_POINTS: 409
     })[error?.message] || 500;
