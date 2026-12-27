@@ -24,7 +24,17 @@ const assert = require('node:assert/strict');
 
   const path = require('node:path');
   const serverSource = require('node:fs').readFileSync(path.join(__dirname, '../server/server.js'), 'utf8');
+  const pointsWalletSource = require('node:fs').readFileSync(path.join(__dirname, '../server/points-wallet.js'), 'utf8');
+  const walletUiSource = require('node:fs').readFileSync(path.join(__dirname, '../public/js/points-wallet.js'), 'utf8');
   assert.ok(serverSource.includes("['escrowed', 'direct_paid', 'points_escrowed']"), 'seller acceptance must allow escrowed points orders');
+  assert.match(pointsWalletSource, /INVALID_WITHDRAWAL_REQUEST_ID/);
+  assert.match(pointsWalletSource, /WITHDRAWAL_IDEMPOTENCY_CONFLICT/);
+  assert.match(pointsWalletSource, /idempotencyKeyHash/);
+  assert.match(serverSource, /where\('status', '==', 'pending'\)\.orderBy\('createdAt', 'desc'\)\.limit\(251\)/);
+  assert.match(serverSource, /topupsHasMore/);
+  assert.match(serverSource, /withdrawalsHasMore/);
+  assert.match(walletUiSource, /getWithdrawalIdempotencyKey/);
+  assert.match(walletUiSource, /clearWithdrawalIdempotencyKey/);
 
   // Purchased and promotional points are spent first; sale earnings remain withdrawable.
   assert.equal(withdrawablePointsToConsume({ availablePoints: 200, withdrawablePoints: 50 }, 40), 0);
