@@ -23,16 +23,22 @@ export async function getPointsWalletReconciliation({ db, limit = DEFAULT_LIMIT 
 
   const requestedLimit = Number.isSafeInteger(Number(limit)) ? Number(limit) : DEFAULT_LIMIT;
   const boundedLimit = Math.max(1, Math.min(MAX_LIMIT, requestedLimit));
-  const [ordersSnap, pendingWalletsSnap, platformSnap] = await Promise.all([
+  const [ordersSnap, pendingWalletsSnap, platformSnap, withdrawalsSnap, lockedWalletsSnap] = await Promise.all([
     db.collection('orders').where('pointsPaymentState', '==', 'pending').limit(boundedLimit + 1).get(),
     db.collection('pointWallets').where('pendingPoints', '>', 0).limit(boundedLimit + 1).get(),
-    db.collection('pointPlatformWallets').doc('main').get()
+    db.collection('pointPlatformWallets').doc('main').get(),
+    db.collection('pointWithdrawals').where('status', '==', 'pending').limit(boundedLimit + 1).get(),
+    db.collection('pointWallets').where('lockedPoints', '>', 0).limit(boundedLimit + 1).get()
   ]);
 
   const orderDocs = (ordersSnap.docs || []).slice(0, boundedLimit);
   const pendingWalletDocs = (pendingWalletsSnap.docs || []).slice(0, boundedLimit);
+  const withdrawalDocs = (withdrawalsSnap.docs || []).slice(0, boundedLimit);
+  const lockedWalletDocs = (lockedWalletsSnap.docs || []).slice(0, boundedLimit);
   const complete = (ordersSnap.docs || []).length <= boundedLimit
-    && (pendingWalletsSnap.docs || []).length <= boundedLimit;
+    && (pendingWalletsSnap.docs || []).length <= boundedLimit
+    && (withdrawalsSnap.docs || []).length <= boundedLimit
+    && (lockedWalletsSnap.docs || []).length <= boundedLimit;
   const expectedBySeller = new Map();
   const discrepancies = [];
   let expectedPlatformPendingPoints = 0;
@@ -101,6 +107,64 @@ export async function getPointsWalletReconciliation({ db, limit = DEFAULT_LIMIT 
     }
   }
 
+  const expectedWithdrawalLocks = new Map();
+  for (const doc of withdrawalDocs) {
+    const withdrawal = doc.data() || {};
+    const amount = wholePoints(withdrawal.amountPoints, 1);
+    const userId = String(withdrawal.userId || '').trim();
+    if (amount === null || !userId) {
+      discrepancies.push({
+        type: 'invalid_withdrawal_data',
+        reference: shortReference('طلب سحب', doc.id),
+        expectedPoints: null,
+        actualPoints: null,
+        differencePoints: null
+      });
+      continue;
+    }
+    expectedWithdrawalLocks.set(userId, (expectedWithdrawalLocks.get(userId) || 0) + amount);
+  }
+
+  const actualLockedWallets = new Map();
+  for (const doc of lockedWalletDocs) actualLockedWallets.set(doc.id, doc.data() || {});
+  const missingLockedWalletIds = [...expectedWithdrawalLocks.keys()].filter(id => !actualLockedWallets.has(id));
+  const missingLockedWalletSnaps = await Promise.all(missingLockedWalletIds.map(id =>
+    db.collection('pointWallets').doc(id).get()
+  ));
+  for (let index = 0; index < missingLockedWalletIds.length; index += 1) {
+    const snap = missingLockedWalletSnaps[index];
+    actualLockedWallets.set(missingLockedWalletIds[index], snap?.exists ? (snap.data() || {}) : {});
+  }
+
+  let expectedWithdrawalLockedPoints = 0;
+  let actualWithdrawalLockedPoints = 0;
+  const relevantWithdrawalUserIds = new Set([...expectedWithdrawalLocks.keys(), ...actualLockedWallets.keys()]);
+  for (const userId of relevantWithdrawalUserIds) {
+    const expected = expectedWithdrawalLocks.get(userId) || 0;
+    const actual = wholePoints(actualLockedWallets.get(userId)?.lockedPoints);
+    expectedWithdrawalLockedPoints += expected;
+    if (actual === null) {
+      discrepancies.push({
+        type: 'invalid_withdrawal_locked_balance',
+        reference: shortReference('مستخدم', userId),
+        expectedPoints: expected,
+        actualPoints: null,
+        differencePoints: null
+      });
+      continue;
+    }
+    actualWithdrawalLockedPoints += actual;
+    if (actual !== expected) {
+      discrepancies.push({
+        type: 'withdrawal_lock_mismatch',
+        reference: shortReference('مستخدم', userId),
+        expectedPoints: expected,
+        actualPoints: actual,
+        differencePoints: actual - expected
+      });
+    }
+  }
+
   const platformData = platformSnap?.exists ? (platformSnap.data() || {}) : {};
   const actualPlatformPendingPoints = wholePoints(platformData.pendingPoints);
   if (actualPlatformPendingPoints === null) {
@@ -132,6 +196,10 @@ export async function getPointsWalletReconciliation({ db, limit = DEFAULT_LIMIT 
     actualSellerPendingPoints,
     expectedPlatformPendingPoints,
     actualPlatformPendingPoints,
+    checkedWithdrawals: withdrawalDocs.length,
+    checkedLockedWallets: relevantWithdrawalUserIds.size,
+    expectedWithdrawalLockedPoints,
+    actualWithdrawalLockedPoints,
     discrepancyCount: discrepancies.length,
     discrepancies: discrepancies.slice(0, 30),
     checkedAt: new Date().toISOString()
