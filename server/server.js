@@ -3180,8 +3180,8 @@ app.get('/api/admin/points/queues', requireFirebaseUser, rateLimit({ name: 'admi
     if (req.user.admin !== true) return res.status(403).json({ error: 'Admin access required' });
     const db = admin.firestore();
     const [topupsSnap, withdrawalsSnap, platformSnap] = await Promise.all([
-      db.collection('pointTopUps').orderBy('createdAt', 'desc').limit(100).get(),
-      db.collection('pointWithdrawals').orderBy('createdAt', 'desc').limit(100).get(),
+      db.collection('pointTopUps').where('status', '==', 'pending').orderBy('createdAt', 'asc').limit(100).get(),
+      db.collection('pointWithdrawals').where('status', '==', 'pending').orderBy('createdAt', 'asc').limit(100).get(),
       db.collection('pointPlatformWallets').doc('main').get()
     ]);
     const topups = await Promise.all(topupsSnap.docs.map(async item => {
@@ -3210,8 +3210,17 @@ app.get('/api/admin/points/queues', requireFirebaseUser, rateLimit({ name: 'admi
         pendingPoints: whole(platform.pendingPoints),
         totalEarnedPoints: whole(platform.totalEarnedPoints)
       },
-      topups: topups.filter(item => item.status === 'pending'),
-      withdrawals: withdrawals.filter(item => item.status === 'pending')
+      collectionNumber: /^01\\d{9}$/.test(String(process.env.POINTS_VODAFONE_CASH_NUMBER || '').replace(/\\s+/g, ''))
+        ? String(process.env.POINTS_VODAFONE_CASH_NUMBER).replace(/\\s+/g, '')
+        : '',
+      queueSummary: {
+        pendingTopupsCount: topups.length,
+        pendingTopupsPoints: topups.reduce((sum, item) => sum + whole(item.amountPoints), 0),
+        pendingWithdrawalsCount: withdrawals.length,
+        pendingWithdrawalsPoints: withdrawals.reduce((sum, item) => sum + whole(item.amountPoints), 0)
+      },
+      topups,
+      withdrawals
     });
   } catch (error) {
     console.error('ADMIN POINTS QUEUE ERROR:', error?.message || error);
@@ -3275,11 +3284,19 @@ app.post('/api/points/withdrawals/request', requireFirebaseUser, requireUserPerm
   try {
     const result = await requestPointsWithdrawal({
       db: admin.firestore(), uid: req.user.uid,
-      amount: req.body?.amount, account: req.body?.account
+      amount: req.body?.amount, account: req.body?.account,
+      idempotencyKey: String(req.body?.idempotencyKey || '')
     });
     return res.status(201).json(result);
   } catch (error) {
-    const status = ({ WITHDRAWAL_MINIMUM_200_WHOLE_POINTS: 400, INVALID_VODAFONE_CASH_NUMBER: 400, INSUFFICIENT_POINTS: 409, INSUFFICIENT_WITHDRAWABLE_POINTS: 409 })[error?.message] || 500;
+    const status = ({
+      WITHDRAWAL_MINIMUM_200_WHOLE_POINTS: 400,
+      INVALID_VODAFONE_CASH_NUMBER: 400,
+      INVALID_WITHDRAWAL_IDEMPOTENCY_KEY: 400,
+      WITHDRAWAL_IDEMPOTENCY_KEY_REUSED: 409,
+      INSUFFICIENT_POINTS: 409,
+      INSUFFICIENT_WITHDRAWABLE_POINTS: 409
+    })[error?.message] || 500;
     if (status >= 500) console.error('POINTS WITHDRAWAL REQUEST ERROR:', error?.message || error);
     return res.status(status).json({ error: error?.message === 'INSUFFICIENT_WITHDRAWABLE_POINTS'
       ? 'السحب متاح من صافي أرباح المبيعات المكتملة فقط، وليس من نقاط الشحن أو المكافآت.'
