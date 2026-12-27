@@ -42,9 +42,9 @@ async function loadQueues() {
         ['عمولة متاحة للمنصة', platform.availablePoints, 'نقطة'],
         ['عمولة معلّقة من الطلبات', platform.pendingPoints, 'نقطة'],
         ['إجمالي عمولة المنصة', platform.totalEarnedPoints, 'نقطة'],
-        ['طلبات شحن معلّقة', summary.pendingTopupsCount, 'طلب'],
+        ['طلبات شحن في الدفعة الحالية', summary.pendingTopupsCount, 'طلب'],
         ['قيمة الشحن المعلّقة', summary.pendingTopupsPoints, 'ج.م'],
-        ['طلبات سحب معلّقة', summary.pendingWithdrawalsCount, 'طلب'],
+        ['طلبات سحب في الدفعة الحالية', summary.pendingWithdrawalsCount, 'طلب'],
         ['قيمة السحب المحجوزة', summary.pendingWithdrawalsPoints, 'ج.م']
       ];
       platformBox.innerHTML = stats.map(([label, value, unit]) =>
