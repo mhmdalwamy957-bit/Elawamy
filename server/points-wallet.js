@@ -199,6 +199,7 @@ export async function requestPointsWithdrawal({ db, uid, amount, account, idempo
 
     const walletSnap = await tx.get(walletRef);
     const wallet = walletDefaults(walletSnap.exists ? walletSnap.data() : {});
+    if (wallet.lockedPoints > 0) throw new Error('WITHDRAWAL_ALREADY_PENDING');
     if (wallet.availablePoints < points) throw new Error('INSUFFICIENT_POINTS');
     if (wallet.withdrawablePoints < points) throw new Error('INSUFFICIENT_WITHDRAWABLE_POINTS');
     tx.set(walletRef, {
@@ -231,6 +232,11 @@ export async function processPointsWithdrawal({ db, adminUid, withdrawalId, acti
   const reference = clean(transferReference, 120);
   if (action === 'mark_paid' && reference.length < 4) throw new Error('TRANSFER_REFERENCE_REQUIRED');
   const withdrawalRef = db.collection('pointWithdrawals').doc(withdrawalId);
+  const payoutRef = action === 'mark_paid'
+    ? db.collection('pointWithdrawalPayoutRefs').doc(
+      crypto.createHash('sha256').update(reference.toLowerCase()).digest('hex').slice(0, 48)
+    )
+    : null;
   return db.runTransaction(async tx => {
     const withdrawalSnap = await tx.get(withdrawalRef);
     if (!withdrawalSnap.exists) throw new Error('WITHDRAWAL_NOT_FOUND');
@@ -238,11 +244,20 @@ export async function processPointsWithdrawal({ db, adminUid, withdrawalId, acti
     if (withdrawal.status !== 'pending') throw new Error('WITHDRAWAL_NOT_PENDING');
     const amount = toWholePoints(withdrawal.amountPoints, { min: WITHDRAWAL_MIN, max: 100000 });
     if (amount === null || !withdrawal.userId) throw new Error('WITHDRAWAL_DATA_INVALID');
+    const payoutSnap = payoutRef ? await tx.get(payoutRef) : null;
+    if (payoutSnap?.exists) throw new Error('DUPLICATE_WITHDRAWAL_TRANSFER_REFERENCE');
     const walletRef = db.collection('pointWallets').doc(withdrawal.userId);
     const walletSnap = await tx.get(walletRef);
     const wallet = walletDefaults(walletSnap.exists ? walletSnap.data() : {});
     if (wallet.lockedPoints < amount) throw new Error('WITHDRAWAL_LOCK_MISMATCH');
     if (action === 'mark_paid') {
+      tx.create(payoutRef, {
+        withdrawalId,
+        userId: withdrawal.userId,
+        amountPoints: amount,
+        adminUid,
+        createdAt: now()
+      });
       tx.set(walletRef, {
         ...wallet,
         lockedPoints: wallet.lockedPoints - amount,
