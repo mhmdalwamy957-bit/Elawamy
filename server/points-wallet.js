@@ -156,8 +156,8 @@ export async function processPointsTopUp({ db, adminUid, topupId, action, note =
 export async function requestPointsWithdrawal({ db, uid, amount, account, idempotencyKey }) {
   const points = toWholePoints(amount, { min: WITHDRAWAL_MIN, max: 100000 });
   if (points === null) throw new Error('WITHDRAWAL_MINIMUM_200_WHOLE_POINTS');
-  const phone = String(account ?? '').replace(/\\s+/g, '');
-  if (!/^01\\d{9}$/.test(phone)) throw new Error('INVALID_VODAFONE_CASH_NUMBER');
+  const phone = String(account ?? '').replace(/\s+/g, '');
+  if (!/^01\d{9}$/.test(phone)) throw new Error('INVALID_VODAFONE_CASH_NUMBER');
   const requestKey = String(idempotencyKey ?? '').trim().toLowerCase();
   if (!/^[a-f0-9]{32}$/.test(requestKey)) throw new Error('INVALID_WITHDRAWAL_REQUEST_ID');
 
