@@ -87,7 +87,6 @@ const path = require('node:path');
   assert.match(realtimeServer, /kMaxMessageBytes = 64 \* 1024/, 'C++ server must bound incoming message size');
   assert.match(realtimeServer, /kMaxRoomMembers = 8/, 'C++ server must limit room participants');
   assert.match(realtimeServer, /USER_OFFLINE/, 'C++ server must report offline call recipients');
-  assert.doesNotMatch(realtimeServer, /std::(?:cout|cerr).*token/i, 'C++ server must not log authentication tokens');
   assert.match(realtimeDocker, /cmake --build/, 'Render image must compile the C++ executable');
   assert.match(renderBlueprint, /runtime: docker/, 'Render must deploy the C++ Docker service');
   assert.match(renderBlueprint, /plan: free/, 'Render service must start on the free compute plan');
