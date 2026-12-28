@@ -24,6 +24,7 @@ const initialServiceId = params.get('service') || '';
 const initialRequestId = params.get('request') || '';
 let currentConversation = null;
 let messageUnsubscribe = null;
+let activeProfileUnsubscribe = null;
 let conversationUnsubscribers = [];
 let buyerConversations = [];
 let sellerConversations = [];
@@ -315,7 +316,10 @@ async function openConversation(id, user) {
   }
 
   currentConversation = convo;
-  const profile = await getMemberProfile(otherMemberId(convo, user));
+  if (activeProfileUnsubscribe) activeProfileUnsubscribe();
+  activeProfileUnsubscribe = null;
+  const otherId = otherMemberId(convo, user);
+  const profile = await getMemberProfile(otherId);
   const fallback = convo.buyerId === user.uid ? 'البائع' : 'المشتري';
   const name = memberName(profile, fallback);
   const presence = presenceFor(profile);
@@ -330,6 +334,19 @@ async function openConversation(id, user) {
     </span>
     <span class="chat-context">${esc(convo.serviceName || 'محادثة عامة')}</span>`;
   headerEl.querySelector('[data-back-conversations]')?.addEventListener('click', () => setChatVisibility(false));
+  // Keep the visible member's presence fresh while this conversation is open.
+  activeProfileUnsubscribe = onSnapshot(doc(db, 'networkMembers', otherId), snapshot => {
+    const latestProfile = snapshot.exists() ? (snapshot.data() || {}) : null;
+    profileCache.set(otherId, Promise.resolve(latestProfile));
+    const latestPresence = presenceFor(latestProfile);
+    const status = headerEl.querySelector('.chat-person small');
+    const dot = headerEl.querySelector('.chat-avatar i');
+    if (status) status.textContent = latestPresence.label;
+    if (dot) dot.classList.toggle('online', latestPresence.online);
+  }, error => {
+    // A hidden profile remains private; the chat itself still works with a generic label.
+    console.info('CHAT MEMBER PRESENCE NOT AVAILABLE:', error?.code || 'unavailable');
+  });
   form.hidden = false;
   form.dataset.conversationId = id;
   if (offerForm) offerForm.hidden = !(convo.sellerId === user.uid && convo.buyerId !== user.uid);
@@ -497,5 +514,6 @@ onAuthStateChanged(auth, async user => {
 
 window.addEventListener('beforeunload', () => {
   if (messageUnsubscribe) messageUnsubscribe();
+  if (activeProfileUnsubscribe) activeProfileUnsubscribe();
   conversationUnsubscribers.forEach(unsubscribe => unsubscribe());
 });
