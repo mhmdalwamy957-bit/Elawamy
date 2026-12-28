@@ -68,7 +68,11 @@ const callController = createMessageCallController({
       remoteCallVideo.srcObject = stream;
       remoteCallVideo.hidden = !stream;
     }
-    if (remoteCallAudio) remoteCallAudio.srcObject = stream;
+    if (remoteCallAudio) {
+      remoteCallAudio.srcObject = stream;
+      remoteCallAudio.play?.().catch(() => undefined);
+    }
+    if (remoteCallVideo && stream) remoteCallVideo.play?.().catch(() => undefined);
   }
 });
 
@@ -679,7 +683,7 @@ form?.addEventListener('submit', async event => {
   const user = auth.currentUser;
   const text = String(input.value || '').trim();
   const conversationId = currentConversationId;
-  if (!user || !conversationId || !text || text.length > 3000 || isSending) return;
+  if (!user || (!conversationId && !(activeChatType === 'group' && currentGroupId)) || !text || text.length > 3000 || isSending) return;
 
   isSending = true;
   const sendButton = form.querySelector('button[type="submit"]');
