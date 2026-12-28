@@ -86,6 +86,10 @@ jobs:
           npm run test:barber
           npm run test:cpp
           node --check server/server.js
+          node --check server/global-network.js
+          node --check public/js/network-calls.js
+          node --check public/js/network.js
+          node --check public/js/messages.js
           node --check server/ai-team-github.js
 
       - name: Deploy backend to Vercel
