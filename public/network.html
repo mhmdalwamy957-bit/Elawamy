@@ -8,6 +8,7 @@
   <title>شبكة العوامي | ElaWamy</title>
   <link rel="stylesheet" href="/css/style.css">
   <link rel="stylesheet" href="/css/network.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 </head>
 <body>
   <header class="site-header">
@@ -75,7 +76,7 @@
         <div>
           <p class="network-kicker">حول العالم</p>
           <h2>الأعضاء الموجودون في الشبكة</h2>
-          <p class="muted">يعرض هذا الدليل الأعضاء الذين اختاروا الظهور فقط.</p>
+          <p class="muted">يعرض هذا الدليل الأعضاء الذين اختاروا الظهور فقط، وحالة الاتصال تتحدث تلقائيًا.</p>
         </div>
         <div class="network-counts" aria-live="polite">
           <strong id="networkMemberCount">0</strong>
@@ -98,9 +99,37 @@
       </div>
     </section>
 
+        <section class="network-panel network-map-panel" aria-labelledby="networkMapTitle">
+      <div class="network-section-heading">
+        <div>
+          <p class="network-kicker">حول العالم</p>
+          <h2 id="networkMapTitle">خريطة أعضاء العوامي</h2>
+          <p class="muted">لن يظهر مكانك إلا بعد موافقتك والضغط على زر المشاركة. الخريطة تستخدم مكانًا تقريبيًا، وليس موقعك الدقيق.</p>
+        </div>
+        <span class="network-lock" aria-hidden="true">📍</span>
+      </div>
+      <div class="network-location-controls">
+        <label class="network-consent" for="networkLocationConsent">
+          <input id="networkLocationConsent" type="checkbox">
+          <span>أوافق على مشاركة موقعي التقريبي مع أعضاء شبكة العوامي المسجلين. سيتم تقريب المكان قبل حفظه، ويمكنني إيقاف المشاركة في أي وقت.</span>
+        </label>
+        <div class="network-actions">
+          <button class="btn" id="shareCurrentLocation" type="button">مشاركة موقعي التقريبي الآن</button>
+          <button class="btn network-secondary" id="stopLocationSharing" type="button" hidden>إيقاف مشاركة موقعي</button>
+        </div>
+        <p id="networkLocationStatus" class="network-feedback" role="status" aria-live="polite"></p>
+        <p class="network-location-note">لا يوجد تتبع مستمر. مشاركة الموقع تحدث مرة واحدة عند ضغطك على الزر، وتظل ظاهرة حتى توقفها بنفسك أو تخفي ملفك من الشبكة.</p>
+      </div>
+      <div id="networkWorldMap" class="network-world-map" role="region" aria-label="خريطة الأماكن التقريبية للأعضاء">
+        <p class="empty">جاري تجهيز الخريطة...</p>
+      </div>
+      <p id="networkMapCount" class="network-result-count" aria-live="polite"></p>
+    </section>
+
     <p class="network-footnote">الشبكة تعمل عبر الإنترنت من خلال بيانات الهاتف أو أي اتصال متاح. لا تنشئ اتصال إنترنت مستقلًا ولا تعمل بدون إنترنت.</p>
   </main>
 
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script type="module" src="/js/network.js"></script>
   <script type="module" src="/js/site-nav.js"></script>
 </body>
