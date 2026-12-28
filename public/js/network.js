@@ -1,5 +1,5 @@
 import {
-  auth, db, onAuthStateChanged, collection, doc, getDoc, setDoc, updateDoc,
+  auth, db, onAuthStateChanged, collection, doc, getDoc, setDoc, updateDoc, getIdToken,
   query, where, limit, onSnapshot, serverTimestamp
 } from './firebase.js';
 import {
@@ -27,6 +27,13 @@ const shareButton = document.getElementById('shareNetworkInvite');
 const shareMessage = document.getElementById('networkShareMessage');
 const settingsToggle = document.getElementById('toggleNetworkSettings');
 const settingsPanel = document.getElementById('networkSettingsPanel');
+const locationConsent = document.getElementById('networkLocationConsent');
+const shareLocationButton = document.getElementById('shareCurrentLocation');
+const stopLocationButton = document.getElementById('stopLocationSharing');
+const locationStatus = document.getElementById('networkLocationStatus');
+const worldMapElement = document.getElementById('networkWorldMap');
+const mapCount = document.getElementById('networkMapCount');
+const NETWORK_API = 'https://elawamy-file-server.vercel.app';
 
 settingsToggle?.addEventListener('click', () => {
   const isOpen = settingsToggle.getAttribute('aria-expanded') === 'true';
@@ -43,6 +50,9 @@ let heartbeatTimer = null;
 let membersUnsubscribe = null;
 let latestMemberDocuments = [];
 let activeMemberFilter = 'all';
+let locationsUnsubscribe = null;
+let worldMap = null;
+let worldMarkers = null;
 
 function profileRef(uid = currentUser?.uid) {
   return doc(db, 'networkMembers', uid);
@@ -99,6 +109,136 @@ function renderMembers(documents) {
       </article>`;
   }).join('');
 }
+
+async function networkLocationRequest(path, method = 'GET', payload = null) {
+  if (!currentUser) throw new Error('AUTH_REQUIRED');
+  const token = await getIdToken(currentUser);
+  const response = await fetch(NETWORK_API + path, {
+    method,
+    headers: {
+      Authorization: 'Bearer ' + token,
+      ...(payload ? { 'Content-Type': 'application/json' } : {})
+    },
+    ...(payload ? { body: JSON.stringify(payload) } : {})
+  });
+  let data = {};
+  try { data = await response.json(); } catch {}
+  if (!response.ok) throw new Error(data.message || data.error || 'NETWORK_LOCATION_REQUEST_FAILED');
+  return data;
+}
+
+function initializeWorldMap() {
+  if (!worldMapElement || worldMap) return worldMap;
+  if (!window.L) {
+    worldMapElement.innerHTML = '<p class="empty">تعذر تحميل الخريطة. تحقق من اتصال الإنترنت ثم حدّث الصفحة.</p>';
+    return null;
+  }
+  worldMap = window.L.map(worldMapElement, { scrollWheelZoom: false }).setView([23, 10], 2);
+  window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 17,
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(worldMap);
+  worldMarkers = window.L.layerGroup().addTo(worldMap);
+  return worldMap;
+}
+
+function renderWorldLocations(snapshot) {
+  const map = initializeWorldMap();
+  if (!map || !worldMarkers) return;
+  worldMarkers.clearLayers();
+  const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  let count = 0;
+  snapshot.docs.forEach(item => {
+    const data = item.data() || {};
+    const updated = data.updatedAt?.toMillis?.() || 0;
+    const lat = Number(data.latitude);
+    const lng = Number(data.longitude);
+    if (!data.consented || !data.discoverable || !updated || updated < cutoff
+      || !Number.isFinite(lat) || !Number.isFinite(lng)
+      || lat < -90 || lat > 90 || lng < -180 || lng > 180) return;
+    const name = escapeNetworkText(data.displayName || 'عضو في العوامي');
+    const marker = window.L.marker([lat, lng]).bindPopup(
+      '<strong>' + name + '</strong><br><small>مكان تقريبي بموافقة العضو</small>'
+    );
+    marker.addTo(worldMarkers);
+    count += 1;
+  });
+  if (mapCount) mapCount.textContent = 'عدد الأعضاء الذين شاركوا مكانًا تقريبيًا: ' + count;
+}
+
+function watchWorldLocations() {
+  if (locationsUnsubscribe) locationsUnsubscribe();
+  const locationsQuery = query(
+    collection(db, 'networkLocations'),
+    where('consented', '==', true),
+    where('discoverable', '==', true),
+    limit(100)
+  );
+  locationsUnsubscribe = onSnapshot(locationsQuery, renderWorldLocations, error => {
+    console.error('NETWORK MAP LOCATIONS ERROR:', error);
+    if (mapCount) mapCount.textContent = 'تعذر تحميل أماكن الأعضاء حاليًا.';
+  });
+}
+
+async function loadOwnLocationSetting() {
+  try {
+    const state = await networkLocationRequest('/api/network/location/me');
+    locationConsent.checked = state.shared === true;
+    stopLocationButton.hidden = !state.shared;
+  } catch (error) {
+    console.warn('NETWORK LOCATION STATUS NOT AVAILABLE:', error.message || error);
+  }
+}
+
+shareLocationButton?.addEventListener('click', async () => {
+  if (!currentUser) return;
+  if (!locationConsent?.checked) {
+    locationStatus.textContent = 'فعّل مربع الموافقة أولًا، ثم اضغط مشاركة موقعي.';
+    return;
+  }
+  if (!navigator.geolocation) {
+    locationStatus.textContent = 'المتصفح لا يدعم تحديد الموقع.';
+    return;
+  }
+  shareLocationButton.disabled = true;
+  locationStatus.textContent = 'بانتظار إذن تحديد الموقع من جهازك...';
+  try {
+    const position = await new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(resolve, reject, {
+        enableHighAccuracy: false,
+        timeout: 15000,
+        maximumAge: 300000
+      });
+    });
+    const result = await networkLocationRequest('/api/network/location', 'POST', {
+      latitude: position.coords.latitude,
+      longitude: position.coords.longitude
+    });
+    stopLocationButton.hidden = false;
+    locationStatus.textContent = 'تمت مشاركة المكان التقريبي فقط. ' + (result.precision || '');
+  } catch (error) {
+    console.error('NETWORK LOCATION SHARE ERROR:', error);
+    locationStatus.textContent = error.code === 1
+      ? 'لم تسمح بإذن الموقع. يمكنك تفعيله من إعدادات المتصفح.'
+      : (error.message || 'تعذرت مشاركة المكان. حاول مرة أخرى.');
+  } finally {
+    shareLocationButton.disabled = false;
+  }
+});
+
+stopLocationButton?.addEventListener('click', async () => {
+  stopLocationButton.disabled = true;
+  try {
+    await networkLocationRequest('/api/network/location', 'DELETE');
+    locationConsent.checked = false;
+    stopLocationButton.hidden = true;
+    locationStatus.textContent = 'تم إيقاف مشاركة موقعك وحذف النقطة المحفوظة.';
+  } catch (error) {
+    locationStatus.textContent = 'تعذر إيقاف المشاركة الآن. حاول مرة أخرى.';
+  } finally {
+    stopLocationButton.disabled = false;
+  }
+});
 
 function updateFilterButtons() {
   filterButtons.forEach(button => {
@@ -212,6 +352,9 @@ hideButton.addEventListener('click', async () => {
       lastSeen: serverTimestamp(),
       updatedAt: serverTimestamp()
     });
+    try { await networkLocationRequest('/api/network/location', 'DELETE'); } catch {}
+    locationConsent.checked = false;
+    stopLocationButton.hidden = true;
     discoverableInput.checked = false;
     hideButton.hidden = true;
     statusLabel.textContent = 'ملفك مخفي عن الأعضاء';
@@ -305,6 +448,7 @@ onAuthStateChanged(auth, async user => {
     profileSaved = false;
     stopHeartbeat();
     if (membersUnsubscribe) membersUnsubscribe();
+    if (locationsUnsubscribe) locationsUnsubscribe();
     location.replace('/login?redirect=' + encodeURIComponent('/network'));
     return;
   }
@@ -312,6 +456,9 @@ onAuthStateChanged(auth, async user => {
   currentUser = user;
   statusLabel.textContent = 'تم تسجيل الدخول إلى شبكة العوامي';
   watchMembers();
+  watchWorldLocations();
+  initializeWorldMap();
+  loadOwnLocationSetting();
 
   try {
     await loadOwnProfile(user);
