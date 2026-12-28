@@ -771,3 +771,65 @@
     transition: none;
   }
 }
+
+.network-group-create {
+  margin: 12px 12px 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+}
+.network-group-create summary,
+.network-rooms-heading { color: var(--primary-dark); font-weight: 800; cursor: pointer; }
+.network-group-create form { display: grid; gap: 8px; margin-top: 12px; }
+.network-group-create input:not([type="checkbox"]),
+.network-group-create select {
+  width: 100%; min-height: 42px; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 9px; background: #fff; font: inherit;
+}
+.network-group-hint { margin: 4px 0; color: var(--text-soft); font-size: 12px; line-height: 1.6; }
+.network-group-member-choices {
+  display: grid; gap: 5px; max-height: 180px; overflow: auto;
+  padding: 8px; border: 1px solid var(--border); border-radius: 9px;
+}
+.network-group-member { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.network-group-member input { width: 18px; height: 18px; accent-color: var(--primary); }
+.network-rooms-heading { padding: 8px 16px 4px; font-size: 13px; }
+.public-room-list { display: grid; gap: 6px; padding: 6px 12px 10px; }
+.public-room-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 9px 10px; border: 1px solid var(--border); border-radius: 10px; background: #fff;
+}
+.public-room-row span { display: grid; gap: 2px; min-width: 0; }
+.public-room-row strong { overflow-wrap: anywhere; font-size: 13px; }
+.public-room-row small { color: var(--text-soft); font-size: 11px; }
+.public-room-row button {
+  min-height: 36px; padding: 5px 10px; border: 0; border-radius: 8px;
+  background: var(--primary-light); color: var(--primary-dark); font: inherit; font-weight: 700;
+}
+.public-room-row button:disabled { opacity: .55; cursor: not-allowed; }
+.message-sender-name { display: block; margin-bottom: 4px; color: var(--primary-dark); font-size: 11px; }
+.conversation-call-actions { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+.conversation-call-actions button {
+  width: 40px; height: 40px; border: 0; border-radius: 50%;
+  background: var(--primary-light); color: var(--primary-dark); font-size: 17px; cursor: pointer;
+}
+.network-call-panel {
+  position: fixed; z-index: 1000; inset: auto 14px 14px;
+  width: min(440px, calc(100% - 28px)); margin-inline: auto;
+  padding: 14px; border: 1px solid var(--border); border-radius: 16px;
+  background: #fff; box-shadow: 0 12px 40px rgba(0,0,0,.2);
+}
+.network-call-panel[hidden] { display: none !important; }
+.network-call-panel-head { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.network-call-panel-head span { color: var(--text-soft); font-size: 12px; }
+.network-call-media { position: relative; display: grid; place-items: center; min-height: 90px; }
+.network-call-media video { width: 100%; max-height: 240px; border-radius: 10px; background: #101a18; object-fit: cover; }
+#networkLocalVideo { position: absolute; left: 8px; bottom: 8px; width: 96px; max-height: 120px; border: 2px solid #fff; }
+#networkRemoteVideo[hidden], #networkLocalVideo[hidden] { display: none; }
+.network-call-actions { display: flex; justify-content: center; gap: 10px; margin-top: 12px; }
+.network-call-danger { background: #a72b2b !important; color: #fff !important; }
+@media (max-width: 620px) {
+  .network-call-panel { inset-inline: 8px; bottom: 8px; width: calc(100% - 16px); }
+  .conversation-call-actions button { width: 36px; height: 36px; }
+}
