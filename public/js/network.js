@@ -418,6 +418,8 @@ hideButton.addEventListener('click', async () => {
       updatedAt: serverTimestamp()
     });
     discoverableInput.checked = false;
+    if (mapConsentInput) mapConsentInput.checked = false;
+    if (hideMapButton) hideMapButton.hidden = true;
     hideButton.hidden = true;
     statusLabel.textContent = 'ملفك مخفي عن الأعضاء';
     profileMessage.textContent = 'تم إيقاف ظهور ملفك للأعضاء. تقدر ترجع تفعّله في أي وقت.';
@@ -447,7 +449,11 @@ profileForm.addEventListener('submit', async event => {
   saveButton.disabled = true;
   profileMessage.textContent = 'جاري حفظ إعداداتك...';
   try {
-    if (!discoverableInput.checked) await deleteDoc(mapLocationRef());
+    if (!discoverableInput.checked) {
+      await deleteDoc(mapLocationRef());
+      if (mapConsentInput) mapConsentInput.checked = false;
+      if (hideMapButton) hideMapButton.hidden = true;
+    }
     const ref = profileRef();
     const existing = await getDoc(ref);
     const profile = {
