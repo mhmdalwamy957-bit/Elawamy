@@ -1,7 +1,8 @@
 import {
-  auth, db, onAuthStateChanged, collection, query, where, orderBy, getDocs,
+  auth, db, onAuthStateChanged, collection, query, where, orderBy,
   addDoc, doc, getDoc, setDoc, updateDoc, onSnapshot, serverTimestamp
 } from './firebase.js';
+import { normalizeNetworkSearch } from './network-core.js';
 
 const listEl = document.getElementById('conversationList');
 const headerEl = document.getElementById('conversationHeader');
@@ -11,15 +12,60 @@ const input = document.getElementById('messageText');
 const statusEl = document.getElementById('messageStatus');
 const offerForm = document.getElementById('offerForm');
 const offerStatus = document.getElementById('offerStatus');
+const searchInput = document.getElementById('conversationSearch');
+const filterButtons = [...document.querySelectorAll('[data-conversation-filter]')];
+const placeholder = document.getElementById('conversationPlaceholder');
+const chatPane = document.querySelector('.messages-chat-pane');
 const params = new URLSearchParams(location.search);
+
 let currentConversationId = params.get('conversation') || '';
 const initialSellerId = params.get('seller') || '';
 const initialServiceId = params.get('service') || '';
 const initialRequestId = params.get('request') || '';
-let unsubscribe = null;
+let currentConversation = null;
+let messageUnsubscribe = null;
+let conversationUnsubscribers = [];
+let buyerConversations = [];
+let sellerConversations = [];
+let activeFilter = 'all';
+let renderVersion = 0;
+let isSending = false;
+const profileCache = new Map();
 
-const esc = (value = '') => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const formatDate = value => { try { const d = value?.toDate ? value.toDate() : new Date(value); return d.toLocaleString('ar-EG'); } catch { return ''; } };
+const esc = (value = '') => String(value).replace(/[&<>"']/g, c => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[c]));
+
+function timestampMs(value) {
+  if (value && typeof value.toMillis === 'function') return value.toMillis();
+  if (value instanceof Date) return value.getTime();
+  const parsed = Date.parse(String(value || ''));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function formatTime(value) {
+  const date = value?.toDate ? value.toDate() : value instanceof Date ? value : new Date(value || 0);
+  if (!Number.isFinite(date.getTime()) || !date.getTime()) return '';
+  return date.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatConversationTime(value) {
+  const time = timestampMs(value);
+  if (!time) return '';
+  const date = new Date(time);
+  const today = new Date();
+  const sameDay = date.getFullYear() === today.getFullYear()
+    && date.getMonth() === today.getMonth()
+    && date.getDate() === today.getDate();
+  if (sameDay) return formatTime(date);
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  const isYesterday = date.getFullYear() === yesterday.getFullYear()
+    && date.getMonth() === yesterday.getMonth()
+    && date.getDate() === yesterday.getDate();
+  return isYesterday ? 'أمس' : date.toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' });
+}
+
 function convoId(buyerId, sellerId, context = '') {
   const buyer = String(buyerId || '');
   const seller = String(sellerId || '');
@@ -27,15 +73,45 @@ function convoId(buyerId, sellerId, context = '') {
   return [buyer, seller, scope].sort((a, b) => a.localeCompare(b)).join('__');
 }
 
-async function ensureConversation(user, sellerId, service = null, context = '') {
-  if (!sellerId || sellerId === user.uid) {
-    throw new Error('INVALID_SELLER');
-  }
+function otherMemberId(conversation, user) {
+  return conversation.buyerId === user.uid ? conversation.sellerId : conversation.buyerId;
+}
 
+async function getMemberProfile(uid) {
+  const id = String(uid || '');
+  if (!id) return null;
+  if (profileCache.has(id)) return profileCache.get(id);
+  const pending = getDoc(doc(db, 'networkMembers', id))
+    .then(snapshot => snapshot.exists() ? (snapshot.data() || {}) : null)
+    .catch(() => null);
+  profileCache.set(id, pending);
+  return pending;
+}
+
+function memberName(profile, fallback = 'عضو في العوامي') {
+  return String(profile?.displayName || fallback).trim().slice(0, 60) || fallback;
+}
+
+function memberInitial(name) {
+  return String(name || 'ع').trim().slice(0, 1) || 'ع';
+}
+
+function presenceFor(profile) {
+  const seen = timestampMs(profile?.lastSeen);
+  if (!seen) return { online: false, label: 'عضو في شبكة العوامي' };
+  const age = Math.max(0, Date.now() - seen);
+  const online = age <= 100000 && seen <= Date.now() + 30000;
+  if (online) return { online: true, label: 'متصل الآن' };
+  if (age < 3600000) return { online: false, label: 'آخر ظهور منذ ' + Math.max(1, Math.floor(age / 60000)) + ' دقيقة' };
+  if (age < 86400000) return { online: false, label: 'آخر ظهور منذ ' + Math.floor(age / 3600000) + ' ساعة' };
+  return { online: false, label: 'آخر ظهور ' + new Date(seen).toLocaleDateString('ar-EG') };
+}
+
+async function ensureConversation(user, sellerId, service = null, context = '') {
+  if (!sellerId || sellerId === user.uid) throw new Error('INVALID_SELLER');
   const id = convoId(user.uid, sellerId, context || service?.id || 'general');
   const ref = doc(db, 'conversations', id);
   const snap = await getDoc(ref);
-
   if (!snap.exists()) {
     await setDoc(ref, {
       buyerId: user.uid,
@@ -44,13 +120,11 @@ async function ensureConversation(user, sellerId, service = null, context = '') 
       updatedAt: serverTimestamp()
     });
   }
-
   await updateDoc(ref, {
     ...(service?.id ? { serviceId: String(service.id) } : {}),
     ...(service?.name ? { serviceName: String(service.name).slice(0, 160) } : {}),
     updatedAt: serverTimestamp()
   });
-
   return id;
 }
 
@@ -61,9 +135,7 @@ async function openInitialConversation(user) {
     const serviceSnap = await getDoc(doc(db, 'services', initialServiceId));
     if (!serviceSnap.exists()) throw new Error('SERVICE_NOT_FOUND');
     const service = { id: serviceSnap.id, ...serviceSnap.data() };
-    if (!service.ownerId || service.ownerId === user.uid) {
-      throw new Error('INVALID_SELLER');
-    }
+    if (!service.ownerId || service.ownerId === user.uid) throw new Error('INVALID_SELLER');
     currentConversationId = await ensureConversation(user, service.ownerId, service, service.id);
     return;
   }
@@ -72,30 +144,21 @@ async function openInitialConversation(user) {
     const requestSnap = await getDoc(doc(db, 'serviceRequests', initialRequestId));
     if (!requestSnap.exists()) throw new Error('REQUEST_NOT_FOUND');
     const request = requestSnap.data() || {};
-    if (request.status && request.status !== 'open' && request.buyerId !== user.uid) {
-      throw new Error('REQUEST_CLOSED');
-    }
-    if (request.buyerId === user.uid) {
-      throw new Error('CANNOT_MESSAGE_SELF');
-    }
-
-    const sellerId = user.uid;
+    if (request.status && request.status !== 'open' && request.buyerId !== user.uid) throw new Error('REQUEST_CLOSED');
+    if (request.buyerId === user.uid) throw new Error('CANNOT_MESSAGE_SELF');
     const buyerId = String(request.buyerId || '');
     if (!buyerId) throw new Error('REQUEST_BUYER_MISSING');
-
-    currentConversationId = convoId(buyerId, sellerId, `request:${initialRequestId}`);
+    currentConversationId = convoId(buyerId, user.uid, 'request:' + initialRequestId);
     const ref = doc(db, 'conversations', currentConversationId);
     const snap = await getDoc(ref);
-
     if (!snap.exists()) {
       await setDoc(ref, {
         buyerId,
-        sellerId,
+        sellerId: user.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
     }
-
     await updateDoc(ref, {
       serviceId: '',
       serviceName: String(request.title || 'طلب خدمة').slice(0, 160),
@@ -105,109 +168,300 @@ async function openInitialConversation(user) {
   }
 
   if (initialSellerId) {
-    const service = initialServiceId ? null : {
+    currentConversationId = await ensureConversation(user, initialSellerId, {
       id: '',
       name: 'محادثة عامة'
-    };
-    currentConversationId = await ensureConversation(user, initialSellerId, service, 'general');
+    }, 'general');
   }
 }
 
-async function loadConversations(user) {
-  try {
-    const [buyerSnap, sellerSnap] = await Promise.all([
-      getDocs(query(collection(db, 'conversations'), where('buyerId', '==', user.uid), orderBy('updatedAt', 'desc'))),
-      getDocs(query(collection(db, 'conversations'), where('sellerId', '==', user.uid), orderBy('updatedAt', 'desc')))
-    ]);
-    const map = new Map();
-    [...buyerSnap.docs, ...sellerSnap.docs].forEach(d => map.set(d.id, { id: d.id, ...d.data() }));
-    const items = [...map.values()].sort((a,b) => (b.updatedAt?.toMillis?.()||0) - (a.updatedAt?.toMillis?.()||0));
-    if (!items.length) {
-      listEl.innerHTML = '<div class="empty">لا توجد محادثات بعد.<br>ابدأ محادثة من صفحة أي خدمة.</div>';
-      return;
-    }
-    listEl.innerHTML = items.map(item => {
-      const other = item.buyerId === user.uid ? 'البائع' : 'المشتري';
-      return `<button type="button" class="conversation-item ${item.id === currentConversationId ? 'active' : ''}" data-id="${esc(item.id)}"><strong>${esc(other)}</strong><span>${esc(item.serviceName || 'محادثة عامة')}</span><small>${esc(item.lastMessage || '')}</small><em>${esc(formatDate(item.updatedAt))}</em></button>`;
-    }).join('');
-    listEl.querySelectorAll('[data-id]').forEach(btn => btn.addEventListener('click', () => openConversation(btn.dataset.id, user)));
-    if (!currentConversationId) currentConversationId = items[0].id;
-  } catch (error) {
-    console.error('MESSAGES LIST ERROR:', error);
-    listEl.innerHTML = `<div class="empty">تعذر تحميل الرسائل.<br>${esc(error?.message || error)}</div>`;
+function setChatVisibility(open) {
+  chatPane?.classList.toggle('show-chat', Boolean(open));
+  document.body.classList.toggle('conversation-open', Boolean(open));
+}
+
+function updateFilterButtons() {
+  filterButtons.forEach(button => {
+    const selected = button.dataset.conversationFilter === activeFilter;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-pressed', selected ? 'true' : 'false');
+  });
+}
+
+function renderConversationEmpty(message, showDirectory = false) {
+  listEl.innerHTML = `
+    <div class="conversation-empty">
+      <span aria-hidden="true">💬</span>
+      <p>${esc(message)}</p>
+      ${showDirectory ? '<a href="/network">ابحث عن عضو وابدأ محادثة</a>' : ''}
+    </div>`;
+}
+
+async function renderConversations(user) {
+  const version = ++renderVersion;
+  const map = new Map();
+  [...buyerConversations, ...sellerConversations].forEach(item => map.set(item.id, item));
+  const allItems = [...map.values()].sort((a, b) => timestampMs(b.updatedAt) - timestampMs(a.updatedAt));
+  const needle = normalizeNetworkSearch(searchInput?.value || '');
+  const filtered = allItems.filter(item => {
+    const mineAsBuyer = item.buyerId === user.uid;
+    const roleMatches = activeFilter === 'all'
+      || (activeFilter === 'buyer' && mineAsBuyer)
+      || (activeFilter === 'seller' && !mineAsBuyer);
+    if (!roleMatches) return false;
+    if (!needle) return true;
+    const searchText = normalizeNetworkSearch([
+      item.memberName, item.serviceName, item.lastMessage
+    ].filter(Boolean).join(' '));
+    return searchText.includes(needle);
+  });
+
+  if (!allItems.length) {
+    renderConversationEmpty('لسه مفيش محادثات. افتح شبكة الأعضاء وابدأ أول محادثة.', true);
+    return;
   }
+  if (!filtered.length) {
+    renderConversationEmpty('مفيش محادثات مطابقة للبحث أو التصفية.');
+    return;
+  }
+
+  const hydrated = await Promise.all(filtered.map(async item => {
+    const profile = await getMemberProfile(otherMemberId(item, user));
+    const fallback = item.buyerId === user.uid ? 'البائع' : 'المشتري';
+    return { ...item, profile, displayName: memberName(profile, fallback) };
+  }));
+  if (version !== renderVersion) return;
+
+  listEl.innerHTML = hydrated.map(item => {
+    const presence = presenceFor(item.profile);
+    const preview = String(item.lastMessage || item.serviceName || 'ابدأ المحادثة').slice(0, 86);
+    const sentByMe = item.lastSenderId === user.uid;
+    const meta = formatConversationTime(item.updatedAt);
+    return `
+      <button type="button" class="conversation-item ${item.id === currentConversationId ? 'active' : ''}" data-conversation-id="${esc(item.id)}">
+        <span class="conversation-avatar">${esc(memberInitial(item.displayName))}<i class="${presence.online ? 'online' : ''}" aria-label="${presence.online ? 'متصل الآن' : 'غير متصل'}"></i></span>
+        <span class="conversation-copy">
+          <span class="conversation-row-top"><strong>${esc(item.displayName)}</strong><time>${esc(meta)}</time></span>
+          <span class="conversation-row-bottom"><small>${sentByMe ? 'أنت: ' : ''}${esc(preview)}</small><em>${esc(item.serviceName || (item.buyerId === user.uid ? 'محادثة مع بائع' : 'محادثة مع مشتري'))}</em></span>
+        </span>
+      </button>`;
+  }).join('');
+
+  listEl.querySelectorAll('[data-conversation-id]').forEach(button => {
+    button.addEventListener('click', () => openConversation(button.dataset.conversationId, user));
+  });
+}
+
+function watchConversations(user) {
+  conversationUnsubscribers.forEach(unsubscribe => unsubscribe());
+  conversationUnsubscribers = [];
+  buyerConversations = [];
+  sellerConversations = [];
+
+  const buyerQuery = query(
+    collection(db, 'conversations'),
+    where('buyerId', '==', user.uid),
+    orderBy('updatedAt', 'desc')
+  );
+  const sellerQuery = query(
+    collection(db, 'conversations'),
+    where('sellerId', '==', user.uid),
+    orderBy('updatedAt', 'desc')
+  );
+
+  conversationUnsubscribers.push(onSnapshot(buyerQuery, snapshot => {
+    buyerConversations = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+    renderConversations(user);
+  }, error => {
+    console.error('BUYER CONVERSATIONS STREAM ERROR:', error);
+    listEl.innerHTML = '<div class="conversation-empty"><span>⚠️</span><p>تعذر تحديث قائمة المحادثات. تحقق من اتصال الإنترنت.</p></div>';
+  }));
+
+  conversationUnsubscribers.push(onSnapshot(sellerQuery, snapshot => {
+    sellerConversations = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+    renderConversations(user);
+  }, error => {
+    console.error('SELLER CONVERSATIONS STREAM ERROR:', error);
+    listEl.innerHTML = '<div class="conversation-empty"><span>⚠️</span><p>تعذر تحديث قائمة المحادثات. تحقق من اتصال الإنترنت.</p></div>';
+  }));
 }
 
 async function openConversation(id, user) {
+  if (!id) return;
   currentConversationId = id;
   history.replaceState(null, '', `${location.pathname}?conversation=${encodeURIComponent(id)}`);
-  document.querySelectorAll('.conversation-item').forEach(item => item.classList.toggle('active', item.dataset.id === id));
   const ref = doc(db, 'conversations', id);
   const snap = await getDoc(ref);
   if (!snap.exists()) {
-    headerEl.innerHTML = '<p class="muted">المحادثة غير موجودة.</p>';
+    headerEl.hidden = true;
     form.hidden = true;
+    if (placeholder) placeholder.hidden = false;
+    statusEl.textContent = 'المحادثة غير موجودة.';
+    currentConversation = null;
     return;
   }
-  const convo = snap.data() || {};
+
+  const convo = { id, ...snap.data() };
   const allowed = convo.buyerId === user.uid || convo.sellerId === user.uid;
-  if (!allowed) return;
-  const other = convo.buyerId === user.uid ? 'البائع' : 'المشتري';
-  if (offerForm) offerForm.hidden = !(convo.sellerId === user.uid && convo.buyerId !== user.uid);
-  headerEl.innerHTML = `<div><h2>${esc(other)}</h2><p class="muted">${esc(convo.serviceName || 'محادثة')}</p></div>`;
+  if (!allowed) {
+    headerEl.hidden = true;
+    form.hidden = true;
+    if (placeholder) placeholder.hidden = false;
+    statusEl.textContent = 'ليس لديك صلاحية لفتح هذه المحادثة.';
+    currentConversation = null;
+    return;
+  }
+
+  currentConversation = convo;
+  const profile = await getMemberProfile(otherMemberId(convo, user));
+  const fallback = convo.buyerId === user.uid ? 'البائع' : 'المشتري';
+  const name = memberName(profile, fallback);
+  const presence = presenceFor(profile);
+  placeholder.hidden = true;
+  headerEl.hidden = false;
+  headerEl.innerHTML = `
+    <button class="message-back-button" type="button" data-back-conversations aria-label="العودة إلى المحادثات">‹</button>
+    <span class="chat-avatar">${esc(memberInitial(name))}<i class="${presence.online ? 'online' : ''}" aria-hidden="true"></i></span>
+    <span class="chat-person">
+      <strong>${esc(name)}</strong>
+      <small>${esc(presence.label)}</small>
+    </span>
+    <span class="chat-context">${esc(convo.serviceName || 'محادثة عامة')}</span>`;
+  headerEl.querySelector('[data-back-conversations]')?.addEventListener('click', () => setChatVisibility(false));
   form.hidden = false;
-  if (unsubscribe) unsubscribe();
-  unsubscribe = onSnapshot(query(collection(db, 'conversations', id, 'messages'), orderBy('createdAt', 'asc')), snapshot => {
-    messagesEl.innerHTML = snapshot.empty ? '<div class="empty">ابدأ المحادثة برسالة.</div>' : snapshot.docs.map(d => {
-      const m = d.data() || {}; const mine = m.senderId === user.uid;
-      return `<div class="message-bubble ${mine ? 'mine' : ''}"><div>${esc(m.text || '')}</div><small>${esc(formatDate(m.createdAt))}</small></div>`;
+  form.dataset.conversationId = id;
+  if (offerForm) offerForm.hidden = !(convo.sellerId === user.uid && convo.buyerId !== user.uid);
+  if (statusEl) statusEl.textContent = '';
+  setChatVisibility(true);
+
+  listEl.querySelectorAll('.conversation-item').forEach(item => {
+    item.classList.toggle('active', item.dataset.conversationId === id);
+  });
+
+  if (messageUnsubscribe) messageUnsubscribe();
+  messagesEl.innerHTML = '<div class="messages-loading"><span class="messages-spinner" aria-hidden="true"></span> جاري تحميل الرسائل...</div>';
+  const messageQuery = query(collection(db, 'conversations', id, 'messages'), orderBy('createdAt', 'asc'));
+  messageUnsubscribe = onSnapshot(messageQuery, snapshot => {
+    const messageDocs = snapshot.docs;
+    if (!messageDocs.length) {
+      messagesEl.innerHTML = '<div class="chat-empty-note">أهلًا بيك 👋<br>ابدأ المحادثة برسالة بسيطة.</div>';
+      return;
+    }
+    messagesEl.innerHTML = messageDocs.map(item => {
+      const message = item.data() || {};
+      const mine = message.senderId === user.uid;
+      return `
+        <article class="message-bubble ${mine ? 'mine' : 'theirs'}">
+          <p>${esc(message.text || '')}</p>
+          <time>${esc(formatTime(message.createdAt) || 'جارٍ الإرسال')}</time>
+        </article>`;
     }).join('');
     messagesEl.scrollTop = messagesEl.scrollHeight;
-  }, error => { console.error('MESSAGE STREAM ERROR:', error); statusEl.textContent = 'تعذر تحميل الرسائل.'; });
+  }, error => {
+    console.error('MESSAGE STREAM ERROR:', error);
+    messagesEl.innerHTML = '<div class="chat-empty-note">تعذر تحميل الرسائل. حاول تحديث الصفحة.</div>';
+  });
 }
+
+filterButtons.forEach(button => {
+  button.addEventListener('click', () => {
+    activeFilter = ['buyer', 'seller'].includes(button.dataset.conversationFilter)
+      ? button.dataset.conversationFilter
+      : 'all';
+    updateFilterButtons();
+    if (auth.currentUser) renderConversations(auth.currentUser);
+  });
+});
+
+searchInput?.addEventListener('input', () => {
+  if (auth.currentUser) renderConversations(auth.currentUser);
+});
 
 form?.addEventListener('submit', async event => {
   event.preventDefault();
   const user = auth.currentUser;
   const text = String(input.value || '').trim();
-  if (!user || !currentConversationId || !text) return;
-  if (text.length > 3000) return;
+  const conversationId = currentConversationId;
+  if (!user || !conversationId || !text || text.length > 3000 || isSending) return;
+
+  isSending = true;
+  const sendButton = form.querySelector('button[type="submit"]');
+  sendButton.disabled = true;
   statusEl.textContent = 'جاري الإرسال...';
   try {
-    await addDoc(collection(db, 'conversations', currentConversationId, 'messages'), {
-      senderId: user.uid, text, createdAt: serverTimestamp()
+    await addDoc(collection(db, 'conversations', conversationId, 'messages'), {
+      senderId: user.uid,
+      text,
+      createdAt: serverTimestamp()
     });
-    await setDoc(doc(db, 'conversations', currentConversationId), {
-      lastMessage: text.slice(0, 240), lastSenderId: user.uid, updatedAt: serverTimestamp()
+    await setDoc(doc(db, 'conversations', conversationId), {
+      lastMessage: text.slice(0, 240),
+      lastSenderId: user.uid,
+      updatedAt: serverTimestamp()
     }, { merge: true });
     input.value = '';
+    input.style.height = 'auto';
     statusEl.textContent = '';
-    await loadConversations(user);
-    await openConversation(currentConversationId, user);
   } catch (error) {
     console.error('SEND MESSAGE ERROR:', error);
-    statusEl.textContent = 'تعذر إرسال الرسالة: ' + (error?.message || error);
+    statusEl.textContent = 'تعذر إرسال الرسالة. تأكد من اتصال الإنترنت وحاول مرة أخرى.';
+  } finally {
+    isSending = false;
+    sendButton.disabled = false;
+    input.focus();
   }
 });
 
+input?.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    form.requestSubmit();
+  }
+});
+
+input?.addEventListener('input', () => {
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 144) + 'px';
+});
 
 offerForm?.addEventListener('submit', async event => {
   event.preventDefault();
-  const user=auth.currentUser; if(!user||!currentConversationId) return;
+  const user = auth.currentUser;
+  if (!user || !currentConversationId) return;
   try {
-    const convoSnap=await getDoc(doc(db,'conversations',currentConversationId));
-    const convo=convoSnap.exists()?convoSnap.data():null;
-    if(!convo || convo.sellerId!==user.uid) throw new Error('هذه المحادثة ليست مع مشتري.');
-    const title=document.getElementById('offerTitle')?.value.trim()||'';
-    const description=document.getElementById('offerDescription')?.value.trim()||'';
-    const price=Number(document.getElementById('offerPrice')?.value);
-    const deliveryDays=Number(document.getElementById('offerDelivery')?.value);
-    if(!title||description.length<5||!Number.isFinite(price)||price<1||price>100000||!Number.isInteger(deliveryDays)||deliveryDays<1||deliveryDays>90) throw new Error('تحقق من بيانات العرض.');
-    offerStatus.textContent='جاري إرسال العرض...';
-    await addDoc(collection(db,'customOffers'),{sellerId:user.uid,buyerId:convo.buyerId,serviceId:convo.serviceId||'',serviceName:convo.serviceName||'',title,description,price,deliveryDays,status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
-    offerStatus.textContent='✅ تم إرسال العرض.';
-    document.getElementById('offerTitle').value=''; document.getElementById('offerDescription').value=''; document.getElementById('offerPrice').value=''; document.getElementById('offerDelivery').value='';
-  } catch(e) { offerStatus.textContent='تعذر إرسال العرض: '+(e.message||e); }
+    const convoSnap = await getDoc(doc(db, 'conversations', currentConversationId));
+    const convo = convoSnap.exists() ? convoSnap.data() : null;
+    if (!convo || convo.sellerId !== user.uid) throw new Error('هذه المحادثة ليست مع مشتري.');
+    const title = document.getElementById('offerTitle')?.value.trim() || '';
+    const description = document.getElementById('offerDescription')?.value.trim() || '';
+    const price = Number(document.getElementById('offerPrice')?.value);
+    const deliveryDays = Number(document.getElementById('offerDelivery')?.value);
+    if (!title || description.length < 5 || !Number.isFinite(price) || price < 1 || price > 100000
+      || !Number.isInteger(deliveryDays) || deliveryDays < 1 || deliveryDays > 90) {
+      throw new Error('تحقق من بيانات العرض.');
+    }
+    offerStatus.textContent = 'جاري إرسال العرض...';
+    await addDoc(collection(db, 'customOffers'), {
+      sellerId: user.uid,
+      buyerId: convo.buyerId,
+      serviceId: convo.serviceId || '',
+      serviceName: convo.serviceName || '',
+      title,
+      description,
+      price,
+      deliveryDays,
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    offerStatus.textContent = '✅ تم إرسال العرض.';
+    ['offerTitle', 'offerDescription', 'offerPrice', 'offerDelivery'].forEach(id => {
+      const field = document.getElementById(id);
+      if (field) field.value = '';
+    });
+  } catch (error) {
+    offerStatus.textContent = 'تعذر إرسال العرض: ' + (error.message || error);
+  }
 });
 
 window.ElaWamyMessages = { ensureConversation };
@@ -217,6 +471,7 @@ onAuthStateChanged(auth, async user => {
     location.href = `/login?redirect=${encodeURIComponent(location.pathname + location.search)}`;
     return;
   }
+
   try {
     await openInitialConversation(user);
   } catch (error) {
@@ -230,6 +485,15 @@ onAuthStateChanged(auth, async user => {
           : 'تعذر بدء المحادثة.';
   }
 
-  await loadConversations(user);
-  if (currentConversationId) await openConversation(currentConversationId, user);
+  watchConversations(user);
+  if (currentConversationId) {
+    await openConversation(currentConversationId, user);
+  } else {
+    setChatVisibility(false);
+  }
+});
+
+window.addEventListener('beforeunload', () => {
+  if (messageUnsubscribe) messageUnsubscribe();
+  conversationUnsubscribers.forEach(unsubscribe => unsubscribe());
 });
