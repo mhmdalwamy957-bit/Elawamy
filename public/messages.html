@@ -44,6 +44,24 @@
         <button type="button" class="messages-filter" data-conversation-filter="seller" aria-pressed="false">عملائي</button>
       </div>
 
+      <details class="network-group-create">
+        <summary>＋ إنشاء مجموعة أو غرفة</summary>
+        <form id="createNetworkGroupForm">
+          <label for="networkGroupName">اسم المجموعة أو الغرفة</label>
+          <input id="networkGroupName" maxlength="60" minlength="2" required placeholder="مثال: أصدقاء العوامي">
+          <label for="networkGroupType">نوع المساحة</label>
+          <select id="networkGroupType">
+            <option value="group">مجموعة خاصة (بدعوة الأعضاء فقط)</option>
+            <option value="room">غرفة عامة (يمكن للأعضاء الانضمام)</option>
+          </select>
+          <p class="network-group-hint">اختر أعضاء المجموعة الخاصة. الغرفة العامة تبدأ بك وحدك ويمكن للأعضاء الآخرين الانضمام إليها.</p>
+          <div id="groupMemberChoices" class="network-group-member-choices">جاري تحميل أعضاء الشبكة...</div>
+          <button class="btn" type="submit">إنشاء المساحة</button>
+          <p id="groupCreateStatus" class="message-status" role="status" aria-live="polite"></p>
+        </form>
+      </details>
+      <div class="network-rooms-heading">المجموعات والغرف العامة</div>
+      <div id="publicRoomList" class="public-room-list" aria-live="polite"></div>
       <div id="conversationList" class="conversation-list" aria-live="polite">
         <div class="messages-loading"><span class="messages-spinner" aria-hidden="true"></span> جاري تحميل المحادثات...</div>
       </div>
@@ -90,10 +108,30 @@
       </form>
     </section>
   </section>
+
+  <section id="networkCallPanel" class="network-call-panel" hidden aria-live="polite">
+    <div class="network-call-panel-head">
+      <strong id="networkCallStatus">مكالمة شبكة العوامي</strong>
+      <span id="networkCallPeer"></span>
+    </div>
+    <div class="network-call-media">
+      <video id="networkRemoteVideo" autoplay playsinline></video>
+      <video id="networkLocalVideo" autoplay muted playsinline></video>
+      <audio id="networkRemoteAudio" autoplay></audio>
+    </div>
+    <div id="networkIncomingCallActions" class="network-call-actions" hidden>
+      <button id="acceptNetworkCall" class="btn" type="button">قبول المكالمة</button>
+      <button id="rejectNetworkCall" class="btn network-call-danger" type="button">رفض</button>
+    </div>
+    <div id="networkActiveCallActions" class="network-call-actions" hidden>
+      <button id="endNetworkCall" class="btn network-call-danger" type="button">إنهاء المكالمة</button>
+    </div>
+  </section>
   <p class="messages-privacy-note">محادثاتك خاصة بين أطرافها المسجلين. لا تشارك كلمات المرور أو رموز التحقق داخل الرسائل.</p>
 </main>
 
 <script type="module" src="/js/messages.js"></script>
+<script type="module" src="/js/network-calls.js"></script>
 <script type="module" src="/js/notifications.js"></script>
 <script type="module" src="/js/admin-nav.js"></script>
 <script type="module" src="/js/site-nav.js"></script>
