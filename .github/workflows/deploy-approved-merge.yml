@@ -75,6 +75,12 @@ jobs:
             package-lock.json
             server/package-lock.json
 
+      - name: Install C++ realtime dependencies
+        if: steps.route.outputs.skip != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-system-dev libboost-json-dev libssl-dev
+
       - name: Install dependencies and run release checks
         if: steps.route.outputs.skip != 'true'
         run: |
@@ -87,6 +93,8 @@ jobs:
           npm run test:cpp
           node --check server/server.js
           node --check server/ai-team-github.js
+          node --check public/js/network-realtime.js
+          docker build -f cpp/Dockerfile -t elawamy-realtime-release .
 
       - name: Deploy backend to Vercel
         if: steps.route.outputs.skip != 'true'

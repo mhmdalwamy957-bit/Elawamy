@@ -23,7 +23,8 @@ const path = require('node:path');
 
   assert.match(pageScript, /where\('discoverable', '==', true\)/, 'directory must only query members who opted in');
   assert.match(pageScript, /limit\(100\)/, 'directory reads must remain bounded');
-  assert.match(pageScript, /setInterval\(updateOwnStatus, 30000\)/, 'presence heartbeat must stay bounded');
+  assert.match(siteNav, /setInterval\(pulseNetworkPresence, 30000\)/, 'opted-in member presence must refresh across site pages');
+  assert.match(siteNav, /discoverable === true/, 'global heartbeat must require explicit directory visibility consent');
   assert.match(pageScript, /navigator\.share/, 'mobile native sharing must be supported');
   assert.match(pageScript, /copyNetworkInvite/, 'clipboard fallback must be available');
   assert.match(pageScript, /escapeNetworkText/, 'member supplied text must be escaped before rendering');
@@ -69,6 +70,34 @@ const path = require('node:path');
   assert.match(chatRules, /request\.resource\.data\.text\.size\(\) <= 3000/, 'Firestore must enforce the 3000-character message limit');
   assert.match(chatRules, /allow update, delete: if false/, 'messages must not be edited or deleted by client-side writes');
 
+
+  const realtimeClient = read('public/js/network-realtime.js');
+  const realtimeServer = read('cpp/server.cpp');
+  const realtimeDocker = read('cpp/Dockerfile');
+  const renderBlueprint = read('render.yaml');
+  assert.match(html, /id="networkRealtimeStatus"/, 'network page must show global realtime connection state');
+  assert.match(html, /id="networkRealtimeCount"/, 'network page must show active realtime connections');
+  assert.match(siteNav, /connectNetworkRealtime\(user/, 'site navigation must connect signed-in users to the realtime server across pages');
+  assert.match(siteNav, /syncGlobalRealtime\(user\)/, 'site-wide realtime must follow sign-in and sign-out');
+  assert.match(realtimeClient, /user\.getIdToken\(\)/, 'realtime socket must authenticate with a Firebase ID token');
+  assert.match(realtimeClient, /type: 'ping'/, 'realtime socket must keep its WebSocket session active');
+  assert.match(realtimeClient, /Math\.min\(30000/, 'realtime client reconnect delay must be bounded');
+  assert.match(realtimeServer, /verifyFirebaseIdToken/, 'C++ server must verify Firebase ID tokens');
+  assert.match(realtimeServer, /EVP_DigestVerify/, 'C++ server must validate Firebase token signatures');
+  assert.match(realtimeServer, /securetoken\.google\.com/, 'C++ server must validate Firebase token issuer');
+  assert.match(realtimeServer, /ELAWAMY_ALLOWED_ORIGINS/, 'C++ server must restrict browser origins');
+  assert.match(realtimeServer, /kMaxMessageBytes = 64 \* 1024/, 'C++ server must bound incoming message size');
+  assert.match(realtimeServer, /kMaxRoomMembers = 8/, 'C++ server must limit room participants');
+  assert.match(realtimeServer, /gOpenSockets\.fetch_add/, 'C++ server must cap unauthenticated TCP sessions');
+  assert.match(realtimeServer, /kMaxConnectionsPerUser = 4/, 'C++ server must cap per-account device sessions');
+  assert.match(realtimeServer, /kMaxRooms = 500/, 'C++ server must cap total in-memory rooms');
+  assert.match(realtimeServer, /for \(const auto& session : sessions->second\) session->rooms\.insert\(roomId\)/, 'multi-device users must share room membership state');
+  assert.match(realtimeServer, /USER_OFFLINE/, 'C++ server must report offline call recipients');
+  assert.match(realtimeDocker, /cmake --build/, 'Render image must compile the C++ executable');
+  assert.match(renderBlueprint, /runtime: docker/, 'Render must deploy the C++ Docker service');
+  assert.match(renderBlueprint, /plan: free/, 'Render service must start on the free compute plan');
+  assert.match(renderBlueprint, /healthCheckPath: \/health/, 'Render service must use its health endpoint');
+
   const core = await import('../public/js/network-core.js');
   const now = Date.now();
   const members = [
@@ -95,7 +124,7 @@ const path = require('node:path');
   assert.ok(deploy.includes('MESSAGES_JS_CODE=') && deploy.includes('/js/messages.js || true'), 'production verification must request the live chat script');
   assert.ok(deploy.includes('MESSAGES_CSS_CODE=') && deploy.includes('/css/messages.css || true'), 'production verification must request the responsive chat stylesheet');
 
-  process.stdout.write('Network and WhatsApp-style chat tests passed: opt-in profiles, bounded presence, Arabic search, live conversations, live messages, mobile layout, escaping, and Firestore chat permissions.\n');
+  process.stdout.write('Network tests passed: opt-in profiles, Firestore presence, authenticated C++ WebSocket presence and signaling, bounded rooms, Arabic search, live direct messages, mobile layout, escaping, and participant-only chat permissions.\n');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

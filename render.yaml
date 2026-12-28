@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: elawamy-global-realtime
+    runtime: docker
+    region: frankfurt
+    repo: https://github.com/mhmdalwamy957-bit/Elawamy
+    branch: main
+    dockerfilePath: ./cpp/Dockerfile
+    dockerContext: .
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /health
+    envVars:
+      - key: ELAWAMY_ALLOWED_ORIGINS
+        value: https://elawamy-8d7e9.web.app

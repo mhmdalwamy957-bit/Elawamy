@@ -40,6 +40,11 @@ jobs:
             package-lock.json
             server/package-lock.json
 
+      - name: Install C++ realtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-system-dev libboost-json-dev libssl-dev
+
       - name: Install root dependencies
         run: npm ci
 
@@ -84,9 +89,28 @@ jobs:
           node --check public/js/order-checkout.js
           node --check public/js/app.js
           node --check server/ai-team-github.js
+          node --check public/js/network-realtime.js
 
       - name: Check C++ source and header syntax
         run: npm run test:cpp
+
+      - name: Build C++ realtime Docker image
+        run: docker build -f cpp/Dockerfile -t elawamy-realtime-ci .
+
+      - name: Smoke-test C++ realtime HTTP health endpoint
+        run: |
+          set -eu
+          docker run -d --name elawamy-realtime-smoke -p 10088:10000 elawamy-realtime-ci
+          trap 'docker rm -f elawamy-realtime-smoke >/dev/null 2>&1 || true' EXIT
+          for attempt in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:10088/health | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(v.ok!==true||v.service!=='elawamy-realtime-cpp')process.exit(1);});"; then
+              echo "C++ realtime health endpoint passed."
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs elawamy-realtime-smoke
+          exit 1
 
       - name: Setup Node.js 24 for Firestore rules tests
         uses: actions/setup-node@v4

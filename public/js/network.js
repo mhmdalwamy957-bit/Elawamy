@@ -39,18 +39,11 @@ settingsToggle?.addEventListener('click', () => {
 
 let currentUser = null;
 let profileSaved = false;
-let heartbeatTimer = null;
 let membersUnsubscribe = null;
 let latestMemberDocuments = [];
 let activeMemberFilter = 'all';
-
 function profileRef(uid = currentUser?.uid) {
   return doc(db, 'networkMembers', uid);
-}
-
-function stopHeartbeat() {
-  if (heartbeatTimer) clearInterval(heartbeatTimer);
-  heartbeatTimer = null;
 }
 
 function renderMembers(documents) {
@@ -180,24 +173,6 @@ function watchMembers() {
   });
 }
 
-function updateOwnStatus() {
-  if (!currentUser || !profileSaved || document.visibilityState !== 'visible') return;
-  updateDoc(profileRef(), {
-    lastSeen: serverTimestamp(),
-    updatedAt: serverTimestamp()
-  }).catch(error => console.warn('NETWORK PRESENCE HEARTBEAT FAILED:', error));
-}
-
-function startHeartbeat() {
-  stopHeartbeat();
-  updateOwnStatus();
-  heartbeatTimer = setInterval(updateOwnStatus, 30000);
-}
-
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') updateOwnStatus();
-});
-
 // Refresh local presence labels as the server timestamps age.
 setInterval(() => {
   if (currentUser && latestMemberDocuments.length) renderMembers(latestMemberDocuments);
@@ -266,7 +241,6 @@ profileForm.addEventListener('submit', async event => {
     statusLabel.textContent = discoverableInput.checked
       ? 'ملفك ظاهر للأعضاء المسجلين'
       : 'ملفك محفوظ بشكل خاص';
-    startHeartbeat();
   } catch (error) {
     console.error('NETWORK PROFILE SAVE ERROR:', error);
     profileMessage.textContent = 'تعذر حفظ الملف. تأكد من اتصال الإنترنت ثم حاول مرة أخرى.';
@@ -296,14 +270,12 @@ async function loadOwnProfile(user) {
   statusLabel.textContent = discoverableInput.checked
     ? 'ملفك ظاهر للأعضاء المسجلين'
     : 'ملفك محفوظ بشكل خاص';
-  startHeartbeat();
 }
 
 onAuthStateChanged(auth, async user => {
   if (!user) {
     currentUser = null;
     profileSaved = false;
-    stopHeartbeat();
     if (membersUnsubscribe) membersUnsubscribe();
     location.replace('/login?redirect=' + encodeURIComponent('/network'));
     return;
