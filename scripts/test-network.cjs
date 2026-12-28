@@ -69,6 +69,30 @@ const path = require('node:path');
   assert.match(chatRules, /request\.resource\.data\.text\.size\(\) <= 3000/, 'Firestore must enforce the 3000-character message limit');
   assert.match(chatRules, /allow update, delete: if false/, 'messages must not be edited or deleted by client-side writes');
 
+
+  const realtimeClient = read('public/js/network-realtime.js');
+  const realtimeServer = read('cpp/server.cpp');
+  const realtimeDocker = read('cpp/Dockerfile');
+  const renderBlueprint = read('render.yaml');
+  assert.match(html, /id="networkRealtimeStatus"/, 'network page must show global realtime connection state');
+  assert.match(html, /id="networkRealtimeCount"/, 'network page must show active realtime connections');
+  assert.match(pageScript, /connectNetworkRealtime\(user/, 'network page must connect Firebase users to the realtime server');
+  assert.match(realtimeClient, /user\.getIdToken\(\)/, 'realtime socket must authenticate with a Firebase ID token');
+  assert.match(realtimeClient, /type: 'ping'/, 'realtime socket must keep its WebSocket session active');
+  assert.match(realtimeClient, /Math\.min\(30000/, 'realtime client reconnect delay must be bounded');
+  assert.match(realtimeServer, /verifyFirebaseIdToken/, 'C++ server must verify Firebase ID tokens');
+  assert.match(realtimeServer, /EVP_DigestVerify/, 'C++ server must validate Firebase token signatures');
+  assert.match(realtimeServer, /securetoken\.google\.com/, 'C++ server must validate Firebase token issuer');
+  assert.match(realtimeServer, /ELAWAMY_ALLOWED_ORIGINS/, 'C++ server must restrict browser origins');
+  assert.match(realtimeServer, /kMaxMessageBytes = 64 \* 1024/, 'C++ server must bound incoming message size');
+  assert.match(realtimeServer, /kMaxRoomMembers = 8/, 'C++ server must limit room participants');
+  assert.match(realtimeServer, /USER_OFFLINE/, 'C++ server must report offline call recipients');
+  assert.doesNotMatch(realtimeServer, /std::(?:cout|cerr).*token/i, 'C++ server must not log authentication tokens');
+  assert.match(realtimeDocker, /cmake --build/, 'Render image must compile the C++ executable');
+  assert.match(renderBlueprint, /runtime: docker/, 'Render must deploy the C++ Docker service');
+  assert.match(renderBlueprint, /plan: free/, 'Render service must start on the free compute plan');
+  assert.match(renderBlueprint, /healthCheckPath: \/health/, 'Render service must use its health endpoint');
+
   const core = await import('../public/js/network-core.js');
   const now = Date.now();
   const members = [
