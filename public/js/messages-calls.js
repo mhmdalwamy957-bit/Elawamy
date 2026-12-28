@@ -394,7 +394,13 @@ export function createMessageCallController({ onState = () => {}, onLocalStream 
   }
 
   async function endCall() {
-    if (!callRef) return;
+    if (!callRef) {
+      if (activeState === 'failed' || activeState === 'incoming') {
+        resetActiveCall();
+        publish('idle');
+      }
+      return;
+    }
     await finishCall('ended');
   }
 
