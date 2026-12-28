@@ -1,8 +1,9 @@
 import {
   auth, db, onAuthStateChanged, collection, query, where, orderBy,
-  addDoc, doc, getDoc, setDoc, updateDoc, onSnapshot, serverTimestamp
+  addDoc, doc, getDoc, getDocs, setDoc, updateDoc, onSnapshot, serverTimestamp
 } from './firebase.js';
 import { normalizeNetworkSearch } from './network-core.js';
+import { createNetworkCallController } from './network-calls.js';
 
 const listEl = document.getElementById('conversationList');
 const headerEl = document.getElementById('conversationHeader');
@@ -16,6 +17,13 @@ const searchInput = document.getElementById('conversationSearch');
 const filterButtons = [...document.querySelectorAll('[data-conversation-filter]')];
 const placeholder = document.getElementById('conversationPlaceholder');
 const chatPane = document.querySelector('.messages-chat-pane');
+const createGroupForm = document.getElementById('createNetworkGroupForm');
+const groupNameInput = document.getElementById('networkGroupName');
+const groupTypeInput = document.getElementById('networkGroupType');
+const groupMemberChoices = document.getElementById('groupMemberChoices');
+const groupCreateStatus = document.getElementById('groupCreateStatus');
+const publicRoomList = document.getElementById('publicRoomList');
+const callController = createNetworkCallController();
 const params = new URLSearchParams(location.search);
 
 let currentConversationId = params.get('conversation') || '';
@@ -28,6 +36,8 @@ let activeProfileUnsubscribe = null;
 let conversationUnsubscribers = [];
 let buyerConversations = [];
 let sellerConversations = [];
+let groupConversations = [];
+let publicRoomDocuments = [];
 let activeFilter = 'all';
 let renderVersion = 0;
 let isSending = false;
@@ -75,6 +85,9 @@ function convoId(buyerId, sellerId, context = '') {
 }
 
 function otherMemberId(conversation, user) {
+  if (Array.isArray(conversation?.memberIds)) {
+    return conversation.memberIds.find(id => id !== user.uid) || '';
+  }
   return conversation.buyerId === user.uid ? conversation.sellerId : conversation.buyerId;
 }
 
@@ -198,21 +211,64 @@ function renderConversationEmpty(message, showDirectory = false) {
     </div>`;
 }
 
+function renderPublicRooms(user) {
+  if (!publicRoomList) return;
+  const rooms = publicRoomDocuments.filter(item => item.isPublicRoom === true);
+  if (!rooms.length) {
+    publicRoomList.innerHTML = '<p class="network-group-hint">لا توجد غرف عامة الآن. أنشئ أول غرفة وادعُ الأعضاء.</p>';
+    return;
+  }
+  publicRoomList.innerHTML = rooms.map(room => {
+    const members = Array.isArray(room.memberIds) ? room.memberIds : [];
+    const joined = members.includes(user.uid);
+    const full = members.length >= 16;
+    const action = joined ? 'فتح الغرفة' : (full ? 'الغرفة مكتملة' : 'انضمام');
+    return '<div class="public-room-row"><span><strong>' + esc(room.groupName || 'غرفة العوامي') +
+      '</strong><small>' + members.length + ' / 16 عضو</small></span>' +
+      '<button type="button" data-public-room="' + esc(room.id) + '" ' +
+      (full && !joined ? 'disabled' : '') + '>' + action + '</button></div>';
+  }).join('');
+  publicRoomList.querySelectorAll('[data-public-room]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const room = rooms.find(item => item.id === button.dataset.publicRoom);
+      if (!room) return;
+      try {
+        if (!room.memberIds?.includes(user.uid)) {
+          if (room.memberIds.length >= 16) throw new Error('الغرفة وصلت للحد الأقصى وهو 16 عضوًا.');
+          await updateDoc(doc(db, 'conversations', room.id), {
+            memberIds: [...room.memberIds, user.uid],
+            updatedAt: serverTimestamp()
+          });
+        }
+        await openConversation(room.id, user);
+      } catch (error) {
+        if (groupCreateStatus) groupCreateStatus.textContent = error.message || 'تعذر الانضمام إلى الغرفة.';
+      }
+    });
+  });
+}
+
 async function renderConversations(user) {
   const version = ++renderVersion;
   const map = new Map();
-  [...buyerConversations, ...sellerConversations].forEach(item => map.set(item.id, item));
+  [...buyerConversations, ...sellerConversations, ...groupConversations].forEach(item => map.set(item.id, item));
   const allItems = [...map.values()].sort((a, b) => timestampMs(b.updatedAt) - timestampMs(a.updatedAt));
 
   if (!allItems.length) {
-    renderConversationEmpty('لسه مفيش محادثات. افتح شبكة الأعضاء وابدأ أول محادثة.', true);
+    renderConversationEmpty('لسه مفيش محادثات. افتح شبكة الأعضاء أو أنشئ مجموعة جديدة.', true);
     return;
   }
 
   const hydrated = await Promise.all(allItems.map(async item => {
-    const profile = await getMemberProfile(otherMemberId(item, user));
+    const isGroup = Array.isArray(item.memberIds);
+    const profile = isGroup ? null : await getMemberProfile(otherMemberId(item, user));
     const fallback = item.buyerId === user.uid ? 'البائع' : 'المشتري';
-    return { ...item, profile, displayName: memberName(profile, fallback) };
+    return {
+      ...item,
+      profile,
+      isGroup,
+      displayName: isGroup ? String(item.groupName || 'مجموعة العوامي') : memberName(profile, fallback)
+    };
   }));
   if (version !== renderVersion) return;
 
@@ -220,13 +276,12 @@ async function renderConversations(user) {
   const filtered = hydrated.filter(item => {
     const mineAsBuyer = item.buyerId === user.uid;
     const roleMatches = activeFilter === 'all'
-      || (activeFilter === 'buyer' && mineAsBuyer)
-      || (activeFilter === 'seller' && !mineAsBuyer);
+      || (activeFilter === 'groups' && item.isGroup)
+      || (activeFilter === 'buyer' && !item.isGroup && mineAsBuyer)
+      || (activeFilter === 'seller' && !item.isGroup && !mineAsBuyer);
     if (!roleMatches) return false;
     if (!needle) return true;
-    const searchText = normalizeNetworkSearch([
-      item.displayName, item.serviceName, item.lastMessage
-    ].filter(Boolean).join(' '));
+    const searchText = normalizeNetworkSearch([item.displayName, item.serviceName, item.lastMessage].filter(Boolean).join(' '));
     return searchText.includes(needle);
   });
 
@@ -236,18 +291,20 @@ async function renderConversations(user) {
   }
 
   listEl.innerHTML = filtered.map(item => {
-    const presence = presenceFor(item.profile);
-    const preview = String(item.lastMessage || item.serviceName || 'ابدأ المحادثة').slice(0, 86);
+    const presence = item.isGroup ? { online: false } : presenceFor(item.profile);
+    const preview = String(item.lastMessage || item.serviceName || (item.isGroup ? 'ابدأ المحادثة الجماعية' : 'ابدأ المحادثة')).slice(0, 86);
     const sentByMe = item.lastSenderId === user.uid;
     const meta = formatConversationTime(item.updatedAt);
-    return `
-      <button type="button" class="conversation-item ${item.id === currentConversationId ? 'active' : ''}" data-conversation-id="${esc(item.id)}">
-        <span class="conversation-avatar">${esc(memberInitial(item.displayName))}<i class="${presence.online ? 'online' : ''}" aria-label="${presence.online ? 'متصل الآن' : 'غير متصل'}"></i></span>
-        <span class="conversation-copy">
-          <span class="conversation-row-top"><strong>${esc(item.displayName)}</strong><time>${esc(meta)}</time></span>
-          <span class="conversation-row-bottom"><small>${sentByMe ? 'أنت: ' : ''}${esc(preview)}</small><em>${esc(item.serviceName || (item.buyerId === user.uid ? 'محادثة مع بائع' : 'محادثة مع مشتري'))}</em></span>
-        </span>
-      </button>`;
+    const subtitle = item.isGroup
+      ? (item.kind === 'room' ? 'غرفة عامة • ' : 'مجموعة • ') + (item.memberIds?.length || 0) + ' أعضاء'
+      : (item.serviceName || (item.buyerId === user.uid ? 'محادثة مع بائع' : 'محادثة مع مشتري'));
+    return '<button type="button" class="conversation-item ' + (item.id === currentConversationId ? 'active' : '') +
+      '" data-conversation-id="' + esc(item.id) + '">' +
+      '<span class="conversation-avatar">' + esc(memberInitial(item.displayName)) + '<i class="' +
+      (presence.online ? 'online' : '') + '" aria-label="' + (presence.online ? 'متصل الآن' : (item.isGroup ? 'مجموعة' : 'غير متصل')) + '"></i></span>' +
+      '<span class="conversation-copy"><span class="conversation-row-top"><strong>' + esc(item.displayName) +
+      '</strong><time>' + esc(meta) + '</time></span><span class="conversation-row-bottom"><small>' +
+      (sentByMe ? 'أنت: ' : '') + esc(preview) + '</small><em>' + esc(subtitle) + '</em></span></span></button>';
   }).join('');
 
   listEl.querySelectorAll('[data-conversation-id]').forEach(button => {
@@ -260,34 +317,98 @@ function watchConversations(user) {
   conversationUnsubscribers = [];
   buyerConversations = [];
   sellerConversations = [];
+  groupConversations = [];
+  publicRoomDocuments = [];
 
-  const buyerQuery = query(
-    collection(db, 'conversations'),
-    where('buyerId', '==', user.uid),
-    orderBy('updatedAt', 'desc')
-  );
-  const sellerQuery = query(
-    collection(db, 'conversations'),
-    where('sellerId', '==', user.uid),
-    orderBy('updatedAt', 'desc')
-  );
+  const buyerQuery = query(collection(db, 'conversations'), where('buyerId', '==', user.uid), orderBy('updatedAt', 'desc'));
+  const sellerQuery = query(collection(db, 'conversations'), where('sellerId', '==', user.uid), orderBy('updatedAt', 'desc'));
+  const groupQuery = query(collection(db, 'conversations'), where('memberIds', 'array-contains', user.uid), orderBy('updatedAt', 'desc'));
+  const publicRoomQuery = query(collection(db, 'conversations'), where('isPublicRoom', '==', true), limit(50));
 
-  conversationUnsubscribers.push(onSnapshot(buyerQuery, snapshot => {
-    buyerConversations = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+  const stream = (source, assign, label) => conversationUnsubscribers.push(onSnapshot(source, snapshot => {
+    assign(snapshot.docs.map(item => ({ id: item.id, ...item.data() })));
     renderConversations(user);
+    renderPublicRooms(user);
   }, error => {
-    console.error('BUYER CONVERSATIONS STREAM ERROR:', error);
+    console.error(label + ' CONVERSATIONS STREAM ERROR:', error);
     listEl.innerHTML = '<div class="conversation-empty"><span>⚠️</span><p>تعذر تحديث قائمة المحادثات. تحقق من اتصال الإنترنت.</p></div>';
   }));
 
-  conversationUnsubscribers.push(onSnapshot(sellerQuery, snapshot => {
-    sellerConversations = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
-    renderConversations(user);
-  }, error => {
-    console.error('SELLER CONVERSATIONS STREAM ERROR:', error);
-    listEl.innerHTML = '<div class="conversation-empty"><span>⚠️</span><p>تعذر تحديث قائمة المحادثات. تحقق من اتصال الإنترنت.</p></div>';
-  }));
+  stream(buyerQuery, docs => { buyerConversations = docs; }, 'BUYER');
+  stream(sellerQuery, docs => { sellerConversations = docs; }, 'SELLER');
+  stream(groupQuery, docs => { groupConversations = docs; }, 'GROUP');
+  conversationUnsubscribers.push(onSnapshot(publicRoomQuery, snapshot => {
+    publicRoomDocuments = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+    renderPublicRooms(user);
+  }, error => console.error('PUBLIC ROOMS STREAM ERROR:', error)));
 }
+
+async function loadGroupMemberChoices(user) {
+  if (!groupMemberChoices) return;
+  try {
+    const membersQuery = query(collection(db, 'networkMembers'), where('discoverable', '==', true), limit(100));
+    const snapshot = await getDocs(membersQuery);
+    const members = snapshot.docs.map(item => ({ id: item.id, ...item.data() })).filter(item => item.id !== user.uid);
+    if (!members.length) {
+      groupMemberChoices.innerHTML = '<p class="network-group-hint">لا يوجد أعضاء آخرون ظاهرون الآن. يمكنك إنشاء غرفة عامة.</p>';
+      return;
+    }
+    groupMemberChoices.innerHTML = members.map(member =>
+      '<label class="network-group-member"><input type="checkbox" value="' + esc(member.id) + '"><span>' +
+      esc(member.displayName || 'عضو في العوامي') + '</span></label>'
+    ).join('');
+  } catch (error) {
+    console.error('GROUP MEMBER PICKER ERROR:', error);
+    groupMemberChoices.textContent = 'تعذر تحميل الأعضاء. يمكنك المحاولة مرة أخرى.';
+  }
+}
+
+async function createNetworkGroup(event) {
+  event.preventDefault();
+  const user = auth.currentUser;
+  const name = String(groupNameInput?.value || '').trim();
+  const kind = groupTypeInput?.value === 'room' ? 'room' : 'group';
+  const selected = [...(groupMemberChoices?.querySelectorAll('input[type="checkbox"]:checked') || [])].map(input => input.value);
+  const memberIds = [...new Set([user?.uid, ...(kind === 'group' ? selected : [])].filter(Boolean))];
+  if (!user || name.length < 2 || name.length > 60) {
+    groupCreateStatus.textContent = 'اكتب اسمًا من حرفين إلى 60 حرفًا.';
+    return;
+  }
+  if (kind === 'group' && memberIds.length < 2) {
+    groupCreateStatus.textContent = 'اختار عضوًا واحدًا على الأقل للمجموعة الخاصة.';
+    return;
+  }
+  if (memberIds.length > 16) {
+    groupCreateStatus.textContent = 'الحد الأقصى للمجموعة أو الغرفة هو 16 عضوًا.';
+    return;
+  }
+  const button = createGroupForm.querySelector('button[type="submit"]');
+  button.disabled = true;
+  groupCreateStatus.textContent = 'جاري إنشاء المساحة...';
+  try {
+    const ref = doc(collection(db, 'conversations'));
+    await setDoc(ref, {
+      kind,
+      groupName: name,
+      memberIds,
+      createdBy: user.uid,
+      isPublicRoom: kind === 'room',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    createGroupForm.reset();
+    groupCreateStatus.textContent = kind === 'room'
+      ? 'تم إنشاء الغرفة العامة. يمكن للأعضاء الانضمام إليها.'
+      : 'تم إنشاء المجموعة وإضافتها إلى محادثاتك.';
+    await openConversation(ref.id, user);
+  } catch (error) {
+    console.error('CREATE NETWORK GROUP ERROR:', error);
+    groupCreateStatus.textContent = 'تعذر إنشاء المساحة. تأكد من الاتصال وحاول مرة أخرى.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
 
 async function openConversation(id, user) {
   if (!id) return;
