@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <climits>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <memory>
@@ -21,6 +23,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <stdexcept>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -326,6 +329,9 @@ bool registerClient(const std::shared_ptr<Client>& client) {
     if (connections >= kMaxConnections) return false;
     auto& entries = gClients[client->uid];
     if (entries.size() >= kMaxConnectionsPerUser) return false;
+    for (const auto& existing : entries) {
+        client->rooms.insert(existing->rooms.begin(), existing->rooms.end());
+    }
     entries.push_back(client);
     return true;
 }
@@ -451,27 +457,33 @@ void handleMessage(const std::shared_ptr<Client>& client, const json::object& me
         return;
     }
     if (type == "room:create") {
-        std::size_t userRoomCount = 0;
-        bool globalRoomLimit = false;
+        std::string roomId;
+        std::string failureReason;
         {
             std::lock_guard lock(gRegistryMutex);
-            userRoomCount = client->rooms.size();
-            globalRoomLimit = gRooms.size() >= kMaxRooms;
+            if (client->rooms.size() >= kMaxRoomsPerUser) {
+                failureReason = "ROOM_LIMIT_REACHED";
+            } else if (gRooms.size() >= kMaxRooms) {
+                failureReason = "SERVER_ROOM_LIMIT_REACHED";
+            } else {
+                do {
+                    roomId = createRoomId();
+                } while (gRooms.contains(roomId));
+                Room room;
+                room.ownerUid = client->uid;
+                room.members.insert(client->uid);
+                gRooms.emplace(roomId, std::move(room));
+                const auto sessions = gClients.find(client->uid);
+                if (sessions != gClients.end()) {
+                    for (const auto& session : sessions->second) session->rooms.insert(roomId);
+                }
+            }
         }
-        if (userRoomCount >= kMaxRoomsPerUser || globalRoomLimit) {
+        if (!failureReason.empty()) {
             auto error = event("room:error");
-            error["reason"] = userRoomCount >= kMaxRoomsPerUser ? "ROOM_LIMIT_REACHED" : "SERVER_ROOM_LIMIT_REACHED";
+            error["reason"] = failureReason;
             sendJson(client, error);
             return;
-        }
-        const std::string roomId = createRoomId();
-        {
-            std::lock_guard lock(gRegistryMutex);
-            Room room;
-            room.ownerUid = client->uid;
-            room.members.insert(client->uid);
-            gRooms.emplace(roomId, std::move(room));
-            client->rooms.insert(roomId);
         }
         auto created = event("room:created");
         created["roomId"] = roomId;
@@ -496,7 +508,10 @@ void handleMessage(const std::shared_ptr<Client>& client, const json::object& me
                 && (room->second.members.contains(client->uid) || room->second.members.size() < kMaxRoomMembers)
                 && (client->rooms.contains(roomId) || client->rooms.size() < kMaxRoomsPerUser)) {
                 room->second.members.insert(client->uid);
-                client->rooms.insert(roomId);
+                const auto sessions = gClients.find(client->uid);
+                if (sessions != gClients.end()) {
+                    for (const auto& session : sessions->second) session->rooms.insert(roomId);
+                }
                 members = roomMemberList(room->second);
                 joined = true;
             }
@@ -522,7 +537,10 @@ void handleMessage(const std::shared_ptr<Client>& client, const json::object& me
             const auto room = gRooms.find(roomId);
             if (room != gRooms.end()) {
                 room->second.members.erase(client->uid);
-                client->rooms.erase(roomId);
+                const auto sessions = gClients.find(client->uid);
+                if (sessions != gClients.end()) {
+                    for (const auto& session : sessions->second) session->rooms.erase(roomId);
+                }
                 existed = true;
                 if (room->second.members.empty()) {
                     gRooms.erase(room);
