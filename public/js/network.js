@@ -25,6 +25,17 @@ const resultCount = document.getElementById('networkResultCount');
 const filterButtons = [...document.querySelectorAll('[data-network-filter]')];
 const shareButton = document.getElementById('shareNetworkInvite');
 const shareMessage = document.getElementById('networkShareMessage');
+const settingsToggle = document.getElementById('toggleNetworkSettings');
+const settingsPanel = document.getElementById('networkSettingsPanel');
+
+settingsToggle?.addEventListener('click', () => {
+  const isOpen = settingsToggle.getAttribute('aria-expanded') === 'true';
+  settingsToggle.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
+  settingsToggle.textContent = isOpen ? '⚙️ إعدادات الشبكة' : '✕ إغلاق الإعدادات';
+  if (settingsPanel) settingsPanel.hidden = isOpen;
+  if (!isOpen) settingsPanel?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
 
 let currentUser = null;
 let profileSaved = false;
