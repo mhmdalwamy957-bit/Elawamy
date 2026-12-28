@@ -530,3 +530,22 @@
   outline: 3px solid rgba(255,255,255,.55);
   outline-offset: 3px;
 }
+
+
+.network-realtime-count {
+  margin: 8px 0 0;
+  color: rgba(255,255,255,.92);
+  font-size: 13px;
+}
+
+.network-realtime-count strong {
+  display: inline-block;
+  min-width: 1.5em;
+  color: #fff;
+  font-size: 16px;
+}
+
+.network-realtime-status[data-status="connected"] {
+  border-color: rgba(190,255,220,.7);
+  background: rgba(8,80,58,.28);
+}
