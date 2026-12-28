@@ -2,6 +2,7 @@ services:
   - type: web
     name: elawamy-global-realtime
     runtime: docker
+    region: frankfurt
     repo: https://github.com/mhmdalwamy957-bit/Elawamy
     branch: main
     dockerfilePath: ./cpp/Dockerfile
