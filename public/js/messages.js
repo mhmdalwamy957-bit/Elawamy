@@ -104,7 +104,10 @@ function updateCallPanel(state) {
   const incoming = state.status === 'incoming';
   if (acceptCallButton) acceptCallButton.hidden = !incoming;
   if (rejectCallButton) rejectCallButton.hidden = !incoming;
-  if (endCallButton) endCallButton.hidden = incoming || state.status === 'ended' || state.status === 'rejected' || state.status === 'failed';
+  if (endCallButton) {
+    endCallButton.hidden = incoming || state.status === 'ended' || state.status === 'rejected';
+    endCallButton.textContent = state.status === 'failed' ? 'إغلاق' : 'إنهاء المكالمة';
+  }
   if (callVideoGrid) callVideoGrid.hidden = state.kind !== 'video';
   if (localCallVideo) localCallVideo.hidden = state.kind !== 'video';
   if (remoteCallVideo) remoteCallVideo.hidden = state.kind !== 'video';
