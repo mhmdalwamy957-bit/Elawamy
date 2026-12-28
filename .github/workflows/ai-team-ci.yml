@@ -90,6 +90,8 @@ jobs:
           node --check public/js/app.js
           node --check server/ai-team-github.js
           node --check public/js/network-realtime.js
+          node --check public/js/messages.js
+          node --check public/js/messages-calls.js
 
       - name: Check C++ source and header syntax
         run: npm run test:cpp
