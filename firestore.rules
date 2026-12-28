@@ -1150,7 +1150,10 @@ service cloud.firestore {
         && request.resource.data.bio.size() <= 240
         && request.resource.data.discoverable is bool
         && request.resource.data.lastSeen is timestamp
-        && request.resource.data.updatedAt is timestamp;
+        && request.resource.data.updatedAt is timestamp
+        // A member must remove any map marker before hiding their network profile.
+        && (request.resource.data.discoverable == true
+          || !exists(/databases/$(database)/documents/networkMapLocations/$(userId)));
 
       allow delete: if signedIn() && request.auth.uid == userId;
     }
@@ -1159,12 +1162,7 @@ service cloud.firestore {
     // Coordinates are integer tenths of a degree; precise GPS values are never accepted.
     match /networkMapLocations/{userId} {
       allow read: if signedIn() && (
-        request.auth.uid == userId
-        || (
-          resource.data.mapVisible == true
-          && exists(/databases/$(database)/documents/networkMembers/$(userId))
-          && get(/databases/$(database)/documents/networkMembers/$(userId)).data.discoverable == true
-        )
+        request.auth.uid == userId || resource.data.mapVisible == true
       );
 
       allow create: if signedIn()
