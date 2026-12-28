@@ -1,4 +1,43 @@
 import { auth, onAuthStateChanged, getIdTokenResult } from './firebase.js';
+import { connectNetworkRealtime } from './network-realtime.js';
+
+let globalRealtimeClient = null;
+let globalRealtimeUid = '';
+
+function syncGlobalRealtime(user) {
+  if (!user) {
+    if (globalRealtimeClient) globalRealtimeClient.close();
+    globalRealtimeClient = null;
+    globalRealtimeUid = '';
+    return;
+  }
+  if (globalRealtimeClient && globalRealtimeUid === user.uid) return;
+  if (globalRealtimeClient) globalRealtimeClient.close();
+  globalRealtimeUid = user.uid;
+  globalRealtimeClient = connectNetworkRealtime(user, {
+    onStatus(status) {
+      const node = document.getElementById('networkRealtimeStatus');
+      if (!node) return;
+      const labels = {
+        connecting: 'جاري الاتصال بالخادم العالمي...',
+        connected: 'متصل بالخادم العالمي ✓',
+        reconnecting: 'الاتصال بالخادم متوقف مؤقتًا؛ جاري إعادة المحاولة...',
+        'authentication-error': 'تعذر التحقق من اتصال حسابك بالخادم.',
+        unsupported: 'المتصفح لا يدعم الاتصال اللحظي.',
+        closed: 'تم إغلاق الاتصال بالخادم.'
+      };
+      node.textContent = labels[status] || 'حالة الاتصال: ' + status;
+      node.dataset.status = status;
+    },
+    onPresence(count) {
+      const node = document.getElementById('networkRealtimeCount');
+      if (node) node.textContent = String(count);
+    },
+    onError(message) {
+      console.warn('GLOBAL REALTIME EVENT ERROR:', message.reason || message.type);
+    }
+  });
+}
 
 function addLink(nav, href, text, key) {
   if (!nav || nav.querySelector(`[data-nav-key="${key}"]`)) return;
@@ -33,6 +72,7 @@ function injectNav(user, isAdmin = false) {
 }
 
 onAuthStateChanged(auth, async user => {
+  syncGlobalRealtime(user);
   let isAdmin = false;
   if (user) {
     try {
