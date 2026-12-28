@@ -30,12 +30,39 @@ const path = require('node:path');
   assert.match(pageScript, /escapeNetworkText/, 'member supplied text must be escaped before rendering');
 
   const start = rules.indexOf('match /networkMembers/{userId}');
-  const end = rules.indexOf('match /communityPosts/{postId}', start);
+  const end = rules.indexOf('match /networkMapLocations/{userId}', start);
   assert.ok(start >= 0 && end > start, 'network member rules must exist');
   const networkRules = rules.slice(start, end);
   assert.match(networkRules, /request\.auth\.uid == userId/, 'only the profile owner may write a network profile');
   assert.match(networkRules, /resource\.data\.discoverable == true/, 'other signed-in members may read opted-in profiles only');
-  assert.doesNotMatch(networkRules, /email|phone|telephone|latitude|longitude|location/i, 'network profiles must not accept contact or precise location fields');
+  assert.doesNotMatch(networkRules, /(?:'email'|'phone'|'telephone'|'latitude'|'longitude'|'location')/i, 'network profiles must not accept contact or precise location fields');
+
+  assert.match(html, /id="networkWorldMap"/, 'consented world map container must exist');
+  assert.match(html, /id="networkMapConsent"/, 'map sharing consent checkbox must exist');
+  assert.match(html, /id="shareApproximateLocation"/, 'map sharing must require a separate explicit action');
+  assert.match(html, /id="hideMapLocation"/, 'member must be able to delete map sharing');
+  assert.match(html, /leaflet@1\.9\.4/, 'world map must load Leaflet');
+  assert.match(pageScript, /where\('mapVisible', '==', true\)/, 'map directory must query only opted-in location records');
+  assert.match(pageScript, /Math\.round\(Number\(position\.coords\.latitude\) \* 10\)/, 'latitude must be rounded before storage');
+  assert.match(pageScript, /Math\.round\(Number\(position\.coords\.longitude\) \* 10\)/, 'longitude must be rounded before storage');
+  assert.match(pageScript, /navigator\.geolocation\.getCurrentPosition/, 'location is requested only after member action');
+  assert.match(pageScript, /if \(!mapConsentInput\?\.checked\)/, 'map sharing must require explicit consent');
+  assert.match(pageScript, /await deleteDoc\(mapLocationRef\(\)\)/, 'members must be able to remove map location data');
+  assert.doesNotMatch(pageScript, /geolocation\.watchPosition/, 'map must not track a member continuously');
+  assert.ok(pageScript.indexOf("shareMapButton?.addEventListener('click'") < pageScript.indexOf("navigator.geolocation.getCurrentPosition"), 'browser location prompt must only be invoked from the explicit share button handler');
+
+  const mapRuleStart = rules.indexOf('match /networkMapLocations/{userId}');
+  const mapRuleEnd = rules.indexOf('match /communityPosts/{postId}', mapRuleStart);
+  assert.ok(mapRuleStart >= 0 && mapRuleEnd > mapRuleStart, 'dedicated map location rules must exist');
+  const mapRules = rules.slice(mapRuleStart, mapRuleEnd);
+  assert.match(mapRules, /request\.auth\.uid == userId/, 'only the owner may create/update/delete their map location');
+  assert.match(mapRules, /get\(\/databases\/\$\(database\)\/documents\/networkMembers\/\$\(userId\)\)\.data\.discoverable == true/, 'map location requires directory visibility opt-in');
+  assert.match(mapRules, /lat10/, 'map stores rounded latitude');
+  assert.match(mapRules, /lng10/, 'map stores rounded longitude');
+  assert.match(mapRules, /request\.resource\.data\.lat10 <= 900/, 'map latitude must be bounded');
+  assert.match(mapRules, /request\.resource\.data\.lng10 <= 1800/, 'map longitude must be bounded');
+  assert.match(mapRules, /allow delete: if signedIn\(\) && request\.auth\.uid == userId/, 'members can delete their own map location');
+  assert.doesNotMatch(networkRules, /(?:'lat10'|'lng10'|'latitude'|'longitude'|'location')/i, 'map coordinates must remain outside the public profile collection');
 
   const messagesHtml = read('public/messages.html');
   const messagesScript = read('public/js/messages.js');
@@ -124,7 +151,7 @@ const path = require('node:path');
   assert.ok(deploy.includes('MESSAGES_JS_CODE=') && deploy.includes('/js/messages.js || true'), 'production verification must request the live chat script');
   assert.ok(deploy.includes('MESSAGES_CSS_CODE=') && deploy.includes('/css/messages.css || true'), 'production verification must request the responsive chat stylesheet');
 
-  process.stdout.write('Network tests passed: opt-in profiles, Firestore presence, authenticated C++ WebSocket presence and signaling, bounded rooms, Arabic search, live direct messages, mobile layout, escaping, and participant-only chat permissions.\n');
+  process.stdout.write('Network tests passed: opt-in profiles and world map, approximate location rounding and deletion, Firestore presence, authenticated C++ WebSocket presence and signaling, bounded rooms, Arabic search, live direct messages, mobile layout, escaping, and participant-only chat permissions.\n');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

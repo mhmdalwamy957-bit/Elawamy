@@ -7,7 +7,7 @@ const fs = require('node:fs');
     import('@firebase/rules-unit-testing'),
     import('firebase/firestore')
   ]);
-  const { doc, getDoc, setDoc, updateDoc, Timestamp } = firestore;
+  const { collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, query, where, Timestamp } = firestore;
   const rules = fs.readFileSync('firestore.rules', 'utf8');
   const env = await initializeTestEnvironment({
     projectId: 'demo-elawamy-firestore-rules',
@@ -17,6 +17,7 @@ const fs = require('node:fs');
   try {
     const alice = env.authenticatedContext('alice').firestore();
     const bob = env.authenticatedContext('bob').firestore();
+    const privateMember = env.authenticatedContext('private-member').firestore();
     const admin = env.authenticatedContext('admin-user', { admin: true }).firestore();
     const anonymous = env.unauthenticatedContext().firestore();
 
@@ -47,6 +48,9 @@ const fs = require('node:fs');
       await setDoc(doc(db, 'networkMembers/private-member'), {
         displayName: 'Private Member', bio: '', discoverable: false,
         lastSeen: networkTimestamp, createdAt: networkTimestamp, updatedAt: networkTimestamp
+      });
+      await setDoc(doc(db, 'networkMapLocations/alice'), {
+        lat10: 300, lng10: 310, mapVisible: true, updatedAt: networkTimestamp
       });
       await setDoc(doc(db, 'pointWallets/alice'), { availablePoints: 100, withdrawablePoints: 20 });
       await setDoc(doc(db, 'pointTransactions/tx-alice'), { userId: 'alice', amountPoints: 5, type: 'signup_reward' });
@@ -135,6 +139,40 @@ const fs = require('node:fs');
     await assertSucceeds(getDoc(doc(bob, 'networkMembers/alice')));
     await assertFails(getDoc(doc(anonymous, 'networkMembers/alice')));
     await assertFails(getDoc(doc(bob, 'networkMembers/private-member')));
+
+    // World-map locations are separate, approximate, opt-in records.
+    await assertSucceeds(getDoc(doc(alice, 'networkMapLocations/alice')));
+    await assertSucceeds(getDoc(doc(bob, 'networkMapLocations/alice')));
+    await assertFails(getDoc(doc(anonymous, 'networkMapLocations/alice')));
+    await assertFails(setDoc(doc(privateMember, 'networkMapLocations/private-member'), {
+      lat10: 300, lng10: 310, mapVisible: true, updatedAt: Timestamp.now()
+    }));
+    const visibleMapLocations = await getDocs(query(
+      collection(bob, 'networkMapLocations'), where('mapVisible', '==', true)
+    ));
+    if (visibleMapLocations.size !== 1 || visibleMapLocations.docs[0].id !== 'alice') {
+      throw new Error('World map query must return only explicitly shared location records.');
+    }
+    await assertFails(setDoc(doc(bob, 'networkMapLocations/bob'), {
+      lat10: 300, lng10: 310, mapVisible: true, updatedAt: Timestamp.now()
+    }));
+    await assertFails(updateDoc(doc(alice, 'networkMapLocations/alice'), {
+      lat10: 901, updatedAt: Timestamp.now()
+    }));
+    await assertFails(updateDoc(doc(alice, 'networkMapLocations/alice'), {
+      lng10: 1801, updatedAt: Timestamp.now()
+    }));
+    await assertFails(updateDoc(doc(alice, 'networkMapLocations/alice'), {
+      latitude: 30, longitude: 31, updatedAt: Timestamp.now()
+    }));
+    await assertSucceeds(updateDoc(doc(alice, 'networkMapLocations/alice'), {
+      lat10: 301, lng10: 311, updatedAt: Timestamp.now()
+    }));
+    await assertFails(updateDoc(doc(alice, 'networkMembers/alice'), {
+      discoverable: false, updatedAt: Timestamp.now()
+    }));
+    await assertSucceeds(deleteDoc(doc(alice, 'networkMapLocations/alice')));
+    await assertFails(getDoc(doc(bob, 'networkMapLocations/alice')));
     await assertFails(updateDoc(doc(bob, 'networkMembers/alice'), { displayName: 'Impersonated' }));
     await assertSucceeds(updateDoc(doc(alice, 'networkMembers/alice'), {
       discoverable: false, updatedAt: Timestamp.now()
