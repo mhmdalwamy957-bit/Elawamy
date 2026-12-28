@@ -80,6 +80,26 @@ async function runPool(items, worker, concurrency = 8) {
   return results;
 }
 
+
+function checkHostingCachePolicy() {
+  const configPath = path.join(root, 'firebase.json');
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  const rules = Array.isArray(config.hosting?.headers) ? config.hosting.headers : [];
+  const readCacheControl = source => {
+    const rule = rules.find(item => item.source === source);
+    const header = rule?.headers?.find(item => String(item.key || '').toLowerCase() === 'cache-control');
+    return String(header?.value || '');
+  };
+  const htmlPolicy = readCacheControl('**/*.html');
+  const cssPolicy = readCacheControl('**/*.css');
+  if (!/no-cache/.test(htmlPolicy) || !/max-age=0/.test(htmlPolicy)) {
+    throw new Error('HTML must remain revalidated so page updates are picked up promptly.');
+  }
+  if (cssPolicy !== 'public, max-age=300, stale-while-revalidate=86400') {
+    throw new Error('CSS must use the reviewed short cache policy.');
+  }
+}
+
 function findSecretFiles() {
   const found = [];
   const inspect = (directory, relative = '') => {
@@ -138,6 +158,13 @@ async function main() {
     }
   }
 
+  try {
+    checkHostingCachePolicy();
+  } catch (error) {
+    errors += 1;
+    console.error(`FAIL hosting cache policy: ${error.message}`);
+  }
+
   for (const relative of findSecretFiles()) {
     errors += 1;
     console.error(`FAIL release hygiene: remove private/local file ${relative}`);
@@ -147,7 +174,7 @@ async function main() {
     console.error(`\nProject check failed: ${errors} issue(s), ${results.length} JavaScript file(s), ${checkedJson} JSON file(s) checked.`);
     process.exit(1);
   }
-  console.log(`Project check passed: ${results.length} JavaScript file(s) and ${checkedJson} JSON file(s) checked; no local credential files found.`);
+  console.log(`Project check passed: ${results.length} JavaScript file(s) and ${checkedJson} JSON file(s) checked; hosting cache policy verified; no local credential files found.`);
 }
 
 main().catch(error => {
