@@ -11,6 +11,40 @@ export function registerGlobalNetworkRoutes(app, { admin, requireFirebaseUser, r
     });
   });
 
+  app.get('/api/network/locations', requireFirebaseUser,
+    rateLimit({ name: 'network-location-list', maxRequests: 30, windowMs: 60_000 }),
+    async (_req, res) => {
+      try {
+        const snapshot = await db.collection('networkLocations')
+          .where('consented', '==', true)
+          .where('discoverable', '==', true)
+          .limit(100)
+          .get();
+        const locations = await Promise.all(snapshot.docs.map(async item => {
+          const data = item.data() || {};
+          const profile = await db.collection('networkMembers').doc(item.id).get();
+          if (!profile.exists || profile.data()?.discoverable !== true || data.consented !== true) return null;
+          const updatedAt = data.updatedAt?.toMillis?.() || 0;
+          if (!updatedAt || Date.now() - updatedAt > 7 * 24 * 60 * 60 * 1000) return null;
+          return {
+            id: item.id,
+            displayName: String(data.displayName || profile.data()?.displayName || 'عضو في العوامي').slice(0, 60),
+            latitude: Number(data.latitude),
+            longitude: Number(data.longitude),
+            updatedAt
+          };
+        }));
+        return res.json({ locations: locations.filter(item =>
+          item && Number.isFinite(item.latitude) && Number.isFinite(item.longitude)
+          && item.latitude >= -90 && item.latitude <= 90
+          && item.longitude >= -180 && item.longitude <= 180
+        ) });
+      } catch (error) {
+        console.error('NETWORK LOCATION LIST ERROR:', error?.message || error);
+        return res.status(500).json({ error: 'LOCATION_LIST_FAILED' });
+      }
+    });
+
   app.get('/api/network/location/me', requireFirebaseUser, async (req, res) => {
     try {
       const snap = await db.collection('networkLocations').doc(req.user.uid).get();
