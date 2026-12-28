@@ -8,6 +8,7 @@ import {
   networkPresenceLabel,
   escapeNetworkText
 } from './network-core.js';
+import { connectNetworkRealtime } from './network-realtime.js';
 
 const profileForm = document.getElementById('networkProfileForm');
 const displayNameInput = document.getElementById('networkDisplayName');
@@ -27,6 +28,8 @@ const shareButton = document.getElementById('shareNetworkInvite');
 const shareMessage = document.getElementById('networkShareMessage');
 const settingsToggle = document.getElementById('toggleNetworkSettings');
 const settingsPanel = document.getElementById('networkSettingsPanel');
+const realtimeStatus = document.getElementById('networkRealtimeStatus');
+const realtimeCount = document.getElementById('networkRealtimeCount');
 
 settingsToggle?.addEventListener('click', () => {
   const isOpen = settingsToggle.getAttribute('aria-expanded') === 'true';
@@ -43,6 +46,38 @@ let heartbeatTimer = null;
 let membersUnsubscribe = null;
 let latestMemberDocuments = [];
 let activeMemberFilter = 'all';
+let realtimeClient = null;
+
+function stopGlobalRealtime() {
+  if (realtimeClient) realtimeClient.close();
+  realtimeClient = null;
+}
+
+function startGlobalRealtime(user) {
+  stopGlobalRealtime();
+  realtimeClient = connectNetworkRealtime(user, {
+    onStatus(status) {
+      const labels = {
+        connecting: 'جاري الاتصال بالخادم العالمي...',
+        connected: 'متصل بالخادم العالمي ✓',
+        reconnecting: 'الاتصال بالخادم متوقف مؤقتًا؛ جاري إعادة المحاولة...',
+        'authentication-error': 'تعذر التحقق من اتصال حسابك بالخادم.',
+        unsupported: 'المتصفح لا يدعم الاتصال اللحظي.',
+        closed: 'تم إغلاق الاتصال بالخادم.'
+      };
+      if (realtimeStatus) {
+        realtimeStatus.textContent = labels[status] || 'حالة الاتصال: ' + status;
+        realtimeStatus.dataset.status = status;
+      }
+    },
+    onPresence(count) {
+      if (realtimeCount) realtimeCount.textContent = String(count);
+    },
+    onError(message) {
+      console.warn('GLOBAL REALTIME EVENT ERROR:', message.reason || message.type);
+    }
+  });
+}
 
 function profileRef(uid = currentUser?.uid) {
   return doc(db, 'networkMembers', uid);
@@ -304,6 +339,7 @@ onAuthStateChanged(auth, async user => {
     currentUser = null;
     profileSaved = false;
     stopHeartbeat();
+    stopGlobalRealtime();
     if (membersUnsubscribe) membersUnsubscribe();
     location.replace('/login?redirect=' + encodeURIComponent('/network'));
     return;
@@ -311,6 +347,7 @@ onAuthStateChanged(auth, async user => {
 
   currentUser = user;
   statusLabel.textContent = 'تم تسجيل الدخول إلى شبكة العوامي';
+  startGlobalRealtime(user);
   watchMembers();
 
   try {
