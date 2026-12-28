@@ -47,6 +47,23 @@ service cloud.firestore {
       );
     }
 
+    function validCallConversation(data) {
+      let conversationPath = /databases/$(database)/documents/conversations/$(data.conversationId);
+      let conversation = get(conversationPath).data;
+      return data.conversationId is string
+        && exists(conversationPath)
+        && isConversationMember(conversation)
+        && (
+          (conversation.get('buyerId', '') == data.callerId
+            && conversation.get('sellerId', '') == data.calleeId)
+          || (conversation.get('sellerId', '') == data.callerId
+            && conversation.get('buyerId', '') == data.calleeId)
+          || (conversation.get('memberIds', []) is list
+            && conversation.memberIds.hasAny([data.callerId])
+            && conversation.memberIds.hasAny([data.calleeId]))
+        );
+    }
+
     function validNetworkGroup(data) {
       return signedIn()
         && data.keys().hasOnly([
@@ -1022,6 +1039,7 @@ service cloud.firestore {
         && request.resource.data.calleeId is string
         && request.resource.data.calleeId != request.auth.uid
         && request.resource.data.conversationId is string
+        && validCallConversation(request.resource.data)
         && request.resource.data.mode in ['audio','video']
         && request.resource.data.status == 'ringing'
         && request.resource.data.offer is string
