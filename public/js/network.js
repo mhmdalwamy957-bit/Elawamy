@@ -50,7 +50,7 @@ let heartbeatTimer = null;
 let membersUnsubscribe = null;
 let latestMemberDocuments = [];
 let activeMemberFilter = 'all';
-let locationsUnsubscribe = null;
+let locationRefreshTimer = null;
 let worldMap = null;
 let worldMarkers = null;
 
@@ -142,42 +142,41 @@ function initializeWorldMap() {
   return worldMap;
 }
 
-function renderWorldLocations(snapshot) {
+function renderWorldLocations(locations) {
   const map = initializeWorldMap();
   if (!map || !worldMarkers) return;
   worldMarkers.clearLayers();
-  const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
   let count = 0;
-  snapshot.docs.forEach(item => {
-    const data = item.data() || {};
-    const updated = data.updatedAt?.toMillis?.() || 0;
+  (Array.isArray(locations) ? locations : []).forEach(data => {
     const lat = Number(data.latitude);
     const lng = Number(data.longitude);
-    if (!data.consented || !data.discoverable || !updated || updated < cutoff
-      || !Number.isFinite(lat) || !Number.isFinite(lng)
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)
       || lat < -90 || lat > 90 || lng < -180 || lng > 180) return;
     const name = escapeNetworkText(data.displayName || 'عضو في العوامي');
-    const marker = window.L.marker([lat, lng]).bindPopup(
+    window.L.marker([lat, lng]).bindPopup(
       '<strong>' + name + '</strong><br><small>مكان تقريبي بموافقة العضو</small>'
-    );
-    marker.addTo(worldMarkers);
+    ).addTo(worldMarkers);
     count += 1;
   });
   if (mapCount) mapCount.textContent = 'عدد الأعضاء الذين شاركوا مكانًا تقريبيًا: ' + count;
 }
 
-function watchWorldLocations() {
-  if (locationsUnsubscribe) locationsUnsubscribe();
-  const locationsQuery = query(
-    collection(db, 'networkLocations'),
-    where('consented', '==', true),
-    where('discoverable', '==', true),
-    limit(100)
-  );
-  locationsUnsubscribe = onSnapshot(locationsQuery, renderWorldLocations, error => {
+async function refreshWorldLocations() {
+  try {
+    const result = await networkLocationRequest('/api/network/locations');
+    renderWorldLocations(result.locations || []);
+  } catch (error) {
     console.error('NETWORK MAP LOCATIONS ERROR:', error);
     if (mapCount) mapCount.textContent = 'تعذر تحميل أماكن الأعضاء حاليًا.';
-  });
+  }
+}
+
+function watchWorldLocations() {
+  if (locationRefreshTimer) window.clearInterval(locationRefreshTimer);
+  refreshWorldLocations();
+  locationRefreshTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible') refreshWorldLocations();
+  }, 60000);
 }
 
 async function loadOwnLocationSetting() {
@@ -335,7 +334,10 @@ function startHeartbeat() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') updateOwnStatus();
+  if (document.visibilityState === 'visible') {
+    updateOwnStatus();
+    refreshWorldLocations();
+  }
 });
 
 // Refresh local presence labels as the server timestamps age.
@@ -448,7 +450,7 @@ onAuthStateChanged(auth, async user => {
     profileSaved = false;
     stopHeartbeat();
     if (membersUnsubscribe) membersUnsubscribe();
-    if (locationsUnsubscribe) locationsUnsubscribe();
+    if (locationRefreshTimer) window.clearInterval(locationRefreshTimer);
     location.replace('/login?redirect=' + encodeURIComponent('/network'));
     return;
   }
