@@ -2,6 +2,12 @@ import {
   auth, db, onAuthStateChanged, collection, doc, getDoc, setDoc, updateDoc,
   query, where, limit, onSnapshot, serverTimestamp
 } from './firebase.js';
+import {
+  filterNetworkMembers,
+  isNetworkMemberOnline,
+  networkPresenceLabel,
+  escapeNetworkText
+} from './network-core.js';
 
 const profileForm = document.getElementById('networkProfileForm');
 const displayNameInput = document.getElementById('networkDisplayName');
@@ -14,77 +20,137 @@ const statusLabel = document.getElementById('networkStatus');
 const membersContainer = document.getElementById('networkMembers');
 const memberCount = document.getElementById('networkMemberCount');
 const onlineCount = document.getElementById('networkOnlineCount');
-
-const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-}[char]));
+const memberSearchInput = document.getElementById('networkMemberSearch');
+const resultCount = document.getElementById('networkResultCount');
+const filterButtons = [...document.querySelectorAll('[data-network-filter]')];
+const shareButton = document.getElementById('shareNetworkInvite');
+const shareMessage = document.getElementById('networkShareMessage');
 
 let currentUser = null;
 let profileSaved = false;
 let heartbeatTimer = null;
 let membersUnsubscribe = null;
 let latestMemberDocuments = [];
+let activeMemberFilter = 'all';
 
 function profileRef(uid = currentUser?.uid) {
   return doc(db, 'networkMembers', uid);
 }
 
-function timestampMs(value) {
-  if (value?.toMillis) return value.toMillis();
-  if (value instanceof Date) return value.getTime();
-  return 0;
-}
-
-function isRecentlyActive(member) {
-  const seenAt = timestampMs(member.lastSeen);
-  return seenAt > 0 && Date.now() - seenAt <= 100000;
-}
-
-function lastSeenLabel(member) {
-  const seenAt = timestampMs(member.lastSeen);
-  if (!seenAt) return 'لم يتصل بعد';
-  const age = Math.max(0, Date.now() - seenAt);
-  if (age <= 100000) return 'متصل الآن';
-  if (age < 3600000) return `آخر ظهور منذ ${Math.max(1, Math.floor(age / 60000))} دقيقة`;
-  if (age < 86400000) return `آخر ظهور منذ ${Math.floor(age / 3600000)} ساعة`;
-  return `آخر ظهور ${new Date(seenAt).toLocaleDateString('ar-EG')}`;
+function stopHeartbeat() {
+  if (heartbeatTimer) clearInterval(heartbeatTimer);
+  heartbeatTimer = null;
 }
 
 function renderMembers(documents) {
   const members = documents
     .filter(item => item.id !== currentUser?.uid)
-    .map(item => ({ id: item.id, ...item.data() }))
-    .sort((a, b) => Number(isRecentlyActive(b)) - Number(isRecentlyActive(a))
-      || timestampMs(b.lastSeen) - timestampMs(a.lastSeen));
+    .map(item => ({ id: item.id, ...item.data() }));
+  const now = Date.now();
+  const onlineTotal = members.filter(member => isNetworkMemberOnline(member, now)).length;
+  const visibleMembers = filterNetworkMembers(members, {
+    search: memberSearchInput?.value || '',
+    onlineOnly: activeMemberFilter === 'online',
+    now
+  });
 
   memberCount.textContent = String(members.length);
-  onlineCount.textContent = String(members.filter(isRecentlyActive).length);
+  onlineCount.textContent = String(onlineTotal);
+  if (resultCount) resultCount.textContent = 'عرض ' + visibleMembers.length + ' من ' + members.length + ' عضو';
 
   if (!members.length) {
-    membersContainer.innerHTML = '<div class="empty">لسه مفيش أعضاء ظاهرين غيرك. شارك رابط الشبكة مع أصحابك عشان ينضموا.</div>';
+    membersContainer.innerHTML = '<div class="empty">لسه مفيش أعضاء ظاهرين غيرك. ادعُ أصحابك للانضمام إلى الشبكة.</div>';
     return;
   }
 
-  membersContainer.innerHTML = members.map(member => {
-    const online = isRecentlyActive(member);
+  if (!visibleMembers.length) {
+    membersContainer.innerHTML = '<div class="empty">مفيش أعضاء مطابقين للبحث أو الفلتر الحالي. جرّب كلمة تانية أو اعرض كل الأعضاء.</div>';
+    return;
+  }
+
+  membersContainer.innerHTML = visibleMembers.map(member => {
+    const online = isNetworkMemberOnline(member, now);
     const initial = String(member.displayName || 'ع').trim().slice(0, 1) || 'ع';
     return `
       <article class="network-member">
         <div class="network-member-top">
-          <div class="network-avatar" aria-hidden="true">${escapeHtml(initial)}</div>
+          <div class="network-avatar" aria-hidden="true">${escapeNetworkText(initial)}</div>
           <div>
-            <h3 class="network-member-name">${escapeHtml(member.displayName || 'عضو في العوامي')}</h3>
+            <h3 class="network-member-name">${escapeNetworkText(member.displayName || 'عضو في العوامي')}</h3>
             <span class="network-presence">
               <span class="network-dot ${online ? 'online' : ''}" aria-hidden="true"></span>
-              ${escapeHtml(lastSeenLabel(member))}
+              ${escapeNetworkText(networkPresenceLabel(member, now))}
             </span>
           </div>
         </div>
-        <p class="network-member-bio">${escapeHtml(member.bio || 'عضو في شبكة العوامي العالمية.')}</p>
+        <p class="network-member-bio">${escapeNetworkText(member.bio || 'عضو في شبكة العوامي العالمية.')}</p>
         <a class="network-message-link" href="/messages?seller=${encodeURIComponent(member.id)}">ابدأ محادثة</a>
       </article>`;
   }).join('');
 }
+
+function updateFilterButtons() {
+  filterButtons.forEach(button => {
+    const selected = button.dataset.networkFilter === activeMemberFilter;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-pressed', selected ? 'true' : 'false');
+  });
+}
+
+filterButtons.forEach(button => {
+  button.addEventListener('click', () => {
+    activeMemberFilter = button.dataset.networkFilter === 'online' ? 'online' : 'all';
+    updateFilterButtons();
+    renderMembers(latestMemberDocuments);
+  });
+});
+
+memberSearchInput?.addEventListener('input', () => renderMembers(latestMemberDocuments));
+
+async function copyNetworkInvite(url) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(url);
+    return;
+  }
+  const field = document.createElement('textarea');
+  field.value = url;
+  field.setAttribute('readonly', '');
+  field.style.position = 'fixed';
+  field.style.opacity = '0';
+  document.body.appendChild(field);
+  field.select();
+  const copied = document.execCommand('copy');
+  field.remove();
+  if (!copied) throw new Error('COPY_NOT_AVAILABLE');
+}
+
+shareButton?.addEventListener('click', async () => {
+  const url = new URL('/network', window.location.origin).toString();
+  shareButton.disabled = true;
+  if (shareMessage) shareMessage.textContent = 'جاري تجهيز رابط الدعوة...';
+  try {
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'شبكة العوامي العالمية',
+          text: 'انضم إلى شبكة العوامي وتواصل مع الأعضاء من أي مكان عبر الإنترنت.',
+          url
+        });
+        if (shareMessage) shareMessage.textContent = 'تم فتح مشاركة رابط شبكة العوامي.';
+        return;
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+      }
+    }
+    await copyNetworkInvite(url);
+    if (shareMessage) shareMessage.textContent = 'تم نسخ رابط الدعوة. ابعته لأصحابك عشان ينضموا.';
+  } catch (error) {
+    console.error('NETWORK INVITE SHARE ERROR:', error);
+    if (shareMessage) shareMessage.textContent = 'تعذرت مشاركة الرابط. انسخ رابط الصفحة من شريط العنوان وابعته لأصحابك.';
+  } finally {
+    shareButton.disabled = false;
+  }
+});
 
 function watchMembers() {
   if (membersUnsubscribe) membersUnsubscribe();
@@ -112,7 +178,7 @@ function updateOwnStatus() {
 }
 
 function startHeartbeat() {
-  if (heartbeatTimer) clearInterval(heartbeatTimer);
+  stopHeartbeat();
   updateOwnStatus();
   heartbeatTimer = setInterval(updateOwnStatus, 30000);
 }
@@ -121,7 +187,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') updateOwnStatus();
 });
 
-// Recompute presence labels as heartbeats age, even when no new snapshot arrives.
+// Refresh local presence labels as the server timestamps age.
 setInterval(() => {
   if (currentUser && latestMemberDocuments.length) renderMembers(latestMemberDocuments);
 }, 15000);
@@ -199,8 +265,13 @@ profileForm.addEventListener('submit', async event => {
 });
 
 async function loadOwnProfile(user) {
+  profileSaved = false;
   const snapshot = await getDoc(profileRef(user.uid));
   if (!snapshot.exists()) {
+    displayNameInput.value = '';
+    bioInput.value = '';
+    discoverableInput.checked = false;
+    hideButton.hidden = true;
     statusLabel.textContent = 'أنت لم تنضم إلى الشبكة بعد';
     return;
   }
@@ -219,7 +290,11 @@ async function loadOwnProfile(user) {
 
 onAuthStateChanged(auth, async user => {
   if (!user) {
-    location.replace(`/login?redirect=${encodeURIComponent('/network')}`);
+    currentUser = null;
+    profileSaved = false;
+    stopHeartbeat();
+    if (membersUnsubscribe) membersUnsubscribe();
+    location.replace('/login?redirect=' + encodeURIComponent('/network'));
     return;
   }
 
