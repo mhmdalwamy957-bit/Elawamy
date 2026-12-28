@@ -81,6 +81,9 @@ const path = require('node:path');
   assert.match(messagesScript, /data-call-kind="audio"/, 'direct conversations must expose an audio call action');
   assert.match(messagesScript, /data-call-kind="video"/, 'direct conversations must expose a video call action');
   assert.match(messagesHtml, /id="acceptIncomingCall"/, 'incoming calls must be answerable');
+  assert.match(messagesHtml, /id="enableCallAudio"/, 'mobile browsers must have an explicit audio playback fallback');
+  assert.match(messagesScript, /remoteCallVideo\.muted = true/, 'remote video should autoplay silently while audio uses its own element');
+  assert.match(messagesScript, /enableCallAudioButton\.addEventListener/, 'users must be able to unlock remote audio after mobile autoplay restrictions');
   assert.match(messagesHtml, /id="endActiveCall"/, 'active calls must be terminable');
   assert.match(messagesScript, /watchGroups\(user\)/, 'the signed-in user must receive live group updates');
   assert.match(messagesScript, /collection\(db, 'chatGroups'/, 'group data must be stored in Firestore');
@@ -92,6 +95,8 @@ const path = require('node:path');
   assert.match(callScript, /createAnswer\(\)/, 'incoming calls must create WebRTC answers');
   assert.match(callScript, /onicecandidate/, 'WebRTC ICE candidates must be exchanged');
   assert.match(callScript, /STUN_CONFIGURATION/, 'WebRTC must configure a STUN server');
+  assert.match(callScript, /stun\.cloudflare\.com:3478/, 'WebRTC must include a second independent STUN provider');
+  assert.match(callScript, /iceCandidatePoolSize: 8/, 'WebRTC should pre-gather ICE candidates to reduce setup delay');
 
   assert.match(messagesScript, /onSnapshot\(messageQuery/, 'messages must update live through Firestore snapshots');
   assert.match(messagesScript, /onSnapshot\(buyerQuery/,'buyer conversation list must stay live');
