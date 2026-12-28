@@ -23,23 +23,38 @@ assert.throws(() => buildElaWamyProactiveProposalTaskId({ dayKey: '2026-12-20', 
 assert.throws(() => buildElaWamyProactiveProposalTaskId({ dayKey: '2026-12-20', slot: -1 }), /AI_TEAM_PROPOSAL_INVALID_SLOT/);
 
 assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('Gemini provider returned 502')), {
-  errorCode: 'AI_PROVIDER_TRANSIENT_HTTP_502', retryable: true, providerStatus: 502
+  errorCode: 'AI_PROVIDER_TRANSIENT_HTTP_502', retryable: true, providerStatus: 502, providerMessage: ''
 });
 assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('OpenRouter reviewer returned 429: rate limit')), {
-  errorCode: 'AI_PROVIDER_TRANSIENT_HTTP_429', retryable: true, providerStatus: 429
+  errorCode: 'AI_PROVIDER_TRANSIENT_HTTP_429', retryable: true, providerStatus: 429, providerMessage: 'rate limit'
 });
 assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('OPENROUTER_FREE_DAILY_QUOTA_EXHAUSTED')), {
-  errorCode: 'OPENROUTER_FREE_QUOTA_EXHAUSTED', retryable: false, providerStatus: null
+  errorCode: 'OPENROUTER_FREE_QUOTA_EXHAUSTED', retryable: false, providerStatus: null, providerMessage: ''
 });
 assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('DUAL_AI_PROVIDERS_NOT_CONFIGURED')), {
-  errorCode: 'AI_PROVIDER_CONFIGURATION_MISSING', retryable: false, providerStatus: null
+  errorCode: 'AI_PROVIDER_CONFIGURATION_MISSING', retryable: false, providerStatus: null, providerMessage: ''
 });
 assert.deepEqual(classifyElaWamyProactiveProposalError(Object.assign(new Error('network failure'), { name: 'TimeoutError' })), {
-  errorCode: 'AI_PROVIDER_NETWORK_OR_TIMEOUT', retryable: true, providerStatus: null
+  errorCode: 'AI_PROVIDER_NETWORK_OR_TIMEOUT', retryable: true, providerStatus: null, providerMessage: 'network failure'
 });
 assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('unexpected internal condition')), {
-  errorCode: 'AI_TEAM_PROPOSAL_INTERNAL_ERROR', retryable: false, providerStatus: null
+  errorCode: 'AI_TEAM_PROPOSAL_INTERNAL_ERROR', retryable: false, providerStatus: null, providerMessage: 'unexpected internal condition'
 });
+
+const providerFailure = classifyElaWamyProactiveProposalError(new Error(
+  'OpenRouter reviewer returned 400: Invalid model parameter; key sk-or-v1-abcdefghijklmnop1234567890'
+));
+assert.deepEqual(providerFailure, {
+  errorCode: 'AI_PROVIDER_HTTP_400',
+  retryable: false,
+  providerStatus: 400,
+  providerMessage: 'Invalid model parameter; key [REDACTED]'
+});
+const longProviderFailure = classifyElaWamyProactiveProposalError(new Error(
+  'Gemini provider returned 400: ' + 'x'.repeat(500)
+));
+assert.equal(longProviderFailure.providerMessage.length, 240, 'provider diagnostics are capped at 240 characters');
+assert.ok(!providerFailure.providerMessage.includes('sk-or-v1-'), 'API keys are redacted from provider diagnostics');
 
 const secret = 'proposal-test-secret-'.padEnd(48, 'x');
 const timestamp = String(Math.floor(Date.now() / 1000));
