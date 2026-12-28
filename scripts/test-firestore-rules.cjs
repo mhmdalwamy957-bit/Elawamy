@@ -7,7 +7,7 @@ const fs = require('node:fs');
     import('@firebase/rules-unit-testing'),
     import('firebase/firestore')
   ]);
-  const { doc, getDoc, setDoc, updateDoc, Timestamp } = firestore;
+  const { doc, getDoc, setDoc, updateDoc, deleteDoc, Timestamp } = firestore;
   const rules = fs.readFileSync('firestore.rules', 'utf8');
   const env = await initializeTestEnvironment({
     projectId: 'demo-elawamy-firestore-rules',
@@ -47,6 +47,12 @@ const fs = require('node:fs');
       await setDoc(doc(db, 'networkMembers/private-member'), {
         displayName: 'Private Member', bio: '', discoverable: false,
         lastSeen: networkTimestamp, createdAt: networkTimestamp, updatedAt: networkTimestamp
+      });
+      await setDoc(doc(db, 'networkMapLocations/alice'), {
+        lat10: 300, lng10: 310, mapVisible: true, updatedAt: networkTimestamp
+      });
+      await setDoc(doc(db, 'networkMapLocations/private-member'), {
+        lat10: 300, lng10: 310, mapVisible: true, updatedAt: networkTimestamp
       });
       await setDoc(doc(db, 'pointWallets/alice'), { availablePoints: 100, withdrawablePoints: 20 });
       await setDoc(doc(db, 'pointTransactions/tx-alice'), { userId: 'alice', amountPoints: 5, type: 'signup_reward' });
@@ -135,6 +141,29 @@ const fs = require('node:fs');
     await assertSucceeds(getDoc(doc(bob, 'networkMembers/alice')));
     await assertFails(getDoc(doc(anonymous, 'networkMembers/alice')));
     await assertFails(getDoc(doc(bob, 'networkMembers/private-member')));
+
+    // World-map locations are separate, approximate, opt-in records.
+    await assertSucceeds(getDoc(doc(alice, 'networkMapLocations/alice')));
+    await assertSucceeds(getDoc(doc(bob, 'networkMapLocations/alice')));
+    await assertFails(getDoc(doc(anonymous, 'networkMapLocations/alice')));
+    await assertFails(getDoc(doc(bob, 'networkMapLocations/private-member')));
+    await assertFails(setDoc(doc(bob, 'networkMapLocations/bob'), {
+      lat10: 300, lng10: 310, mapVisible: true, updatedAt: Timestamp.now()
+    }));
+    await assertFails(updateDoc(doc(alice, 'networkMapLocations/alice'), {
+      lat10: 901, updatedAt: Timestamp.now()
+    }));
+    await assertFails(updateDoc(doc(alice, 'networkMapLocations/alice'), {
+      lng10: 1801, updatedAt: Timestamp.now()
+    }));
+    await assertFails(updateDoc(doc(alice, 'networkMapLocations/alice'), {
+      latitude: 30, longitude: 31, updatedAt: Timestamp.now()
+    }));
+    await assertSucceeds(updateDoc(doc(alice, 'networkMapLocations/alice'), {
+      lat10: 301, lng10: 311, updatedAt: Timestamp.now()
+    }));
+    await assertSucceeds(deleteDoc(doc(alice, 'networkMapLocations/alice')));
+    await assertFails(getDoc(doc(bob, 'networkMapLocations/alice')));
     await assertFails(updateDoc(doc(bob, 'networkMembers/alice'), { displayName: 'Impersonated' }));
     await assertSucceeds(updateDoc(doc(alice, 'networkMembers/alice'), {
       discoverable: false, updatedAt: Timestamp.now()
