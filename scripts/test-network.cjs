@@ -36,6 +36,39 @@ const path = require('node:path');
   assert.match(networkRules, /resource\.data\.discoverable == true/, 'other signed-in members may read opted-in profiles only');
   assert.doesNotMatch(networkRules, /email|phone|telephone|latitude|longitude|location/i, 'network profiles must not accept contact or precise location fields');
 
+  const messagesHtml = read('public/messages.html');
+  const messagesScript = read('public/js/messages.js');
+  const messagesCss = read('public/css/messages.css');
+  assert.match(html, /href="\/messages"[^>]*>💬 محادثات العوامي/, 'network hub must provide a direct chat entry');
+  assert.match(messagesHtml, /href="\/css\/messages\.css"/, 'messaging workspace must load its dedicated WhatsApp-style layout');
+  assert.match(messagesHtml, /id="conversationSearch"/, 'chat list must support conversation search');
+  assert.match(messagesHtml, /data-conversation-filter="all"/, 'all-conversations filter must exist');
+  assert.match(messagesHtml, /data-conversation-filter="buyer"/, 'buyer conversation filter must exist');
+  assert.match(messagesHtml, /data-conversation-filter="seller"/, 'seller conversation filter must exist');
+  assert.match(messagesHtml, /id="messageList"/, 'live chat history container must exist');
+  assert.match(messagesScript, /onSnapshot\(messageQuery/, 'messages must update live through Firestore snapshots');
+  assert.match(messagesScript, /onSnapshot\(buyerQuery/,'buyer conversation list must stay live');
+  assert.match(messagesScript, /onSnapshot\(sellerQuery/,'seller conversation list must stay live');
+  assert.match(messagesScript, /normalizeNetworkSearch\(\[\s*item\.displayName, item\.serviceName, item\.lastMessage/s, 'conversation search must include the other member name');
+  assert.match(messagesScript, /message\.senderId === user\.uid/, 'message bubbles must distinguish the current sender');
+  assert.match(messagesScript, /senderId: user\.uid/, 'new messages must always use the signed-in sender');
+  assert.match(messagesScript, /text\.length > 3000/, 'client-side text length must respect the Firestore rule limit');
+  assert.match(messagesScript, /escapeNetworkText|const esc =/, 'untrusted message and member text must be escaped');
+  assert.match(messagesCss, /grid-template-columns: minmax\(300px, 360px\)/, 'desktop must show a conversation rail beside the chat');
+  assert.match(messagesCss, /\.messages-chat-pane\.show-chat/, 'mobile must switch between chat list and active chat');
+  assert.match(messagesCss, /body\.conversation-open \.messages-sidebar/, 'mobile back navigation must return to the list');
+  assert.match(messagesCss, /\.message-bubble\.mine/, 'own messages need a distinct bubble style');
+  assert.match(messagesCss, /\.message-bubble\.theirs/, 'received messages need a distinct bubble style');
+
+  const conversationStart = rules.indexOf('match /conversations/{conversationId}');
+  const messagesStart = rules.indexOf('match /conversations/{conversationId}/messages/{messageId}', conversationStart);
+  const messagesEnd = rules.indexOf('    match /customOffers/{offerId}', messagesStart);
+  assert.ok(conversationStart >= 0 && messagesStart > conversationStart && messagesEnd > messagesStart, 'chat Firestore rules must exist');
+  const chatRules = rules.slice(conversationStart, messagesEnd);
+  assert.match(chatRules, /request\.resource\.data\.senderId == request\.auth\.uid/, 'only the signed-in user may send a message as themselves');
+  assert.match(chatRules, /request\.resource\.data\.text\.size\(\) <= 3000/, 'Firestore must enforce the 3000-character message limit');
+  assert.match(chatRules, /allow update, delete: if false/, 'messages must not be edited or deleted by client-side writes');
+
   const core = await import('../public/js/network-core.js');
   const now = Date.now();
   const members = [
@@ -59,7 +92,7 @@ const path = require('node:path');
   assert.match(deploy, /NETWORK_CODE=.*\/network/, 'production verification must request the network page');
   assert.match(deploy, /NETWORK_CORE_CODE=.*network-core\.js/, 'production verification must request the network core module');
 
-  process.stdout.write('Network directory tests passed: opt-in reads, bounded presence, Arabic search, online filter, sharing, escaping, and production route checks.\n');
+  process.stdout.write('Network and WhatsApp-style chat tests passed: opt-in profiles, bounded presence, Arabic search, live conversations, live messages, mobile layout, escaping, and Firestore chat permissions.\n');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
