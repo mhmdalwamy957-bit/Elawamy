@@ -1,8 +1,9 @@
 import {
-  auth, db, onAuthStateChanged, collection, query, where, orderBy,
-  addDoc, doc, getDoc, setDoc, updateDoc, onSnapshot, serverTimestamp
+  auth, db, onAuthStateChanged, collection, query, where, orderBy, limit,
+  addDoc, doc, getDoc, getDocs, setDoc, updateDoc, onSnapshot, serverTimestamp
 } from './firebase.js';
 import { normalizeNetworkSearch } from './network-core.js';
+import { createMessageCallController } from './messages-calls.js';
 
 const listEl = document.getElementById('conversationList');
 const headerEl = document.getElementById('conversationHeader');
@@ -16,13 +17,34 @@ const searchInput = document.getElementById('conversationSearch');
 const filterButtons = [...document.querySelectorAll('[data-conversation-filter]')];
 const placeholder = document.getElementById('conversationPlaceholder');
 const chatPane = document.querySelector('.messages-chat-pane');
+const groupListEl = document.getElementById('groupList');
+const groupCreateToggle = document.getElementById('toggleCreateGroup');
+const groupCreateForm = document.getElementById('createGroupForm');
+const groupNameInput = document.getElementById('groupName');
+const groupMemberChoices = document.getElementById('groupMemberChoices');
+const groupCreateStatus = document.getElementById('groupCreateStatus');
+const callPanel = document.getElementById('callPanel');
+const callPanelTitle = document.getElementById('callPanelTitle');
+const callPanelStatus = document.getElementById('callPanelStatus');
+const callVideoGrid = document.getElementById('callVideoGrid');
+const remoteCallVideo = document.getElementById('remoteCallVideo');
+const localCallVideo = document.getElementById('localCallVideo');
+const remoteCallAudio = document.getElementById('remoteCallAudio');
+const acceptCallButton = document.getElementById('acceptIncomingCall');
+const rejectCallButton = document.getElementById('rejectIncomingCall');
+const endCallButton = document.getElementById('endActiveCall');
 const params = new URLSearchParams(location.search);
 
 let currentConversationId = params.get('conversation') || '';
 const initialSellerId = params.get('seller') || '';
 const initialServiceId = params.get('service') || '';
 const initialRequestId = params.get('request') || '';
+const initialGroupId = params.get('group') || '';
 let currentConversation = null;
+let activeChatType = 'direct';
+let currentGroupId = '';
+let groupUnsubscribe = null;
+let groupDocuments = [];
 let messageUnsubscribe = null;
 let activeProfileUnsubscribe = null;
 let conversationUnsubscribers = [];
@@ -33,6 +55,56 @@ let renderVersion = 0;
 let isSending = false;
 const profileCache = new Map();
 
+const callController = createMessageCallController({
+  onState: updateCallPanel,
+  onLocalStream(stream) {
+    if (localCallVideo) {
+      localCallVideo.srcObject = stream;
+      localCallVideo.hidden = !stream || callController.getState() === 'idle';
+    }
+  },
+  onRemoteStream(stream) {
+    if (remoteCallVideo) {
+      remoteCallVideo.srcObject = stream;
+      remoteCallVideo.hidden = !stream;
+    }
+    if (remoteCallAudio) remoteCallAudio.srcObject = stream;
+  }
+});
+
+function updateCallPanel(state) {
+  if (!callPanel) return;
+  const labels = {
+    incoming: 'مكالمة واردة من ' + (state.peerName || 'عضو في العوامي'),
+    'requesting-media': 'اطلب إذن الميكروفون أو الكاميرا من الجهاز...',
+    calling: 'جاري الاتصال بـ ' + (state.peerName || 'العضو') + '...',
+    connecting: 'تم الرد. جاري توصيل الصوت والصورة...',
+    connected: state.kind === 'video' ? 'المكالمة المرئية متصلة' : 'المكالمة الصوتية متصلة',
+    reconnecting: 'الاتصال غير مستقر. جاري المحاولة...',
+    rejected: 'تم رفض المكالمة.',
+    ended: 'انتهت المكالمة.',
+    failed: state.message || 'تعذر إكمال المكالمة.',
+    idle: ''
+  };
+  if (state.status === 'idle') {
+    callPanel.hidden = true;
+    if (remoteCallVideo) remoteCallVideo.srcObject = null;
+    if (localCallVideo) localCallVideo.srcObject = null;
+    if (remoteCallAudio) remoteCallAudio.srcObject = null;
+    if (callVideoGrid) callVideoGrid.hidden = true;
+    return;
+  }
+  callPanel.hidden = false;
+  if (callPanelTitle) callPanelTitle.textContent = state.kind === 'video' ? 'مكالمة فيديو' : 'مكالمة صوتية';
+  if (callPanelStatus) callPanelStatus.textContent = labels[state.status] || 'جاري تجهيز المكالمة...';
+  const incoming = state.status === 'incoming';
+  if (acceptCallButton) acceptCallButton.hidden = !incoming;
+  if (rejectCallButton) rejectCallButton.hidden = !incoming;
+  if (endCallButton) endCallButton.hidden = incoming || state.status === 'ended' || state.status === 'rejected' || state.status === 'failed';
+  if (callVideoGrid) callVideoGrid.hidden = state.kind !== 'video';
+  if (localCallVideo) localCallVideo.hidden = state.kind !== 'video';
+  if (remoteCallVideo) remoteCallVideo.hidden = state.kind !== 'video';
+}
 const esc = (value = '') => String(value).replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 }[c]));
@@ -130,7 +202,7 @@ async function ensureConversation(user, sellerId, service = null, context = '') 
 }
 
 async function openInitialConversation(user) {
-  if (currentConversationId) return;
+  if (currentConversationId || initialGroupId) return;
 
   if (initialServiceId) {
     const serviceSnap = await getDoc(doc(db, 'services', initialServiceId));
@@ -315,6 +387,8 @@ async function openConversation(id, user) {
     return;
   }
 
+  activeChatType = 'direct';
+  currentGroupId = '';
   currentConversation = convo;
   if (activeProfileUnsubscribe) activeProfileUnsubscribe();
   activeProfileUnsubscribe = null;
@@ -332,8 +406,26 @@ async function openConversation(id, user) {
       <strong>${esc(name)}</strong>
       <small>${esc(presence.label)}</small>
     </span>
-    <span class="chat-context">${esc(convo.serviceName || 'محادثة عامة')}</span>`;
+    <span class="chat-context">${esc(convo.serviceName || 'محادثة عامة')}</span>
+    <span class="chat-call-actions">
+      <button type="button" data-call-kind="audio" aria-label="مكالمة صوتية" title="مكالمة صوتية">📞</button>
+      <button type="button" data-call-kind="video" aria-label="مكالمة مرئية" title="مكالمة مرئية">📹</button>
+    </span>`;
   headerEl.querySelector('[data-back-conversations]')?.addEventListener('click', () => setChatVisibility(false));
+  headerEl.querySelectorAll('[data-call-kind]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const kind = button.dataset.callKind;
+      const otherId = otherMemberId(convo, user);
+      button.disabled = true;
+      try {
+        await callController.call(otherId, kind, name);
+      } catch (error) {
+        statusEl.textContent = error?.message || 'تعذر بدء المكالمة.';
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
   // Keep the visible member's presence fresh while this conversation is open.
   activeProfileUnsubscribe = onSnapshot(doc(db, 'networkMembers', otherId), snapshot => {
     const latestProfile = snapshot.exists() ? (snapshot.data() || {}) : null;
@@ -382,6 +474,189 @@ async function openConversation(id, user) {
   });
 }
 
+
+function renderGroupList(user) {
+  if (!groupListEl) return;
+  const needle = normalizeNetworkSearch(searchInput?.value || '');
+  const groups = groupDocuments
+    .filter(group => !needle || normalizeNetworkSearch([group.name, group.lastMessage].filter(Boolean).join(' ')).includes(needle))
+    .sort((a, b) => timestampMs(b.updatedAt) - timestampMs(a.updatedAt));
+
+  if (!groups.length) {
+    groupListEl.innerHTML = '<p class="group-empty-note">لا توجد مجموعات بعد. أنشئ مجموعة وادعُ أعضاء الشبكة.</p>';
+    return;
+  }
+  groupListEl.innerHTML = groups.map(group => '<button type="button" class="group-item ' +
+    (activeChatType === 'group' && group.id === currentGroupId ? 'active' : '') +
+    '" data-group-id="' + esc(group.id) + '">' +
+    '<span class="group-avatar" aria-hidden="true">👥</span>' +
+    '<span class="group-copy"><strong>' + esc(group.name || 'مجموعة العوامي') +
+    '</strong><small>' + esc(group.lastMessage || ((Array.isArray(group.memberIds) ? group.memberIds.length : 0) + ' أعضاء')) +
+    '</small></span></button>'
+  ).join('');
+  groupListEl.querySelectorAll('[data-group-id]').forEach(button => {
+    button.addEventListener('click', () => openGroupChat(button.dataset.groupId, user));
+  });
+}
+
+function watchGroups(user) {
+  if (groupUnsubscribe) groupUnsubscribe();
+  const groupsQuery = query(
+    collection(db, 'chatGroups'),
+    where('memberIds', 'array-contains', user.uid),
+    limit(100)
+  );
+  groupUnsubscribe = onSnapshot(groupsQuery, snapshot => {
+    groupDocuments = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+    renderGroupList(user);
+  }, error => {
+    console.error('GROUP LIST STREAM ERROR:', error);
+    groupListEl.innerHTML = '<p class="group-empty-note">تعذر تحميل مجموعاتك حاليًا.</p>';
+  });
+}
+
+async function loadGroupMemberChoices(user) {
+  if (!groupMemberChoices) return;
+  try {
+    const membersQuery = query(
+      collection(db, 'networkMembers'),
+      where('discoverable', '==', true),
+      limit(100)
+    );
+    const snapshot = await getDocs(membersQuery);
+    const members = snapshot.docs
+      .filter(item => item.id !== user.uid)
+      .map(item => ({ id: item.id, ...(item.data() || {}) }));
+    if (!members.length) {
+      groupMemberChoices.innerHTML = '<p class="group-empty-note">لا يوجد أعضاء ظاهرون آخرون لإضافتهم حاليًا.</p>';
+      return;
+    }
+    groupMemberChoices.innerHTML = members.map(member =>
+      '<label class="group-member-option"><input type="checkbox" value="' + esc(member.id) +
+      '" data-group-member><span>' + esc(member.displayName || 'عضو في العوامي') + '</span></label>'
+    ).join('');
+  } catch (error) {
+    console.error('GROUP MEMBER DIRECTORY ERROR:', error);
+    groupMemberChoices.innerHTML = '<p class="group-empty-note">تعذر تحميل الأعضاء حاليًا.</p>';
+  }
+}
+
+async function openGroupChat(groupId, user) {
+  if (!groupId || !user) return;
+  const ref = doc(db, 'chatGroups', groupId);
+  const snapshot = await getDoc(ref);
+  if (!snapshot.exists()) {
+    statusEl.textContent = 'المجموعة غير موجودة.';
+    return;
+  }
+  const group = { id: snapshot.id, ...snapshot.data() };
+  if (!Array.isArray(group.memberIds) || !group.memberIds.includes(user.uid)) {
+    statusEl.textContent = 'هذه المجموعة ليست ضمن مجموعاتك.';
+    return;
+  }
+  activeChatType = 'group';
+  currentGroupId = groupId;
+  currentConversationId = '';
+  currentConversation = null;
+  if (messageUnsubscribe) messageUnsubscribe();
+  messageUnsubscribe = null;
+  if (activeProfileUnsubscribe) activeProfileUnsubscribe();
+  activeProfileUnsubscribe = null;
+  history.replaceState(null, '', location.pathname + '?group=' + encodeURIComponent(groupId));
+  headerEl.hidden = false;
+  headerEl.innerHTML = '<button class="message-back-button" type="button" data-back-conversations aria-label="العودة إلى المحادثات">‹</button>' +
+    '<span class="chat-avatar group-avatar" aria-hidden="true">👥</span>' +
+    '<span class="chat-person"><strong>' + esc(group.name || 'مجموعة العوامي') +
+    '</strong><small>' + group.memberIds.length + ' أعضاء في المجموعة</small></span>' +
+    '<span class="chat-context">مجموعة خاصة</span>';
+  headerEl.querySelector('[data-back-conversations]')?.addEventListener('click', () => setChatVisibility(false));
+  placeholder.hidden = true;
+  form.hidden = false;
+  form.dataset.conversationId = '';
+  offerForm.hidden = true;
+  if (statusEl) statusEl.textContent = '';
+  if (groupCreateForm) groupCreateForm.hidden = true;
+  if (groupCreateToggle) groupCreateToggle.setAttribute('aria-expanded', 'false');
+  setChatVisibility(true);
+  renderGroupList(user);
+
+  messagesEl.innerHTML = '<div class="messages-loading"><span class="messages-spinner" aria-hidden="true"></span> جاري تحميل رسائل المجموعة...</div>';
+  const groupMessagesQuery = query(
+    collection(db, 'chatGroups', groupId, 'messages'),
+    orderBy('createdAt', 'asc')
+  );
+  messageUnsubscribe = onSnapshot(groupMessagesQuery, messageSnapshot => {
+    if (!messageSnapshot.docs.length) {
+      messagesEl.innerHTML = '<div class="chat-empty-note">أهلًا بالمجموعة 👋<br>ابدأوا أول رسالة بينكم.</div>';
+      return;
+    }
+    messagesEl.innerHTML = messageSnapshot.docs.map(item => {
+      const message = item.data() || {};
+      const mine = message.senderId === user.uid;
+      const sender = mine ? 'أنت' : String(message.senderName || 'عضو').slice(0, 60);
+      return '<article class="message-bubble ' + (mine ? 'mine' : 'theirs') + '">' +
+        (mine ? '' : '<strong class="group-message-sender">' + esc(sender) + '</strong>') +
+        '<p>' + esc(message.text || '') + '</p>' +
+        '<time>' + esc(formatTime(message.createdAt) || 'جارٍ الإرسال') + '</time></article>';
+    }).join('');
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }, error => {
+    console.error('GROUP MESSAGE STREAM ERROR:', error);
+    messagesEl.innerHTML = '<div class="chat-empty-note">تعذر تحميل رسائل المجموعة.</div>';
+  });
+}
+
+groupCreateToggle?.addEventListener('click', () => {
+  const open = groupCreateForm.hidden;
+  groupCreateForm.hidden = !open;
+  groupCreateToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) groupNameInput?.focus();
+});
+
+groupCreateForm?.addEventListener('submit', async event => {
+  event.preventDefault();
+  const user = auth.currentUser;
+  if (!user) return;
+  const name = String(groupNameInput?.value || '').trim();
+  const selected = [...groupMemberChoices.querySelectorAll('[data-group-member]:checked')]
+    .map(input => input.value)
+    .filter(uid => uid && uid !== user.uid);
+  const memberIds = [...new Set([user.uid, ...selected])];
+  if (name.length < 2 || name.length > 60) {
+    groupCreateStatus.textContent = 'اكتب اسمًا من حرفين إلى 60 حرفًا.';
+    return;
+  }
+  if (memberIds.length > 30) {
+    groupCreateStatus.textContent = 'يمكن أن تضم المجموعة 30 عضوًا كحد أقصى.';
+    return;
+  }
+  const submit = groupCreateForm.querySelector('button[type="submit"]');
+  submit.disabled = true;
+  groupCreateStatus.textContent = 'جاري إنشاء المجموعة...';
+  try {
+    const created = await addDoc(collection(db, 'chatGroups'), {
+      name,
+      createdBy: user.uid,
+      memberIds,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    groupCreateForm.reset();
+    groupCreateForm.hidden = true;
+    groupCreateToggle.setAttribute('aria-expanded', 'false');
+    groupCreateStatus.textContent = '';
+    await openGroupChat(created.id, user);
+  } catch (error) {
+    console.error('CREATE GROUP ERROR:', error);
+    groupCreateStatus.textContent = error?.code === 'permission-denied'
+      ? 'تعذر إنشاء المجموعة. قد تحتاج إلى تحديث قواعد Firestore.'
+      : 'تعذر إنشاء المجموعة. حاول مرة أخرى.';
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+
 filterButtons.forEach(button => {
   button.addEventListener('click', () => {
     activeFilter = ['buyer', 'seller'].includes(button.dataset.conversationFilter)
@@ -393,7 +668,10 @@ filterButtons.forEach(button => {
 });
 
 searchInput?.addEventListener('input', () => {
-  if (auth.currentUser) renderConversations(auth.currentUser);
+  if (auth.currentUser) {
+    renderConversations(auth.currentUser);
+    renderGroupList(auth.currentUser);
+  }
 });
 
 form?.addEventListener('submit', async event => {
@@ -408,16 +686,30 @@ form?.addEventListener('submit', async event => {
   sendButton.disabled = true;
   statusEl.textContent = 'جاري الإرسال...';
   try {
-    await addDoc(collection(db, 'conversations', conversationId, 'messages'), {
-      senderId: user.uid,
-      text,
-      createdAt: serverTimestamp()
-    });
-    await setDoc(doc(db, 'conversations', conversationId), {
-      lastMessage: text.slice(0, 240),
-      lastSenderId: user.uid,
-      updatedAt: serverTimestamp()
-    }, { merge: true });
+    if (activeChatType === 'group' && currentGroupId) {
+      await addDoc(collection(db, 'chatGroups', currentGroupId, 'messages'), {
+        senderId: user.uid,
+        senderName: String(user.displayName || 'عضو في العوامي').slice(0, 60),
+        text,
+        createdAt: serverTimestamp()
+      });
+      await updateDoc(doc(db, 'chatGroups', currentGroupId), {
+        lastMessage: text.slice(0, 240),
+        lastSenderId: user.uid,
+        updatedAt: serverTimestamp()
+      });
+    } else {
+      await addDoc(collection(db, 'conversations', conversationId, 'messages'), {
+        senderId: user.uid,
+        text,
+        createdAt: serverTimestamp()
+      });
+      await setDoc(doc(db, 'conversations', conversationId), {
+        lastMessage: text.slice(0, 240),
+        lastSenderId: user.uid,
+        updatedAt: serverTimestamp()
+      }, { merge: true });
+    }
     input.value = '';
     input.style.height = 'auto';
     statusEl.textContent = '';
@@ -483,7 +775,17 @@ offerForm?.addEventListener('submit', async event => {
   }
 });
 
-window.ElaWamyMessages = { ensureConversation };
+acceptCallButton?.addEventListener('click', async () => {
+  acceptCallButton.disabled = true;
+  try { await callController.accept(); }
+  catch (error) { if (callPanelStatus) callPanelStatus.textContent = error?.message || 'تعذر الرد على المكالمة.'; }
+  finally { acceptCallButton.disabled = false; }
+});
+
+rejectCallButton?.addEventListener('click', () => callController.reject());
+endCallButton?.addEventListener('click', () => callController.end());
+
+window.ElaWamyMessages = { ensureConversation, openGroupChat };
 
 onAuthStateChanged(auth, async user => {
   if (!user) {
@@ -504,8 +806,13 @@ onAuthStateChanged(auth, async user => {
           : 'تعذر بدء المحادثة.';
   }
 
+  callController.start(user);
   watchConversations(user);
-  if (currentConversationId) {
+  watchGroups(user);
+  loadGroupMemberChoices(user);
+  if (initialGroupId) {
+    await openGroupChat(initialGroupId, user);
+  } else if (currentConversationId) {
     await openConversation(currentConversationId, user);
   } else {
     setChatVisibility(false);
@@ -516,4 +823,6 @@ window.addEventListener('beforeunload', () => {
   if (messageUnsubscribe) messageUnsubscribe();
   if (activeProfileUnsubscribe) activeProfileUnsubscribe();
   conversationUnsubscribers.forEach(unsubscribe => unsubscribe());
+  if (groupUnsubscribe) groupUnsubscribe();
+  callController.destroy();
 });
