@@ -30,7 +30,7 @@ const path = require('node:path');
   assert.match(pageScript, /escapeNetworkText/, 'member supplied text must be escaped before rendering');
 
   const start = rules.indexOf('match /networkMembers/{userId}');
-  const end = rules.indexOf('match /communityPosts/{postId}', start);
+  const end = rules.indexOf('match /networkMapLocations/{userId}', start);
   assert.ok(start >= 0 && end > start, 'network member rules must exist');
   const networkRules = rules.slice(start, end);
   assert.match(networkRules, /request\.auth\.uid == userId/, 'only the profile owner may write a network profile');
