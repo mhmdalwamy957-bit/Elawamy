@@ -1,5 +1,5 @@
 import {
-  auth, db, onAuthStateChanged, collection, doc, getDoc, setDoc, updateDoc,
+  auth, db, onAuthStateChanged, collection, doc, getDoc, setDoc, updateDoc, deleteDoc,
   query, where, limit, onSnapshot, serverTimestamp
 } from './firebase.js';
 import {
@@ -27,6 +27,12 @@ const shareButton = document.getElementById('shareNetworkInvite');
 const shareMessage = document.getElementById('networkShareMessage');
 const settingsToggle = document.getElementById('toggleNetworkSettings');
 const settingsPanel = document.getElementById('networkSettingsPanel');
+const mapContainer = document.getElementById('networkWorldMap');
+const mapCount = document.getElementById('networkMapCount');
+const mapConsentInput = document.getElementById('networkMapConsent');
+const shareMapButton = document.getElementById('shareApproximateLocation');
+const hideMapButton = document.getElementById('hideMapLocation');
+const mapMessage = document.getElementById('networkMapMessage');
 
 settingsToggle?.addEventListener('click', () => {
   const isOpen = settingsToggle.getAttribute('aria-expanded') === 'true';
@@ -42,6 +48,12 @@ let profileSaved = false;
 let membersUnsubscribe = null;
 let latestMemberDocuments = [];
 let activeMemberFilter = 'all';
+let mapInstance = null;
+let mapMarkersLayer = null;
+let mapLocationsUnsubscribe = null;
+function mapLocationRef(uid = currentUser?.uid) {
+  return doc(db, 'networkMapLocations', uid);
+}
 function profileRef(uid = currentUser?.uid) {
   return doc(db, 'networkMembers', uid);
 }
@@ -173,6 +185,201 @@ function watchMembers() {
   });
 }
 
+
+function ensureWorldMap() {
+  if (!mapContainer || mapInstance) return;
+  if (!window.L) {
+    if (mapMessage) {
+      mapMessage.textContent = 'تعذر تحميل الخريطة. تأكد من اتصال الإنترنت ثم حدّث الصفحة.';
+      mapMessage.dataset.state = 'error';
+    }
+    return;
+  }
+  mapInstance = window.L.map(mapContainer, { scrollWheelZoom: false }).setView([20, 0], 2);
+  window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 8,
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(mapInstance);
+  mapMarkersLayer = window.L.layerGroup().addTo(mapInstance);
+  window.setTimeout(() => mapInstance?.invalidateSize(), 150);
+}
+
+function renderMapLocations(snapshot) {
+  if (!mapMarkersLayer || !window.L) return;
+  mapMarkersLayer.clearLayers();
+  const bounds = [];
+  let count = 0;
+
+  snapshot.docs.forEach(locationDocument => {
+    const data = locationDocument.data() || {};
+    if (data.mapVisible !== true || !Number.isInteger(data.lat10) || !Number.isInteger(data.lng10)) return;
+    if (data.lat10 < -900 || data.lat10 > 900 || data.lng10 < -1800 || data.lng10 > 1800) return;
+
+    const point = [data.lat10 / 10, data.lng10 / 10];
+    const marker = window.L.circleMarker(point, {
+      radius: 8,
+      weight: 2,
+      color: '#087d70',
+      fillColor: '#15947f',
+      fillOpacity: 0.72
+    });
+    const popup = document.createElement('div');
+    popup.className = 'network-map-popup';
+    const title = document.createElement('strong');
+    title.textContent = locationDocument.id === currentUser?.uid
+      ? 'أنت — منطقتك التقريبية'
+      : 'عضو يشارك منطقة تقريبية';
+    popup.appendChild(title);
+
+    if (locationDocument.id !== currentUser?.uid) {
+      const link = document.createElement('a');
+      link.href = '/messages?seller=' + encodeURIComponent(locationDocument.id);
+      link.textContent = 'ابدأ محادثة';
+      popup.appendChild(link);
+    }
+
+    marker.bindPopup(popup).addTo(mapMarkersLayer);
+    bounds.push(point);
+    count += 1;
+  });
+
+  if (mapCount) mapCount.textContent = count + ' موقع ظاهر';
+  if (count === 1) mapInstance.setView(bounds[0], 3);
+  else if (count > 1) mapInstance.fitBounds(bounds, { padding: [24, 24], maxZoom: 5 });
+  if (mapMessage && count === 0) {
+    mapMessage.textContent = 'لا توجد مواقع مشاركة حاليًا. لن يظهر أي عضو هنا دون موافقته.';
+    mapMessage.dataset.state = '';
+  }
+}
+
+function watchMapLocations() {
+  if (!mapContainer) return;
+  ensureWorldMap();
+  if (mapLocationsUnsubscribe) mapLocationsUnsubscribe();
+  const mapQuery = query(
+    collection(db, 'networkMapLocations'),
+    where('mapVisible', '==', true),
+    limit(100)
+  );
+  mapLocationsUnsubscribe = onSnapshot(mapQuery, renderMapLocations, error => {
+    console.error('NETWORK MAP READ ERROR:', error);
+    if (mapMessage) {
+      mapMessage.textContent = 'تعذر تحميل المواقع المشاركة. حدّث الصفحة وحاول مرة أخرى.';
+      mapMessage.dataset.state = 'error';
+    }
+  });
+}
+
+async function loadOwnMapSettings(user) {
+  if (!mapConsentInput) return;
+  const snapshot = await getDoc(mapLocationRef(user.uid));
+  const active = snapshot.exists() && snapshot.data()?.mapVisible === true;
+  mapConsentInput.checked = active;
+  if (hideMapButton) hideMapButton.hidden = !active;
+  if (mapMessage) {
+    mapMessage.textContent = active
+      ? 'موقعك التقريبي ظاهر للأعضاء. يمكنك إخفاؤه وحذفه في أي وقت.'
+      : 'الموقع غير مشارك.';
+    mapMessage.dataset.state = active ? 'success' : '';
+  }
+}
+
+shareMapButton?.addEventListener('click', () => {
+  if (!currentUser) return;
+  if (!mapConsentInput?.checked) {
+    if (mapMessage) {
+      mapMessage.textContent = 'فعّل الموافقة أولًا قبل طلب موقعك.';
+      mapMessage.dataset.state = 'error';
+    }
+    return;
+  }
+  if (!profileSaved || !discoverableInput?.checked) {
+    if (mapMessage) {
+      mapMessage.textContent = 'فعّل ظهور ملفك في الشبكة أولًا، ثم يمكنك مشاركة المنطقة التقريبية بشكل منفصل.';
+      mapMessage.dataset.state = 'error';
+    }
+    return;
+  }
+  if (!navigator.geolocation?.getCurrentPosition) {
+    if (mapMessage) {
+      mapMessage.textContent = 'المتصفح لا يتيح تحديد الموقع. يمكنك استخدام الشبكة دون مشاركة موقعك.';
+      mapMessage.dataset.state = 'error';
+    }
+    return;
+  }
+
+  shareMapButton.disabled = true;
+  if (mapMessage) {
+    mapMessage.textContent = 'بعد موافقتك، يطلب المتصفح موقع الجهاز الآن لتقريبه قبل الحفظ.';
+    mapMessage.dataset.state = '';
+  }
+
+  navigator.geolocation.getCurrentPosition(async position => {
+    try {
+      const lat10 = Math.round(Number(position.coords.latitude) * 10);
+      const lng10 = Math.round(Number(position.coords.longitude) * 10);
+      if (!Number.isInteger(lat10) || !Number.isInteger(lng10)
+        || lat10 < -900 || lat10 > 900 || lng10 < -1800 || lng10 > 1800) {
+        throw new Error('LOCATION_COORDINATES_INVALID');
+      }
+      await setDoc(mapLocationRef(), {
+        lat10,
+        lng10,
+        mapVisible: true,
+        updatedAt: serverTimestamp()
+      });
+      if (hideMapButton) hideMapButton.hidden = false;
+      if (mapMessage) {
+        mapMessage.textContent = 'تم نشر منطقتك التقريبية فقط. الإحداثيات الدقيقة لم تُحفظ.';
+        mapMessage.dataset.state = 'success';
+      }
+    } catch (error) {
+      console.error('NETWORK MAP SAVE ERROR:', error);
+      if (mapMessage) {
+        mapMessage.textContent = 'تعذر حفظ المشاركة. حاول مرة أخرى.';
+        mapMessage.dataset.state = 'error';
+      }
+    } finally {
+      shareMapButton.disabled = false;
+    }
+  }, error => {
+    console.warn('NETWORK MAP LOCATION PERMISSION:', error?.code);
+    if (mapMessage) {
+      mapMessage.textContent = error?.code === 1
+        ? 'لم تسمح بمشاركة الموقع. تظل الخريطة مخفية عنك وعن الآخرين.'
+        : 'تعذر تحديد موقعك. حاول مرة أخرى أو استمر دون مشاركة موقعك.';
+      mapMessage.dataset.state = 'error';
+    }
+    shareMapButton.disabled = false;
+  }, {
+    enableHighAccuracy: false,
+    maximumAge: 300000,
+    timeout: 15000
+  });
+});
+
+hideMapButton?.addEventListener('click', async () => {
+  if (!currentUser) return;
+  hideMapButton.disabled = true;
+  try {
+    await deleteDoc(mapLocationRef());
+    if (mapConsentInput) mapConsentInput.checked = false;
+    hideMapButton.hidden = true;
+    if (mapMessage) {
+      mapMessage.textContent = 'تم إيقاف مشاركة موقعك وحذف بياناته من الخريطة.';
+      mapMessage.dataset.state = 'success';
+    }
+  } catch (error) {
+    console.error('NETWORK MAP DELETE ERROR:', error);
+    if (mapMessage) {
+      mapMessage.textContent = 'تعذر حذف الموقع. حاول مرة أخرى.';
+      mapMessage.dataset.state = 'error';
+    }
+  } finally {
+    hideMapButton.disabled = false;
+  }
+});
+
 // Refresh local presence labels as the server timestamps age.
 setInterval(() => {
   if (currentUser && latestMemberDocuments.length) renderMembers(latestMemberDocuments);
@@ -182,6 +389,7 @@ hideButton.addEventListener('click', async () => {
   if (!currentUser || !profileSaved) return;
   hideButton.disabled = true;
   try {
+    await deleteDoc(mapLocationRef());
     await updateDoc(profileRef(), {
       discoverable: false,
       lastSeen: serverTimestamp(),
@@ -217,6 +425,7 @@ profileForm.addEventListener('submit', async event => {
   saveButton.disabled = true;
   profileMessage.textContent = 'جاري حفظ إعداداتك...';
   try {
+    if (!discoverableInput.checked) await deleteDoc(mapLocationRef());
     const ref = profileRef();
     const existing = await getDoc(ref);
     const profile = {
@@ -258,6 +467,7 @@ async function loadOwnProfile(user) {
     discoverableInput.checked = false;
     hideButton.hidden = true;
     statusLabel.textContent = 'أنت لم تنضم إلى الشبكة بعد';
+    await loadOwnMapSettings(user);
     return;
   }
 
@@ -270,6 +480,7 @@ async function loadOwnProfile(user) {
   statusLabel.textContent = discoverableInput.checked
     ? 'ملفك ظاهر للأعضاء المسجلين'
     : 'ملفك محفوظ بشكل خاص';
+  await loadOwnMapSettings(user);
 }
 
 onAuthStateChanged(auth, async user => {
@@ -277,6 +488,7 @@ onAuthStateChanged(auth, async user => {
     currentUser = null;
     profileSaved = false;
     if (membersUnsubscribe) membersUnsubscribe();
+    if (mapLocationsUnsubscribe) mapLocationsUnsubscribe();
     location.replace('/login?redirect=' + encodeURIComponent('/network'));
     return;
   }
@@ -284,6 +496,7 @@ onAuthStateChanged(auth, async user => {
   currentUser = user;
   statusLabel.textContent = 'تم تسجيل الدخول إلى شبكة العوامي';
   watchMembers();
+  watchMapLocations();
 
   try {
     await loadOwnProfile(user);
