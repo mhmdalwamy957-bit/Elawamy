@@ -137,9 +137,12 @@ jobs:
             NETWORK_JS_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://elawamy-8d7e9.web.app/js/network.js || true)"
             NETWORK_CORE_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://elawamy-8d7e9.web.app/js/network-core.js || true)"
             NETWORK_CSS_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://elawamy-8d7e9.web.app/css/network.css || true)"
+            MESSAGES_CODE="$(curl -sSL -o /dev/null -w '%{http_code}' --max-time 15 https://elawamy-8d7e9.web.app/messages || true)"
+            MESSAGES_JS_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://elawamy-8d7e9.web.app/js/messages.js || true)"
+            MESSAGES_CSS_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://elawamy-8d7e9.web.app/css/messages.css || true)"
             API_CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 https://elawamy-file-server.vercel.app/health || true)"
-            if [ "$HOME_CODE" = 200 ] && [ "$CREATOR_CODE" = 200 ] && [ "$ADMIN_CODE" = 200 ] && [ "$ADMIN_JS_CODE" = 200 ] && [ "$NETWORK_CODE" = 200 ] && [ "$NETWORK_JS_CODE" = 200 ] && [ "$NETWORK_CORE_CODE" = 200 ] && [ "$NETWORK_CSS_CODE" = 200 ] && [ "$API_CODE" = 200 ]; then echo 'All production checks passed, including the global network.'; exit 0; fi
-            echo "Attempt $attempt/10: home=$HOME_CODE creator=$CREATOR_CODE admin=$ADMIN_CODE admin_js=$ADMIN_JS_CODE network=$NETWORK_CODE network_js=$NETWORK_JS_CODE network_core=$NETWORK_CORE_CODE network_css=$NETWORK_CSS_CODE api=$API_CODE"
+            if [ "$HOME_CODE" = 200 ] && [ "$CREATOR_CODE" = 200 ] && [ "$ADMIN_CODE" = 200 ] && [ "$ADMIN_JS_CODE" = 200 ] && [ "$NETWORK_CODE" = 200 ] && [ "$NETWORK_JS_CODE" = 200 ] && [ "$NETWORK_CORE_CODE" = 200 ] && [ "$NETWORK_CSS_CODE" = 200 ] && [ "$MESSAGES_CODE" = 200 ] && [ "$MESSAGES_JS_CODE" = 200 ] && [ "$MESSAGES_CSS_CODE" = 200 ] && [ "$API_CODE" = 200 ]; then echo 'All production checks passed, including the global network and WhatsApp-style chat.'; exit 0; fi
+            echo "Attempt $attempt/10: home=$HOME_CODE creator=$CREATOR_CODE admin=$ADMIN_CODE admin_js=$ADMIN_JS_CODE network=$NETWORK_CODE network_js=$NETWORK_JS_CODE network_core=$NETWORK_CORE_CODE network_css=$NETWORK_CSS_CODE messages=$MESSAGES_CODE messages_js=$MESSAGES_JS_CODE messages_css=$MESSAGES_CSS_CODE api=$API_CODE"
             sleep 15
           done
           exit 1
