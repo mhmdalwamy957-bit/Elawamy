@@ -202,8 +202,21 @@ async function renderConversations(user) {
   const map = new Map();
   [...buyerConversations, ...sellerConversations].forEach(item => map.set(item.id, item));
   const allItems = [...map.values()].sort((a, b) => timestampMs(b.updatedAt) - timestampMs(a.updatedAt));
+
+  if (!allItems.length) {
+    renderConversationEmpty('لسه مفيش محادثات. افتح شبكة الأعضاء وابدأ أول محادثة.', true);
+    return;
+  }
+
+  const hydrated = await Promise.all(allItems.map(async item => {
+    const profile = await getMemberProfile(otherMemberId(item, user));
+    const fallback = item.buyerId === user.uid ? 'البائع' : 'المشتري';
+    return { ...item, profile, displayName: memberName(profile, fallback) };
+  }));
+  if (version !== renderVersion) return;
+
   const needle = normalizeNetworkSearch(searchInput?.value || '');
-  const filtered = allItems.filter(item => {
+  const filtered = hydrated.filter(item => {
     const mineAsBuyer = item.buyerId === user.uid;
     const roleMatches = activeFilter === 'all'
       || (activeFilter === 'buyer' && mineAsBuyer)
@@ -211,28 +224,17 @@ async function renderConversations(user) {
     if (!roleMatches) return false;
     if (!needle) return true;
     const searchText = normalizeNetworkSearch([
-      item.memberName, item.serviceName, item.lastMessage
+      item.displayName, item.serviceName, item.lastMessage
     ].filter(Boolean).join(' '));
     return searchText.includes(needle);
   });
 
-  if (!allItems.length) {
-    renderConversationEmpty('لسه مفيش محادثات. افتح شبكة الأعضاء وابدأ أول محادثة.', true);
-    return;
-  }
   if (!filtered.length) {
     renderConversationEmpty('مفيش محادثات مطابقة للبحث أو التصفية.');
     return;
   }
 
-  const hydrated = await Promise.all(filtered.map(async item => {
-    const profile = await getMemberProfile(otherMemberId(item, user));
-    const fallback = item.buyerId === user.uid ? 'البائع' : 'المشتري';
-    return { ...item, profile, displayName: memberName(profile, fallback) };
-  }));
-  if (version !== renderVersion) return;
-
-  listEl.innerHTML = hydrated.map(item => {
+  listEl.innerHTML = filtered.map(item => {
     const presence = presenceFor(item.profile);
     const preview = String(item.lastMessage || item.serviceName || 'ابدأ المحادثة').slice(0, 86);
     const sentByMe = item.lastSenderId === user.uid;
