@@ -30,6 +30,7 @@ export function createMessageCallController({ onState = () => {}, onLocalStream 
   let callTimeout = null;
   let deletingCall = false;
   let activeState = 'idle';
+  let pendingIncomingCall = null;
 
   function publish(nextState, details = {}) {
     activeState = nextState;
@@ -90,6 +91,7 @@ export function createMessageCallController({ onState = () => {}, onLocalStream 
     kind = '';
     callDocumentReady = false;
     remoteDescriptionReady = false;
+    pendingIncomingCall = null;
     pendingLocalCandidates = [];
     pendingRemoteCandidates = [];
     seenRemoteCandidates = new Set();
@@ -248,11 +250,21 @@ export function createMessageCallController({ onState = () => {}, onLocalStream 
         })
         .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))[0];
       if (pending) {
-        publish('incoming', {
-          callId: pending.id,
-          peerUid: pending.callerId,
-          peerName: String(pending.callerName || 'عضو في العوامي').slice(0, 60),
+        pendingIncomingCall = {
+          id: pending.id,
+          ref: pending.ref,
+          callerId: pending.callerId,
+          callerName: String(pending.callerName || 'عضو في العوامي').slice(0, 60),
           kind: pending.kind === 'video' ? 'video' : 'audio',
+          offer: pending.offer
+        };
+        callId = pending.id;
+        callRef = pending.ref;
+        peerUid = pending.callerId;
+        peerName = pendingIncomingCall.callerName;
+        kind = pendingIncomingCall.kind;
+        role = 'callee';
+        publish('incoming', {
           incomingOffer: pending.offer,
           incomingRef: pending.ref
         });
@@ -290,14 +302,13 @@ export function createMessageCallController({ onState = () => {}, onLocalStream 
       callRef = ref;
       callId = ref.id;
       callDocumentReady = false;
-      watchRemoteCandidates();
       const connection = createPeer();
       const offer = await connection.createOffer();
       await connection.setLocalDescription(offer);
       await setDoc(ref, {
         callerId: user.uid,
         calleeId: peerUid,
-        callerName: String(user.displayName || user.email?.split('@')[0] || 'عضو في العوامي').slice(0, 60),
+        callerName: String(user.displayName || 'عضو في العوامي').slice(0, 60),
         kind,
         status: 'ringing',
         offer: { type: connection.localDescription.type, sdp: connection.localDescription.sdp },
@@ -305,6 +316,7 @@ export function createMessageCallController({ onState = () => {}, onLocalStream 
         updatedAt: serverTimestamp()
       });
       callDocumentReady = true;
+      watchRemoteCandidates();
       await flushLocalCandidates();
       listenToCallDocument();
       publish('calling');
@@ -324,29 +336,26 @@ export function createMessageCallController({ onState = () => {}, onLocalStream 
   }
 
   async function acceptIncoming() {
-    if (!user || activeState !== 'incoming') throw new Error('لا توجد مكالمة واردة.');
-    const incoming = { callId, callRef, peerUid, peerName, kind, offer: activeState.incomingOffer };
-    const current = activeState;
-    void current;
-    const state = current;
-    const offer = state?.incomingOffer || state?.offer;
-    const ref = state?.incomingRef || callRef;
-    if (!offer || !ref) throw new Error('بيانات المكالمة الواردة غير مكتملة.');
+    const incoming = pendingIncomingCall;
+    if (!user || activeState !== 'incoming' || !incoming?.offer || !incoming?.ref) {
+      throw new Error('لا توجد مكالمة واردة.');
+    }
 
     role = 'callee';
-    callRef = ref;
-    callId = ref.id;
-    peerUid = incoming.peerUid || peerUid;
-    peerName = incoming.peerName || peerName;
-    kind = incoming.kind || kind;
+    callRef = incoming.ref;
+    callId = incoming.id;
+    peerUid = incoming.callerId;
+    peerName = incoming.callerName;
+    kind = incoming.kind;
+    pendingIncomingCall = null;
     publish('requesting-media');
 
     try {
       await requestMedia(kind);
-      watchRemoteCandidates();
       const connection = createPeer();
-      await connection.setRemoteDescription(new RTCSessionDescription(offer));
+      await connection.setRemoteDescription(new RTCSessionDescription(incoming.offer));
       await flushRemoteCandidates();
+      watchRemoteCandidates();
       const answer = await connection.createAnswer();
       await connection.setLocalDescription(answer);
       await updateDoc(callRef, {
@@ -372,6 +381,7 @@ export function createMessageCallController({ onState = () => {}, onLocalStream 
     if (activeState !== 'incoming' || !callRef) return;
     const oldId = callId;
     const oldRef = callRef;
+    pendingIncomingCall = null;
     await updateDoc(callRef, { status: 'rejected', updatedAt: serverTimestamp() }).catch(() => undefined);
     publish('rejected');
     window.setTimeout(() => {
