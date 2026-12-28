@@ -30,6 +30,11 @@
         <h1>شبكة العوامي العالمية</h1>
         <p>اتواصل مع أعضاء العوامي من أي مكان في العالم عبر اتصال الإنترنت العادي، من غير راوتر أو شبكة واي فاي خاصة.</p>
         <div class="network-live-status" id="networkStatus" role="status" aria-live="polite">جارٍ التحقق من حسابك...</div>
+        <div class="network-hero-actions">
+          <button class="btn network-share-button" id="shareNetworkInvite" type="button">دعوة أصحابك للشبكة</button>
+          <a class="network-explore-link" href="#networkMembers">استكشف الأعضاء</a>
+        </div>
+        <p class="network-share-feedback" id="networkShareMessage" role="status" aria-live="polite"></p>
       </div>
     </section>
 
@@ -76,6 +81,15 @@
           <strong id="networkOnlineCount">0</strong>
           <span>متصل الآن</span>
         </div>
+      </div>
+      <div class="network-directory-tools">
+        <label class="network-search-label" for="networkMemberSearch">ابحث عن عضو بالاسم أو النبذة</label>
+        <input id="networkMemberSearch" class="network-search" type="search" maxlength="80" autocomplete="off" placeholder="مثال: تصميم، برمجة، أحمد">
+        <div class="network-filter-group" role="group" aria-label="تصفية أعضاء الشبكة">
+          <button class="network-filter-button active" type="button" data-network-filter="all" aria-pressed="true">كل الأعضاء</button>
+          <button class="network-filter-button" type="button" data-network-filter="online" aria-pressed="false">المتصلون الآن</button>
+        </div>
+        <p id="networkResultCount" class="network-result-count" aria-live="polite"></p>
       </div>
       <div id="networkMembers" class="network-members" aria-live="polite">
         <p class="empty">جاري تحميل أعضاء الشبكة...</p>
