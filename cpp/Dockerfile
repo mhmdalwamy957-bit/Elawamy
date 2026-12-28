@@ -12,7 +12,7 @@ RUN cmake -S cpp -B build -DCMAKE_BUILD_TYPE=Release \
 
 FROM debian:trixie-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates libboost-system1.83.0 libboost-json1.83.0 libssl3 \
+    ca-certificates libboost-system1.83.0 libboost-json1.83.0 libssl3t64 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home /nonexistent --shell /usr/sbin/nologin elawamy
 
