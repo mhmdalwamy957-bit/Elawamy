@@ -49,18 +49,17 @@ service cloud.firestore {
 
     function validCallConversation(data) {
       let conversationPath = /databases/$(database)/documents/conversations/$(data.conversationId);
-      let conversation = get(conversationPath).data;
       return data.conversationId is string
         && exists(conversationPath)
-        && isConversationMember(conversation)
+        && isConversationMember(get(conversationPath).data)
         && (
-          (conversation.get('buyerId', '') == data.callerId
-            && conversation.get('sellerId', '') == data.calleeId)
-          || (conversation.get('sellerId', '') == data.callerId
-            && conversation.get('buyerId', '') == data.calleeId)
-          || (conversation.get('memberIds', []) is list
-            && conversation.memberIds.hasAny([data.callerId])
-            && conversation.memberIds.hasAny([data.calleeId]))
+          (get(conversationPath).data.get('buyerId', '') == data.callerId
+            && get(conversationPath).data.get('sellerId', '') == data.calleeId)
+          || (get(conversationPath).data.get('sellerId', '') == data.callerId
+            && get(conversationPath).data.get('buyerId', '') == data.calleeId)
+          || (get(conversationPath).data.get('memberIds', []) is list
+            && get(conversationPath).data.memberIds.hasAny([data.callerId])
+            && get(conversationPath).data.memberIds.hasAny([data.calleeId]))
         );
     }
 
