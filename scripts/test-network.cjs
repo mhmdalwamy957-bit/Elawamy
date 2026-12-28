@@ -59,7 +59,7 @@ const path = require('node:path');
   assert.match(deploy, /NETWORK_CODE=.*\/network/, 'production verification must request the network page');
   assert.match(deploy, /NETWORK_CORE_CODE=.*network-core\.js/, 'production verification must request the network core module');
 
-  process.stdout.write('Network directory tests passed: opt-in reads, bounded presence, Arabic search, online filter, sharing, escaping, and production route checks.\\n');
+  process.stdout.write('Network directory tests passed: opt-in reads, bounded presence, Arabic search, online filter, sharing, escaping, and production route checks.\n');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
