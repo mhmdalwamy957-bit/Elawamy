@@ -76,6 +76,10 @@ jobs:
       - name: Check server syntax
         run: |
           node --check server/server.js
+          node --check server/global-network.js
+          node --check public/js/network-calls.js
+          node --check public/js/network.js
+          node --check public/js/messages.js
           node --check server/points-wallet.js
           node --check public/js/points-wallet.js
           node --check public/js/admin-points-wallet.js
