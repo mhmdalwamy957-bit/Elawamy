@@ -17,44 +17,57 @@ export function buildElaWamyProactiveProposalTaskId({ dayKey, slot }) {
   return `scheduled_${dateKey}_slot-${slotNumber}`;
 }
 
+function safeElaWamyProviderDiagnostic(value) {
+  return String(value || '')
+    .replace(/Bearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/(?:AIza[0-9A-Za-z_-]{20,}|sk-(?:or-v1-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, '[REDACTED]')
+    .replace(/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, '[REDACTED PRIVATE KEY]')
+    .replace(/[\u0000-\u001F\u007F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
+}
+
 export function classifyElaWamyProactiveProposalError(error) {
   const message = String(error?.message || error || '');
   const name = String(error?.name || '');
   const code = String(error?.code || '');
 
   if (/OPENROUTER_FREE_DAILY_QUOTA_EXHAUSTED/.test(message)) {
-    return { errorCode: 'OPENROUTER_FREE_QUOTA_EXHAUSTED', retryable: false, providerStatus: null };
+    return { errorCode: 'OPENROUTER_FREE_QUOTA_EXHAUSTED', retryable: false, providerStatus: null, providerMessage: '' };
   }
   if (/DUAL_AI_PROVIDERS_NOT_CONFIGURED|AI_NOT_CONFIGURED|OPENROUTER_NOT_CONFIGURED/.test(message)) {
-    return { errorCode: 'AI_PROVIDER_CONFIGURATION_MISSING', retryable: false, providerStatus: null };
+    return { errorCode: 'AI_PROVIDER_CONFIGURATION_MISSING', retryable: false, providerStatus: null, providerMessage: '' };
   }
   if (/INVALID_FREE_OPENROUTER_MODEL|INVALID_GEMINI_MODEL|INVALID_OPENROUTER_MODEL/.test(message)) {
-    return { errorCode: 'AI_PROVIDER_CONFIGURATION_INVALID', retryable: false, providerStatus: null };
+    return { errorCode: 'AI_PROVIDER_CONFIGURATION_INVALID', retryable: false, providerStatus: null, providerMessage: '' };
   }
   if (/OPENROUTER_ZDR_ENDPOINTS_UNAVAILABLE|No endpoints found matching your data policy/i.test(message)) {
-    return { errorCode: 'OPENROUTER_ZDR_ENDPOINTS_UNAVAILABLE', retryable: false, providerStatus: 404 };
+    return { errorCode: 'OPENROUTER_ZDR_ENDPOINTS_UNAVAILABLE', retryable: false, providerStatus: 404, providerMessage: safeElaWamyProviderDiagnostic(message) };
   }
 
   const statusMatch = message.match(/(?:Gemini provider returned|OpenRouter reviewer returned)\s+(\d{3})/i);
   const providerStatus = Number(error?.status || statusMatch?.[1] || 0) || null;
   const retryableStatuses = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
   if (providerStatus) {
+    const detail = message.replace(/^(?:Gemini provider returned|OpenRouter reviewer returned)\s+\d{3}\s*:?[ ]*/i, '');
     return {
       errorCode: retryableStatuses.has(providerStatus)
-        ? `AI_PROVIDER_TRANSIENT_HTTP_${providerStatus}`
-        : `AI_PROVIDER_HTTP_${providerStatus}`,
+        ? 'AI_PROVIDER_TRANSIENT_HTTP_' + providerStatus
+        : 'AI_PROVIDER_HTTP_' + providerStatus,
       retryable: retryableStatuses.has(providerStatus),
-      providerStatus
+      providerStatus,
+      providerMessage: safeElaWamyProviderDiagnostic(detail)
     };
   }
 
   if (['AbortError', 'TimeoutError'].includes(name) ||
       /timed? ?out|timeout|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|fetch failed|socket hang up/i.test(message) ||
       ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN'].includes(code)) {
-    return { errorCode: 'AI_PROVIDER_NETWORK_OR_TIMEOUT', retryable: true, providerStatus: null };
+    return { errorCode: 'AI_PROVIDER_NETWORK_OR_TIMEOUT', retryable: true, providerStatus: null, providerMessage: safeElaWamyProviderDiagnostic(message) };
   }
 
-  return { errorCode: 'AI_TEAM_PROPOSAL_INTERNAL_ERROR', retryable: false, providerStatus: null };
+  return { errorCode: 'AI_TEAM_PROPOSAL_INTERNAL_ERROR', retryable: false, providerStatus: null, providerMessage: safeElaWamyProviderDiagnostic(message) };
 }
 const BLOCKED_PATH = /(^|\/)(?:\.env(?:\..*)?|\.github|\.git|\.vercel|\.firebase|node_modules|secrets?|credentials?)(?:\/|$)|(^|\/)(?:firestore\.rules|firebase\.json|firebase-config\.generated\.json|package\.json|package-lock\.json|vercel\.json|server\/(?:server\.js|finance\.js|xpay\.js|order-service\.js|ai-team-github\.js|ai-team-publish-result\.js|ai-team-proposal\.js)|public\/js\/firebase\.js|public\/firebase-messaging-sw\.js)$/i;
 
