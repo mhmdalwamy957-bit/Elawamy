@@ -284,6 +284,28 @@ async function loadOwnMapSettings(user) {
   }
 }
 
+mapConsentInput?.addEventListener('change', async () => {
+  if (mapConsentInput.checked || !currentUser || !hideMapButton || hideMapButton.hidden) return;
+  hideMapButton.disabled = true;
+  try {
+    await deleteDoc(mapLocationRef());
+    hideMapButton.hidden = true;
+    if (mapMessage) {
+      mapMessage.textContent = 'ألغيت الموافقة وتم حذف موقعك من الخريطة.';
+      mapMessage.dataset.state = 'success';
+    }
+  } catch (error) {
+    console.error('NETWORK MAP CONSENT REVOKE ERROR:', error);
+    mapConsentInput.checked = true;
+    if (mapMessage) {
+      mapMessage.textContent = 'تعذر إيقاف المشاركة الآن. حاول مرة أخرى.';
+      mapMessage.dataset.state = 'error';
+    }
+  } finally {
+    hideMapButton.disabled = false;
+  }
+});
+
 shareMapButton?.addEventListener('click', () => {
   if (!currentUser) return;
   if (!mapConsentInput?.checked) {
