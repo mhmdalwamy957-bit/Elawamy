@@ -38,6 +38,38 @@ service cloud.firestore {
         );
     }
 
+    function isConversationMember(data) {
+      return signedIn() && (
+        data.get('buyerId', '') == request.auth.uid
+        || data.get('sellerId', '') == request.auth.uid
+        || (data.get('memberIds', []) is list
+          && data.get('memberIds', []).hasAny([request.auth.uid]))
+      );
+    }
+
+    function validNetworkGroup(data) {
+      return signedIn()
+        && data.keys().hasOnly([
+          'kind','groupName','memberIds','createdBy','isPublicRoom','createdAt','updatedAt'
+        ])
+        && data.keys().hasAll([
+          'kind','groupName','memberIds','createdBy','isPublicRoom','createdAt','updatedAt'
+        ])
+        && data.kind in ['group','room']
+        && data.groupName is string
+        && data.groupName.size() >= 2
+        && data.groupName.size() <= 60
+        && data.memberIds is list
+        && data.memberIds.size() >= 1
+        && data.memberIds.size() <= 16
+        && data.memberIds.hasAny([request.auth.uid])
+        && data.createdBy == request.auth.uid
+        && data.isPublicRoom is bool
+        && data.isPublicRoom == (data.kind == 'room')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Personal registration details stay separate from public seller profiles.
     function validPrivateUserDetails(data) {
       return data.keys().hasOnly([
@@ -898,67 +930,137 @@ service cloud.firestore {
     match /conversations/{conversationId} {
       allow read: if isAdmin()
         || (signedIn() && (
-          resource.data.buyerId == request.auth.uid
-          || resource.data.sellerId == request.auth.uid
+          isConversationMember(resource.data)
+          || resource.data.get('isPublicRoom', false) == true
         ));
 
       allow create: if signedIn()
         && featureEnabled('chat')
-        && request.resource.data.keys().hasOnly([
-          'buyerId',
-          'sellerId',
-          'createdAt',
-          'updatedAt'
-        ])
-        && request.resource.data.buyerId is string
-        && request.resource.data.sellerId is string
-        && request.resource.data.buyerId != request.resource.data.sellerId
         && (
-          request.auth.uid == request.resource.data.buyerId
-          || request.auth.uid == request.resource.data.sellerId
-        )
-        && request.resource.data.createdAt is timestamp
-        && request.resource.data.updatedAt is timestamp;
+          (
+            request.resource.data.keys().hasOnly(['buyerId','sellerId','createdAt','updatedAt'])
+            && request.resource.data.buyerId is string
+            && request.resource.data.sellerId is string
+            && request.resource.data.buyerId != request.resource.data.sellerId
+            && (request.auth.uid == request.resource.data.buyerId
+              || request.auth.uid == request.resource.data.sellerId)
+            && request.resource.data.createdAt is timestamp
+            && request.resource.data.updatedAt is timestamp
+          )
+          || validNetworkGroup(request.resource.data)
+        );
 
       allow update: if isAdmin()
         || (signedIn()
           && featureEnabled('chat')
-          && (resource.data.buyerId == request.auth.uid || resource.data.sellerId == request.auth.uid)
-          && request.resource.data.buyerId == resource.data.buyerId
-          && request.resource.data.sellerId == resource.data.sellerId
+          && isConversationMember(resource.data)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'lastMessage','lastSenderId','updatedAt','serviceId','serviceName'
           ])
-          && request.resource.data.updatedAt is timestamp);
+          && request.resource.data.updatedAt is timestamp
+          && (
+            (resource.data.keys().hasAny(['buyerId'])
+              && request.resource.data.buyerId == resource.data.buyerId
+              && request.resource.data.sellerId == resource.data.sellerId)
+            || (resource.data.keys().hasAny(['memberIds'])
+              && request.resource.data.memberIds == resource.data.memberIds)
+          ));
+
+      // A member may join or leave an open room, but cannot change anyone else's membership.
+      allow update: if signedIn()
+        && featureEnabled('chat')
+        && resource.data.get('isPublicRoom', false) == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds','updatedAt'])
+        && request.resource.data.updatedAt is timestamp
+        && request.resource.data.memberIds is list
+        && request.resource.data.memberIds.size() <= 16
+        && (
+          (!resource.data.memberIds.hasAny([request.auth.uid])
+            && request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
+            && request.resource.data.memberIds.hasAll(resource.data.memberIds)
+            && request.resource.data.memberIds.hasAny([request.auth.uid]))
+          || (resource.data.memberIds.hasAny([request.auth.uid])
+            && request.resource.data.memberIds.size() + 1 == resource.data.memberIds.size()
+            && resource.data.memberIds.hasAll(request.resource.data.memberIds)
+            && !request.resource.data.memberIds.hasAny([request.auth.uid]))
+        );
 
       allow delete: if isAdmin();
     }
 
     match /conversations/{conversationId}/messages/{messageId} {
       allow read: if isAdmin()
-        || (signedIn() && (
-          get(/databases/$(database)/documents/conversations/$(conversationId)).data.buyerId == request.auth.uid
-          || get(/databases/$(database)/documents/conversations/$(conversationId)).data.sellerId == request.auth.uid
-        ));
+        || isConversationMember(get(/databases/$(database)/documents/conversations/$(conversationId)).data);
 
       allow create: if signedIn()
         && featureEnabled('chat')
-        && request.resource.data.keys().hasOnly([
-          'senderId',
-          'text',
-          'createdAt'
-        ])
+        && request.resource.data.keys().hasOnly(['senderId','text','createdAt'])
         && request.resource.data.senderId == request.auth.uid
         && request.resource.data.text is string
         && request.resource.data.text.size() >= 1
         && request.resource.data.text.size() <= 3000
         && request.resource.data.createdAt is timestamp
-        && (
-          get(/databases/$(database)/documents/conversations/$(conversationId)).data.buyerId == request.auth.uid
-          || get(/databases/$(database)/documents/conversations/$(conversationId)).data.sellerId == request.auth.uid
-        );
+        && isConversationMember(get(/databases/$(database)/documents/conversations/$(conversationId)).data);
 
       allow update, delete: if false;
+    }
+
+    match /networkCalls/{callId} {
+      function callParticipant(data) {
+        return signedIn()
+          && (data.callerId == request.auth.uid || data.calleeId == request.auth.uid);
+      }
+
+      allow read: if isAdmin() || callParticipant(resource.data);
+
+      allow create: if signedIn()
+        && featureEnabled('chat')
+        && request.resource.data.keys().hasOnly([
+          'callerId','calleeId','conversationId','mode','status','offer','createdAt','updatedAt'
+        ])
+        && request.resource.data.callerId == request.auth.uid
+        && request.resource.data.calleeId is string
+        && request.resource.data.calleeId != request.auth.uid
+        && request.resource.data.conversationId is string
+        && request.resource.data.mode in ['audio','video']
+        && request.resource.data.status == 'ringing'
+        && request.resource.data.offer is string
+        && request.resource.data.offer.size() > 0
+        && request.resource.data.offer.size() <= 20000
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.updatedAt is timestamp;
+
+      allow update: if signedIn()
+        && callParticipant(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answer','status','updatedAt'])
+        && request.resource.data.updatedAt is timestamp
+        && (
+          (resource.data.calleeId == request.auth.uid
+            && request.resource.data.answer is string
+            && request.resource.data.answer.size() > 0
+            && request.resource.data.answer.size() <= 20000
+            && request.resource.data.status == 'accepted')
+          || (request.resource.data.status in ['ended','rejected']
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['answer']))
+        );
+
+      allow delete: if false;
+
+      match /candidates/{candidateId} {
+        allow read: if isAdmin()
+          || callParticipant(get(/databases/$(database)/documents/networkCalls/$(callId)).data);
+
+        allow create: if signedIn()
+          && callParticipant(get(/databases/$(database)/documents/networkCalls/$(callId)).data)
+          && request.resource.data.keys().hasOnly(['fromUid','candidate','createdAt'])
+          && request.resource.data.fromUid == request.auth.uid
+          && request.resource.data.candidate is string
+          && request.resource.data.candidate.size() > 0
+          && request.resource.data.candidate.size() <= 12000
+          && request.resource.data.createdAt is timestamp;
+
+        allow update, delete: if false;
+      }
     }
 
     match /customOffers/{offerId} {
@@ -1153,6 +1255,18 @@ service cloud.firestore {
         && request.resource.data.updatedAt is timestamp;
 
       allow delete: if signedIn() && request.auth.uid == userId;
+    }
+
+    // Coarse member locations are written only by the authenticated server API.
+    // Reading requires both a separate location consent and an opted-in network profile.
+    match /networkLocations/{userId} {
+      allow read: if signedIn()
+        && resource.data.userId == userId
+        && resource.data.consented == true
+        && resource.data.discoverable == true
+        && resource.data.updatedAt > request.time - duration.value(7, 'd')
+        && get(/databases/$(database)/documents/networkMembers/$(userId)).data.discoverable == true;
+      allow create, update, delete: if false;
     }
 
     match /communityPosts/{postId} {
