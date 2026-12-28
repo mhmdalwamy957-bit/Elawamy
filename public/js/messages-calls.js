@@ -268,6 +268,7 @@ export function createMessageCallController({ onState = () => {}, onLocalStream 
           incomingOffer: pending.offer,
           incomingRef: pending.ref
         });
+        listenToCallDocument();
       }
     }, error => console.warn('INCOMING CALL STREAM ERROR:', error?.code || 'unavailable'));
   }
