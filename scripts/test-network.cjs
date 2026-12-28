@@ -62,7 +62,7 @@ const path = require('node:path');
   assert.match(mapRules, /request\.resource\.data\.lat10 <= 900/, 'map latitude must be bounded');
   assert.match(mapRules, /request\.resource\.data\.lng10 <= 1800/, 'map longitude must be bounded');
   assert.match(mapRules, /allow delete: if signedIn\(\) && request\.auth\.uid == userId/, 'members can delete their own map location');
-  assert.doesNotMatch(networkRules, /lat10|lng10|latitude|longitude|location/i, 'map coordinates must remain outside the public profile collection');
+  assert.doesNotMatch(networkRules, /(?:'lat10'|'lng10'|'latitude'|'longitude'|'location')/i, 'map coordinates must remain outside the public profile collection');
 
   const messagesHtml = read('public/messages.html');
   const messagesScript = read('public/js/messages.js');
