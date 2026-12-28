@@ -52,6 +52,9 @@ jobs:
       - name: Test AI Team
         run: npm run test:ai-team
 
+      - name: Test global network directory
+        run: npm run test:network
+
       - name: Test barber system
         run: npm run test:barber
 

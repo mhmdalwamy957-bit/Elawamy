@@ -296,3 +296,130 @@
     justify-content: center;
   }
 }
+
+
+.network-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.network-share-button {
+  min-height: 44px;
+  border: 1px solid rgba(255,255,255,.72);
+  background: #fff;
+  color: #0d665b;
+  font-weight: 800;
+}
+
+.network-share-button:hover {
+  background: #e9fff8;
+}
+
+.network-share-button:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+
+.network-explore-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255,255,255,.55);
+  border-radius: 10px;
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.network-share-feedback {
+  min-height: 20px;
+  margin: 5px 0 0;
+  color: #e4fff7;
+  font-size: 13px;
+}
+
+.network-directory-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px 14px;
+  margin: 0 0 16px;
+}
+
+.network-search-label {
+  grid-column: 1 / -1;
+  font-weight: 700;
+}
+
+.network-search {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: #fff;
+  color: var(--text);
+  font: inherit;
+}
+
+.network-search:focus {
+  outline: 2px solid rgba(21,148,127,.2);
+  border-color: var(--primary);
+}
+
+.network-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.network-filter-button {
+  min-height: 42px;
+  padding: 8px 13px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.network-filter-button.active {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  color: var(--primary-dark);
+}
+
+.network-filter-button:focus-visible,
+.network-share-button:focus-visible,
+.network-explore-link:focus-visible {
+  outline: 3px solid rgba(21,148,127,.35);
+  outline-offset: 2px;
+}
+
+.network-result-count {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 12px;
+}
+
+@media (max-width: 620px) {
+  .network-directory-tools {
+    grid-template-columns: 1fr;
+  }
+
+  .network-filter-group {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .network-filter-button {
+    width: 100%;
+  }
+}
