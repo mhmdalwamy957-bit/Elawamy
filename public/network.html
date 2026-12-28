@@ -33,15 +33,16 @@
         <div class="network-hero-actions">
           <button class="btn network-share-button" id="shareNetworkInvite" type="button">دعوة أصحابك للشبكة</button>
           <a class="network-explore-link" href="#networkMembers">استكشف الأعضاء</a>
+          <button class="network-settings-toggle" id="toggleNetworkSettings" type="button" aria-controls="networkSettingsPanel" aria-expanded="false">⚙️ إعدادات الشبكة</button>
         </div>
         <p class="network-share-feedback" id="networkShareMessage" role="status" aria-live="polite"></p>
       </div>
     </section>
 
-    <section class="network-panel">
+    <section class="network-panel network-settings-panel" id="networkSettingsPanel" hidden>
       <div class="network-section-heading">
         <div>
-          <p class="network-kicker">ملفك في الشبكة</p>
+          <p class="network-kicker">إعدادات الشبكة</p>
           <h2>اختار طريقة ظهورك</h2>
           <p class="muted">الانضمام اختياري. لن نعرض بريدك أو رقم هاتفك أو موقعك.</p>
         </div>
