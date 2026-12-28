@@ -33,6 +33,7 @@ const remoteCallAudio = document.getElementById('remoteCallAudio');
 const acceptCallButton = document.getElementById('acceptIncomingCall');
 const rejectCallButton = document.getElementById('rejectIncomingCall');
 const endCallButton = document.getElementById('endActiveCall');
+const enableCallAudioButton = document.getElementById('enableCallAudio');
 const params = new URLSearchParams(location.search);
 
 let currentConversationId = params.get('conversation') || '';
@@ -54,6 +55,7 @@ let activeFilter = 'all';
 let renderVersion = 0;
 let isSending = false;
 const profileCache = new Map();
+let callAudioNeedsGesture = false;
 
 const callController = createMessageCallController({
   onState: updateCallPanel,
@@ -64,15 +66,38 @@ const callController = createMessageCallController({
     }
   },
   onRemoteStream(stream) {
+    if (!stream) {
+      callAudioNeedsGesture = false;
+      if (enableCallAudioButton) enableCallAudioButton.hidden = true;
+    }
     if (remoteCallVideo) {
       remoteCallVideo.srcObject = stream;
+      // Keep remote video muted so mobile autoplay policies do not block the picture.
+      // Audio is played separately through the audio element below.
+      remoteCallVideo.muted = true;
+      remoteCallVideo.playsInline = true;
       remoteCallVideo.hidden = !stream;
+      if (stream) remoteCallVideo.play?.().catch(() => undefined);
     }
     if (remoteCallAudio) {
       remoteCallAudio.srcObject = stream;
-      remoteCallAudio.play?.().catch(() => undefined);
+      remoteCallAudio.muted = false;
+      if (stream) {
+        const playback = remoteCallAudio.play?.();
+        if (playback && typeof playback.then === 'function') {
+          playback.then(() => {
+            callAudioNeedsGesture = false;
+            if (enableCallAudioButton) enableCallAudioButton.hidden = true;
+          }).catch(() => {
+            callAudioNeedsGesture = true;
+            if (enableCallAudioButton) enableCallAudioButton.hidden = false;
+            if (callPanelStatus) callPanelStatus.textContent = 'تم الاتصال. اضغط على زر تفعيل الصوت للسماح للهاتف بتشغيل صوت المكالمة.';
+          });
+        }
+      } else {
+        remoteCallAudio.pause?.();
+      }
     }
-    if (remoteCallVideo && stream) remoteCallVideo.play?.().catch(() => undefined);
   }
 });
 
@@ -83,7 +108,9 @@ function updateCallPanel(state) {
     'requesting-media': 'اطلب إذن الميكروفون أو الكاميرا من الجهاز...',
     calling: 'جاري الاتصال بـ ' + (state.peerName || 'العضو') + '...',
     connecting: 'تم الرد. جاري توصيل الصوت والصورة...',
-    connected: state.kind === 'video' ? 'المكالمة المرئية متصلة' : 'المكالمة الصوتية متصلة',
+    connected: callAudioNeedsGesture
+      ? 'تم الاتصال. اضغط على زر تفعيل الصوت لسماع الطرف الآخر.'
+      : state.kind === 'video' ? 'المكالمة المرئية متصلة' : 'المكالمة الصوتية متصلة',
     reconnecting: 'الاتصال غير مستقر. جاري المحاولة...',
     rejected: 'تم رفض المكالمة.',
     ended: 'انتهت المكالمة.',
@@ -108,6 +135,7 @@ function updateCallPanel(state) {
     endCallButton.hidden = incoming || state.status === 'ended' || state.status === 'rejected';
     endCallButton.textContent = state.status === 'failed' ? 'إغلاق' : 'إنهاء المكالمة';
   }
+  if (enableCallAudioButton) enableCallAudioButton.hidden = !callAudioNeedsGesture || state.status === 'idle';
   if (callVideoGrid) callVideoGrid.hidden = state.kind !== 'video';
   if (localCallVideo) localCallVideo.hidden = state.kind !== 'video';
   if (remoteCallVideo) remoteCallVideo.hidden = state.kind !== 'video';
@@ -787,6 +815,19 @@ acceptCallButton?.addEventListener('click', async () => {
   try { await callController.accept(); }
   catch (error) { if (callPanelStatus) callPanelStatus.textContent = error?.message || 'تعذر الرد على المكالمة.'; }
   finally { acceptCallButton.disabled = false; }
+});
+
+enableCallAudioButton?.addEventListener('click', async () => {
+  if (!remoteCallAudio?.srcObject) return;
+  try {
+    remoteCallAudio.muted = false;
+    await remoteCallAudio.play();
+    callAudioNeedsGesture = false;
+    enableCallAudioButton.hidden = true;
+    if (callPanelStatus) callPanelStatus.textContent = 'تم تفعيل صوت المكالمة.';
+  } catch (error) {
+    if (callPanelStatus) callPanelStatus.textContent = 'الهاتف ما زال يمنع تشغيل الصوت. راجع إذن الصوت في المتصفح.';
+  }
 });
 
 rejectCallButton?.addEventListener('click', () => callController.reject());
