@@ -1260,13 +1260,8 @@ service cloud.firestore {
     // Coarse member locations are written only by the authenticated server API.
     // Reading requires both a separate location consent and an opted-in network profile.
     match /networkLocations/{userId} {
-      allow read: if signedIn()
-        && resource.data.userId == userId
-        && resource.data.consented == true
-        && resource.data.discoverable == true
-        && resource.data.updatedAt > request.time - duration.value(7, 'd')
-        && get(/databases/$(database)/documents/networkMembers/$(userId)).data.discoverable == true;
-      allow create, update, delete: if false;
+      // Reads and writes are handled by the authenticated server API only.
+      allow read, create, update, delete: if false;
     }
 
     match /communityPosts/{postId} {
