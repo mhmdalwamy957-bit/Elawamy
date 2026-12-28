@@ -8,6 +8,7 @@
   <title>شبكة العوامي | ElaWamy</title>
   <link rel="stylesheet" href="/css/style.css">
   <link rel="stylesheet" href="/css/network.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 </head>
 <body>
   <header class="site-header">
@@ -100,9 +101,34 @@
       </div>
     </section>
 
+    <section class="network-panel network-map-panel" aria-labelledby="networkMapTitle">
+      <div class="network-section-heading">
+        <div>
+          <p class="network-kicker">خريطة العالم</p>
+          <h2 id="networkMapTitle">أماكن أعضاء شبكة العوامي</h2>
+          <p class="muted">الخريطة تعرض مناطق تقريبية للأعضاء الذين وافقوا على المشاركة فقط. لا نطلب موقعك عند فتح الصفحة.</p>
+        </div>
+        <strong id="networkMapCount" class="network-map-count" aria-live="polite">0 موقع ظاهر</strong>
+      </div>
+      <div id="networkWorldMap" class="network-world-map" role="application" aria-label="خريطة عالمية للمناطق التقريبية للأعضاء"></div>
+      <div class="network-map-consent">
+        <label class="network-map-consent-label" for="networkMapConsent">
+          <input id="networkMapConsent" type="checkbox">
+          أوافق على مشاركة منطقتي التقريبية على الخريطة مع أعضاء الشبكة.
+        </label>
+        <p class="network-map-privacy">لن نخزن إحداثيات دقيقة؛ يتم تقريب الموقع قبل الحفظ إلى شبكة جغرافية واسعة. يمكنك حذف مشاركتك في أي وقت.</p>
+        <div class="network-map-actions">
+          <button id="shareApproximateLocation" class="network-action-button" type="button">مشاركة موقعي التقريبي</button>
+          <button id="hideMapLocation" class="network-action-button secondary" type="button" hidden>إيقاف المشاركة وحذف موقعي</button>
+        </div>
+        <p id="networkMapMessage" class="network-map-message" role="status" aria-live="polite">الموقع غير مشارك.</p>
+      </div>
+    </section>
+
     <p class="network-footnote">الشبكة تعمل عبر الإنترنت من خلال بيانات الهاتف أو أي اتصال متاح. لا تنشئ اتصال إنترنت مستقلًا ولا تعمل بدون إنترنت.</p>
   </main>
 
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script type="module" src="/js/network.js"></script>
   <script type="module" src="/js/site-nav.js"></script>
 </body>
