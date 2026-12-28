@@ -4,7 +4,11 @@ import {
 } from './firebase.js';
 
 const STUN_CONFIGURATION = {
-  iceServers: [{ urls: ['stun:stun.l.google.com:19302'] }]
+  iceServers: [
+    { urls: ['stun:stun.cloudflare.com:3478'] },
+    { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }
+  ],
+  iceCandidatePoolSize: 8
 };
 const CALL_TIMEOUT_MS = 60000;
 const MAX_CALL_CANDIDATES = 120;
@@ -189,7 +193,7 @@ export function createMessageCallController({ onState = () => {}, onLocalStream 
       if (peer.connectionState === 'connected') publish('connected');
       else if (peer.connectionState === 'connecting' || peer.iceConnectionState === 'checking') publish('connecting');
       else if (peer.connectionState === 'disconnected') publish('reconnecting');
-      else if (peer.connectionState === 'failed') publish('failed', { message: 'تعذر إنشاء اتصال مباشر. قد تمنع إعدادات الشبكة الاتصال؛ يلزم خادم TURN.' });
+      else if (peer.connectionState === 'failed' || peer.iceConnectionState === 'failed') publish('failed', { message: 'تعذر إنشاء اتصال مباشر. شبكات الهاتف أو بعض أجهزة الراوتر تحتاج خادم TURN حتى تعمل المكالمة.' });
     };
     try { onLocalStream(localStream); } catch (error) { console.warn('LOCAL MEDIA HANDLER ERROR:', error); }
     return peer;
