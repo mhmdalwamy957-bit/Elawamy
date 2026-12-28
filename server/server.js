@@ -6122,6 +6122,7 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       errorCode: admin.firestore.FieldValue.delete(),
       retryable: admin.firestore.FieldValue.delete(),
       providerStatus: admin.firestore.FieldValue.delete(),
+      providerMessage: admin.firestore.FieldValue.delete(),
       proposalsPerDay: schedulerSettings.proposalsPerDay, slot,
       updatedAt: admin.firestore.FieldValue.serverTimestamp()
     }, { merge: true });
