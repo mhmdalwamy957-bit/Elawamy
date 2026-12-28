@@ -1155,6 +1155,52 @@ service cloud.firestore {
       allow delete: if signedIn() && request.auth.uid == userId;
     }
 
+    // Approximate map coordinates are stored separately and only shared after an explicit opt-in.
+    // Coordinates are integer tenths of a degree; precise GPS values are never accepted.
+    match /networkMapLocations/{userId} {
+      allow read: if signedIn() && (
+        request.auth.uid == userId
+        || (
+          resource.data.mapVisible == true
+          && exists(/databases/$(database)/documents/networkMembers/$(userId))
+          && get(/databases/$(database)/documents/networkMembers/$(userId)).data.discoverable == true
+        )
+      );
+
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && exists(/databases/$(database)/documents/networkMembers/$(userId))
+        && get(/databases/$(database)/documents/networkMembers/$(userId)).data.discoverable == true
+        && request.resource.data.keys().hasOnly(['lat10', 'lng10', 'mapVisible', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['lat10', 'lng10', 'mapVisible', 'updatedAt'])
+        && request.resource.data.lat10 is int
+        && request.resource.data.lat10 >= -900
+        && request.resource.data.lat10 <= 900
+        && request.resource.data.lng10 is int
+        && request.resource.data.lng10 >= -1800
+        && request.resource.data.lng10 <= 1800
+        && request.resource.data.mapVisible == true
+        && request.resource.data.updatedAt is timestamp;
+
+      allow update: if signedIn()
+        && request.auth.uid == userId
+        && exists(/databases/$(database)/documents/networkMembers/$(userId))
+        && get(/databases/$(database)/documents/networkMembers/$(userId)).data.discoverable == true
+        && request.resource.data.keys().hasOnly(['lat10', 'lng10', 'mapVisible', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['lat10', 'lng10', 'mapVisible', 'updatedAt'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lat10', 'lng10', 'mapVisible', 'updatedAt'])
+        && request.resource.data.lat10 is int
+        && request.resource.data.lat10 >= -900
+        && request.resource.data.lat10 <= 900
+        && request.resource.data.lng10 is int
+        && request.resource.data.lng10 >= -1800
+        && request.resource.data.lng10 <= 1800
+        && request.resource.data.mapVisible == true
+        && request.resource.data.updatedAt is timestamp;
+
+      allow delete: if signedIn() && request.auth.uid == userId;
+    }
+
     match /communityPosts/{postId} {
       allow read: if true;
       allow create: if signedIn()
