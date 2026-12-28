@@ -195,7 +195,9 @@ function setChatVisibility(open) {
 }
 
 function updateFilterButtons() {
-  filterButtons.forEach(button => {
+  createGroupForm?.addEventListener('submit', createNetworkGroup);
+
+filterButtons.forEach(button => {
     const selected = button.dataset.conversationFilter === activeFilter;
     button.classList.toggle('active', selected);
     button.setAttribute('aria-pressed', selected ? 'true' : 'false');
@@ -322,7 +324,7 @@ function watchConversations(user) {
 
   const buyerQuery = query(collection(db, 'conversations'), where('buyerId', '==', user.uid), orderBy('updatedAt', 'desc'));
   const sellerQuery = query(collection(db, 'conversations'), where('sellerId', '==', user.uid), orderBy('updatedAt', 'desc'));
-  const groupQuery = query(collection(db, 'conversations'), where('memberIds', 'array-contains', user.uid), orderBy('updatedAt', 'desc'));
+  const groupQuery = query(collection(db, 'conversations'), where('memberIds', 'array-contains', user.uid));
   const publicRoomQuery = query(collection(db, 'conversations'), where('isPublicRoom', '==', true), limit(50));
 
   const stream = (source, assign, label) => conversationUnsubscribers.push(onSnapshot(source, snapshot => {
@@ -523,7 +525,7 @@ async function openConversation(id, user) {
 
 filterButtons.forEach(button => {
   button.addEventListener('click', () => {
-    activeFilter = ['buyer', 'seller'].includes(button.dataset.conversationFilter)
+    activeFilter = ['buyer', 'seller', 'groups'].includes(button.dataset.conversationFilter)
       ? button.dataset.conversationFilter
       : 'all';
     updateFilterButtons();
@@ -629,6 +631,9 @@ onAuthStateChanged(auth, async user => {
     location.href = `/login?redirect=${encodeURIComponent(location.pathname + location.search)}`;
     return;
   }
+
+  callController.initialize(user);
+  loadGroupMemberChoices(user).catch(error => console.warn('GROUP MEMBER LIST FAILED:', error));
 
   try {
     await openInitialConversation(user);
