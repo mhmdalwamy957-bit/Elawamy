@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { buildElaWamyAdminAuditEntry } from './admin-audit.js';
+import { registerGlobalNetworkRoutes } from './global-network.js';
 import { getElaWamyAiTeamHealth } from './ai-team-health.js';
 import { getElaWamyAiTeamGrowthMetrics } from './ai-team-growth.js';
 import dotenv from "dotenv";
@@ -442,6 +443,8 @@ function rateLimit({ name, maxRequests, windowMs = 60_000 }) {
     }
   };
 }
+
+registerGlobalNetworkRoutes(app, { admin, requireFirebaseUser, rateLimit });
 
 function rateLimitPointsSignupByIp({ maxRequests = 10, windowMs = 24 * 60 * 60 * 1000 } = {}) {
   return async (req, res, next) => {
