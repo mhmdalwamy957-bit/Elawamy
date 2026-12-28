@@ -44,6 +44,25 @@
         <button type="button" class="messages-filter" data-conversation-filter="seller" aria-pressed="false">عملائي</button>
       </div>
 
+      <button id="toggleCreateGroup" class="group-create-toggle" type="button" aria-expanded="false" aria-controls="createGroupForm">＋ إنشاء مجموعة</button>
+      <form id="createGroupForm" class="group-create-form" hidden>
+        <label for="groupName">اسم المجموعة</label>
+        <input id="groupName" maxlength="60" minlength="2" required placeholder="مثال: فريق التصميم">
+        <p class="group-member-label">اختار أعضاء من شبكة العوامي</p>
+        <div id="groupMemberChoices" class="group-member-choices">
+          <p class="group-empty-note">جاري تحميل الأعضاء...</p>
+        </div>
+        <p id="groupCreateStatus" class="group-create-status" role="status" aria-live="polite"></p>
+        <button class="btn group-create-submit" type="submit">إنشاء المجموعة</button>
+      </form>
+
+      <section class="group-list-section" aria-labelledby="groupListTitle">
+        <h2 id="groupListTitle">مجموعاتك</h2>
+        <div id="groupList" class="group-list" aria-live="polite">
+          <p class="group-empty-note">جاري تحميل المجموعات...</p>
+        </div>
+      </section>
+
       <div id="conversationList" class="conversation-list" aria-live="polite">
         <div class="messages-loading"><span class="messages-spinner" aria-hidden="true"></span> جاري تحميل المحادثات...</div>
       </div>
@@ -62,6 +81,28 @@
       </div>
 
       <div id="conversationHeader" class="conversation-header" hidden></div>
+
+      <section id="callPanel" class="call-panel" hidden aria-live="polite">
+        <div class="call-panel-heading">
+          <span class="call-panel-avatar" aria-hidden="true">📞</span>
+          <div>
+            <h2 id="callPanelTitle">مكالمة شبكة العوامي</h2>
+            <p id="callPanelStatus">جاري تجهيز الاتصال...</p>
+          </div>
+        </div>
+        <div id="callVideoGrid" class="call-video-grid" hidden>
+          <video id="remoteCallVideo" autoplay playsinline></video>
+          <video id="localCallVideo" autoplay playsinline muted></video>
+        </div>
+        <audio id="remoteCallAudio" autoplay></audio>
+        <div class="call-panel-actions">
+          <button id="acceptIncomingCall" class="call-action accept" type="button" hidden>رد</button>
+          <button id="rejectIncomingCall" class="call-action reject" type="button" hidden>رفض</button>
+          <button id="endActiveCall" class="call-action reject" type="button" hidden>إنهاء المكالمة</button>
+        </div>
+        <p class="call-panel-note">المكالمة مباشرة بين الجهازين. يلزم السماح بالميكروفون أو الكاميرا. بعض الشبكات تحتاج خادم TURN للاتصال.</p>
+      </section>
+
       <div id="messageList" class="messages-list" aria-live="polite" aria-relevant="additions text"></div>
 
       <form id="messageForm" class="message-composer" hidden>

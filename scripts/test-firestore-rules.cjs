@@ -60,6 +60,27 @@ const fs = require('node:fs');
         userId: 'alice', fullName: 'Alice Test', country: 'EG', phone: '01000000000',
         note: '', status: 'pending', feePoints: 30, createdAt: Timestamp.now(), updatedAt: Timestamp.now()
       });
+      const rtcTimestamp = Timestamp.now();
+      await setDoc(doc(db, 'chatGroups/group-alice-bob'), {
+        name: 'Network Team', createdBy: 'alice', memberIds: ['alice', 'bob'],
+        createdAt: rtcTimestamp, updatedAt: rtcTimestamp,
+        lastMessage: 'Welcome', lastSenderId: 'alice'
+      });
+      await setDoc(doc(db, 'chatGroups/group-alice-bob/messages/message-one'), {
+        senderId: 'alice', senderName: 'Alice Network', text: 'Welcome to the group',
+        createdAt: rtcTimestamp
+      });
+      await setDoc(doc(db, 'calls/call-alice-bob'), {
+        callerId: 'alice', calleeId: 'bob', callerName: 'Alice Network',
+        kind: 'audio', status: 'ringing',
+        offer: { type: 'offer', sdp: 'test-offer-sdp' },
+        createdAt: rtcTimestamp, updatedAt: rtcTimestamp
+      });
+      await setDoc(doc(db, 'calls/call-alice-bob/candidates/candidate-one'), {
+        fromUid: 'alice',
+        candidate: { candidate: 'candidate:1 1 UDP 2122260223 192.0.2.1 12345 typ host', sdpMid: '0', sdpMLineIndex: 0 },
+        createdAt: rtcTimestamp
+      });
     });
 
     await assertSucceeds(getDoc(doc(alice, 'privateUserDetails/alice')));
@@ -180,8 +201,68 @@ const fs = require('node:fs');
     await assertFails(getDoc(doc(bob, 'networkMembers/alice')));
     await assertSucceeds(getDoc(doc(alice, 'networkMembers/alice')));
 
+    // Group conversations are durable but visible and writable only to their fixed members.
+    await assertSucceeds(getDoc(doc(alice, 'chatGroups/group-alice-bob')));
+    await assertSucceeds(getDoc(doc(bob, 'chatGroups/group-alice-bob')));
+    await assertFails(getDoc(doc(privateMember, 'chatGroups/group-alice-bob')));
+    await assertSucceeds(getDoc(doc(bob, 'chatGroups/group-alice-bob/messages/message-one')));
+    await assertFails(getDoc(doc(privateMember, 'chatGroups/group-alice-bob/messages/message-one')));
+    await assertSucceeds(updateDoc(doc(bob, 'chatGroups/group-alice-bob'), {
+      lastMessage: 'Hello', lastSenderId: 'bob', updatedAt: Timestamp.now()
+    }));
+    await assertFails(updateDoc(doc(bob, 'chatGroups/group-alice-bob'), {
+      memberIds: ['alice', 'bob', 'private-member'], updatedAt: Timestamp.now()
+    }));
+    await assertSucceeds(setDoc(doc(bob, 'chatGroups/group-alice-bob/messages/message-two'), {
+      senderId: 'bob', senderName: 'Bob Network', text: 'Hello everyone', createdAt: Timestamp.now()
+    }));
+    await assertFails(setDoc(doc(privateMember, 'chatGroups/group-alice-bob/messages/outsider-message'), {
+      senderId: 'private-member', senderName: 'Private', text: 'Intrusion', createdAt: Timestamp.now()
+    }));
+    await assertFails(setDoc(doc(bob, 'chatGroups/forged-group'), {
+      name: 'Forged', createdBy: 'alice', memberIds: ['alice', 'bob'],
+      createdAt: Timestamp.now(), updatedAt: Timestamp.now()
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'chatGroups/new-group'), {
+      name: 'New Team', createdBy: 'alice', memberIds: ['alice', 'bob'],
+      createdAt: Timestamp.now(), updatedAt: Timestamp.now()
+    }));
+
+    // WebRTC SDP and ICE signaling are restricted to the caller and callee.
+    await assertSucceeds(getDoc(doc(alice, 'calls/call-alice-bob')));
+    await assertSucceeds(getDoc(doc(bob, 'calls/call-alice-bob')));
+    await assertFails(getDoc(doc(privateMember, 'calls/call-alice-bob')));
+    await assertFails(getDoc(doc(privateMember, 'calls/call-alice-bob/candidates/candidate-one')));
+    await assertSucceeds(getDoc(doc(bob, 'calls/call-alice-bob/candidates/candidate-one')));
+    await assertFails(updateDoc(doc(alice, 'calls/call-alice-bob'), {
+      status: 'accepted', answer: { type: 'answer', sdp: 'forged-answer' }, updatedAt: Timestamp.now()
+    }));
+    await assertSucceeds(updateDoc(doc(bob, 'calls/call-alice-bob'), {
+      status: 'accepted', answer: { type: 'answer', sdp: 'valid-test-answer' }, updatedAt: Timestamp.now()
+    }));
+    await assertSucceeds(setDoc(doc(bob, 'calls/call-alice-bob/candidates/candidate-two'), {
+      fromUid: 'bob',
+      candidate: { candidate: 'candidate:2 1 UDP 2122260223 192.0.2.2 54321 typ host', sdpMid: '0', sdpMLineIndex: 0 },
+      createdAt: Timestamp.now()
+    }));
+    await assertFails(setDoc(doc(privateMember, 'calls/call-alice-bob/candidates/forged'), {
+      fromUid: 'alice',
+      candidate: { candidate: 'fake', sdpMid: '0', sdpMLineIndex: 0 },
+      createdAt: Timestamp.now()
+    }));
+    await assertSucceeds(updateDoc(doc(alice, 'calls/call-alice-bob'), {
+      status: 'ended', updatedAt: Timestamp.now()
+    }));
+    await assertSucceeds(deleteDoc(doc(alice, 'calls/call-alice-bob/candidates/candidate-one')));
+    await assertSucceeds(deleteDoc(doc(alice, 'calls/call-alice-bob')));
+    await assertFails(setDoc(doc(bob, 'calls/fake-caller'), {
+      callerId: 'alice', calleeId: 'private-member', callerName: 'Bob',
+      kind: 'video', status: 'ringing', offer: { type: 'offer', sdp: 'forged' },
+      createdAt: Timestamp.now(), updatedAt: Timestamp.now()
+    }));
+
     await assertSucceeds(getDoc(doc(anonymous, 'services/public-approved')));
-    console.log('Firestore Emulator tests passed: private user isolation, admin-only controls, immutable monetary points wallets/ledger/topups/withdrawals, server-only verification charges, and approved public service reads.');
+    console.log('Firestore Emulator tests passed: private user isolation, points wallet protections, opt-in network map privacy, participant-only group chats, and caller/callee-only WebRTC signaling.');
   } finally {
     await env.cleanup();
   }
