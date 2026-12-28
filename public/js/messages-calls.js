@@ -331,6 +331,7 @@ export function createMessageCallController({ onState = () => {}, onLocalStream 
       const oldRef = callRef;
       resetActiveCall();
       publish('failed', { message: error?.message || 'تعذر بدء المكالمة.' });
+      if (oldRef) await updateDoc(oldRef, { status: 'ended', updatedAt: serverTimestamp() }).catch(() => undefined);
       if (oldId) deleteCallRecords(oldId, oldRef);
       throw error;
     }
