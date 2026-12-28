@@ -1,7 +1,7 @@
 FROM debian:trixie-slim AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates cmake g++ libboost-system-dev libboost-json-dev libssl-dev \
+    ca-certificates cmake make g++ libboost-system-dev libboost-json-dev libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
