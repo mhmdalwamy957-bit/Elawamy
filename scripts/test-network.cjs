@@ -23,7 +23,8 @@ const path = require('node:path');
 
   assert.match(pageScript, /where\('discoverable', '==', true\)/, 'directory must only query members who opted in');
   assert.match(pageScript, /limit\(100\)/, 'directory reads must remain bounded');
-  assert.match(pageScript, /setInterval\(updateOwnStatus, 30000\)/, 'presence heartbeat must stay bounded');
+  assert.match(siteNav, /setInterval\(pulseNetworkPresence, 30000\)/, 'opted-in member presence must refresh across site pages');
+  assert.match(siteNav, /discoverable === true/, 'global heartbeat must require explicit directory visibility consent');
   assert.match(pageScript, /navigator\.share/, 'mobile native sharing must be supported');
   assert.match(pageScript, /copyNetworkInvite/, 'clipboard fallback must be available');
   assert.match(pageScript, /escapeNetworkText/, 'member supplied text must be escaped before rendering');
