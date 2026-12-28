@@ -11,6 +11,16 @@ export function registerGlobalNetworkRoutes(app, { admin, requireFirebaseUser, r
     });
   });
 
+  app.get('/api/network/location/me', requireFirebaseUser, async (req, res) => {
+    try {
+      const snap = await db.collection('networkLocations').doc(req.user.uid).get();
+      return res.json({ shared: snap.exists && snap.data()?.consented === true });
+    } catch (error) {
+      console.error('NETWORK LOCATION STATUS ERROR:', error?.message || error);
+      return res.status(500).json({ error: 'LOCATION_STATUS_FAILED' });
+    }
+  });
+
   app.post('/api/network/location', requireFirebaseUser, locationRateLimit, async (req, res) => {
     try {
       const latitude = Number(req.body?.latitude);
