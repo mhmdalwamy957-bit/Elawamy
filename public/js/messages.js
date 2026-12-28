@@ -413,7 +413,7 @@ async function createNetworkGroup(event) {
 async function openConversation(id, user) {
   if (!id) return;
   currentConversationId = id;
-  history.replaceState(null, '', `${location.pathname}?conversation=${encodeURIComponent(id)}`);
+  history.replaceState(null, '', location.pathname + '?conversation=' + encodeURIComponent(id));
   const ref = doc(db, 'conversations', id);
   const snap = await getDoc(ref);
   if (!snap.exists()) {
@@ -426,12 +426,15 @@ async function openConversation(id, user) {
   }
 
   const convo = { id, ...snap.data() };
-  const allowed = convo.buyerId === user.uid || convo.sellerId === user.uid;
+  const isGroup = Array.isArray(convo.memberIds);
+  const allowed = isGroup
+    ? convo.memberIds.includes(user.uid)
+    : (convo.buyerId === user.uid || convo.sellerId === user.uid);
   if (!allowed) {
     headerEl.hidden = true;
     form.hidden = true;
     if (placeholder) placeholder.hidden = false;
-    statusEl.textContent = 'ليس لديك صلاحية لفتح هذه المحادثة.';
+    statusEl.textContent = 'انضم إلى الغرفة أولًا أو تحقق من صلاحية المحادثة.';
     currentConversation = null;
     return;
   }
@@ -439,38 +442,50 @@ async function openConversation(id, user) {
   currentConversation = convo;
   if (activeProfileUnsubscribe) activeProfileUnsubscribe();
   activeProfileUnsubscribe = null;
-  const otherId = otherMemberId(convo, user);
-  const profile = await getMemberProfile(otherId);
+  const otherId = isGroup ? '' : otherMemberId(convo, user);
+  const profile = isGroup ? null : await getMemberProfile(otherId);
   const fallback = convo.buyerId === user.uid ? 'البائع' : 'المشتري';
-  const name = memberName(profile, fallback);
-  const presence = presenceFor(profile);
+  const name = isGroup ? String(convo.groupName || 'مجموعة العوامي') : memberName(profile, fallback);
+  const presence = isGroup
+    ? { online: false, label: (convo.kind === 'room' ? 'غرفة عامة' : 'مجموعة خاصة') + ' • ' + convo.memberIds.length + ' أعضاء' }
+    : presenceFor(profile);
   placeholder.hidden = true;
   headerEl.hidden = false;
-  headerEl.innerHTML = `
-    <button class="message-back-button" type="button" data-back-conversations aria-label="العودة إلى المحادثات">‹</button>
-    <span class="chat-avatar">${esc(memberInitial(name))}<i class="${presence.online ? 'online' : ''}" aria-hidden="true"></i></span>
-    <span class="chat-person">
-      <strong>${esc(name)}</strong>
-      <small>${esc(presence.label)}</small>
-    </span>
-    <span class="chat-context">${esc(convo.serviceName || 'محادثة عامة')}</span>`;
+  const callActions = isGroup ? '' :
+    '<div class="conversation-call-actions">' +
+    '<button type="button" data-network-call-mode="audio" aria-label="مكالمة صوتية" title="مكالمة صوتية">📞</button>' +
+    '<button type="button" data-network-call-mode="video" aria-label="مكالمة فيديو" title="مكالمة فيديو">📹</button></div>';
+  headerEl.innerHTML =
+    '<button class="message-back-button" type="button" data-back-conversations aria-label="العودة إلى المحادثات">‹</button>' +
+    '<span class="chat-avatar">' + esc(memberInitial(name)) + '<i class="' + (presence.online ? 'online' : '') + '" aria-hidden="true"></i></span>' +
+    '<span class="chat-person"><strong>' + esc(name) + '</strong><small>' + esc(presence.label) + '</small></span>' +
+    '<span class="chat-context">' + esc(isGroup ? (convo.kind === 'room' ? 'غرفة العوامي' : 'مجموعة العوامي') : (convo.serviceName || 'محادثة عامة')) + '</span>' +
+    callActions;
   headerEl.querySelector('[data-back-conversations]')?.addEventListener('click', () => setChatVisibility(false));
-  // Keep the visible member's presence fresh while this conversation is open.
-  activeProfileUnsubscribe = onSnapshot(doc(db, 'networkMembers', otherId), snapshot => {
-    const latestProfile = snapshot.exists() ? (snapshot.data() || {}) : null;
-    profileCache.set(otherId, Promise.resolve(latestProfile));
-    const latestPresence = presenceFor(latestProfile);
-    const status = headerEl.querySelector('.chat-person small');
-    const dot = headerEl.querySelector('.chat-avatar i');
-    if (status) status.textContent = latestPresence.label;
-    if (dot) dot.classList.toggle('online', latestPresence.online);
-  }, error => {
-    // A hidden profile remains private; the chat itself still works with a generic label.
-    console.info('CHAT MEMBER PRESENCE NOT AVAILABLE:', error?.code || 'unavailable');
+  headerEl.querySelectorAll('[data-network-call-mode]').forEach(button => {
+    button.addEventListener('click', () => {
+      callController.start(otherId, button.dataset.networkCallMode, name)
+        .catch(error => { if (statusEl) statusEl.textContent = error.message || 'تعذر بدء المكالمة.'; });
+    });
   });
+
+  if (!isGroup && otherId) {
+    activeProfileUnsubscribe = onSnapshot(doc(db, 'networkMembers', otherId), snapshot => {
+      const latestProfile = snapshot.exists() ? (snapshot.data() || {}) : null;
+      profileCache.set(otherId, Promise.resolve(latestProfile));
+      const latestPresence = presenceFor(latestProfile);
+      const status = headerEl.querySelector('.chat-person small');
+      const dot = headerEl.querySelector('.chat-avatar i');
+      if (status) status.textContent = latestPresence.label;
+      if (dot) dot.classList.toggle('online', latestPresence.online);
+    }, error => {
+      console.info('CHAT MEMBER PRESENCE NOT AVAILABLE:', error?.code || 'unavailable');
+    });
+  }
+
   form.hidden = false;
   form.dataset.conversationId = id;
-  if (offerForm) offerForm.hidden = !(convo.sellerId === user.uid && convo.buyerId !== user.uid);
+  if (offerForm) offerForm.hidden = isGroup || !(convo.sellerId === user.uid && convo.buyerId !== user.uid);
   if (statusEl) statusEl.textContent = '';
   setChatVisibility(true);
 
@@ -481,21 +496,24 @@ async function openConversation(id, user) {
   if (messageUnsubscribe) messageUnsubscribe();
   messagesEl.innerHTML = '<div class="messages-loading"><span class="messages-spinner" aria-hidden="true"></span> جاري تحميل الرسائل...</div>';
   const messageQuery = query(collection(db, 'conversations', id, 'messages'), orderBy('createdAt', 'asc'));
-  messageUnsubscribe = onSnapshot(messageQuery, snapshot => {
+  messageUnsubscribe = onSnapshot(messageQuery, async snapshot => {
     const messageDocs = snapshot.docs;
     if (!messageDocs.length) {
       messagesEl.innerHTML = '<div class="chat-empty-note">أهلًا بيك 👋<br>ابدأ المحادثة برسالة بسيطة.</div>';
       return;
     }
-    messagesEl.innerHTML = messageDocs.map(item => {
+    const bubbles = await Promise.all(messageDocs.map(async item => {
       const message = item.data() || {};
       const mine = message.senderId === user.uid;
-      return `
-        <article class="message-bubble ${mine ? 'mine' : 'theirs'}">
-          <p>${esc(message.text || '')}</p>
-          <time>${esc(formatTime(message.createdAt) || 'جارٍ الإرسال')}</time>
-        </article>`;
-    }).join('');
+      const senderProfile = isGroup && !mine ? await getMemberProfile(message.senderId) : null;
+      const senderName = isGroup ? (mine ? 'أنت' : memberName(senderProfile, 'عضو')) : '';
+      return '<article class="message-bubble ' + (mine ? 'mine' : 'theirs') + '">' +
+        (isGroup ? '<strong class="message-sender-name">' + esc(senderName) + '</strong>' : '') +
+        '<p>' + esc(message.text || '') + '</p><time>' +
+        esc(formatTime(message.createdAt) || 'جارٍ الإرسال') + '</time></article>';
+    }));
+    if (currentConversationId !== id) return;
+    messagesEl.innerHTML = bubbles.join('');
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }, error => {
     console.error('MESSAGE STREAM ERROR:', error);
