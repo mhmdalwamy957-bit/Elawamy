@@ -83,7 +83,7 @@ const path = require('node:path');
   assert.match(messagesHtml, /id="acceptIncomingCall"/, 'incoming calls must be answerable');
   assert.match(messagesHtml, /id="enableCallAudio"/, 'mobile browsers must have an explicit audio playback fallback');
   assert.match(messagesScript, /remoteCallVideo\.muted = true/, 'remote video should autoplay silently while audio uses its own element');
-  assert.match(messagesScript, /enableCallAudioButton\.addEventListener/, 'users must be able to unlock remote audio after mobile autoplay restrictions');
+  assert.match(messagesScript, /enableCallAudioButton\?\.addEventListener/, 'users must be able to unlock remote audio after mobile autoplay restrictions');
   assert.match(messagesHtml, /id="endActiveCall"/, 'active calls must be terminable');
   assert.match(messagesScript, /watchGroups\(user\)/, 'the signed-in user must receive live group updates');
   assert.match(messagesScript, /collection\(db, 'chatGroups'/, 'group data must be stored in Firestore');
