@@ -71,6 +71,7 @@ struct Room {
 };
 
 std::mutex gRegistryMutex;
+std::atomic<std::size_t> gOpenSockets{0};
 std::unordered_map<std::string, std::vector<std::shared_ptr<Client>>> gClients;
 std::unordered_map<std::string, Room> gRooms;
 
@@ -780,7 +781,26 @@ int main() {
         for (;;) {
             tcp::socket socket(context);
             acceptor.accept(socket);
-            std::thread(doSession, std::move(socket)).detach();
+            const auto active = gOpenSockets.fetch_add(1);
+            if (active >= kMaxConnections + 50) {
+                gOpenSockets.fetch_sub(1);
+                beast::error_code closeError;
+                socket.close(closeError);
+                continue;
+            }
+            try {
+                std::thread([socket = std::move(socket)]() mutable {
+                    try {
+                        doSession(std::move(socket));
+                    } catch (const std::exception& error) {
+                        std::cerr << "Realtime client session failed: " << error.what() << '\\n';
+                    }
+                    gOpenSockets.fetch_sub(1);
+                }).detach();
+            } catch (...) {
+                gOpenSockets.fetch_sub(1);
+                throw;
+            }
         }
     } catch (const std::exception& error) {
         std::cerr << "Fatal server error: " << error.what() << std::endl;
