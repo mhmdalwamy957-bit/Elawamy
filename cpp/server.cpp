@@ -793,7 +793,7 @@ int main() {
                     try {
                         doSession(std::move(socket));
                     } catch (const std::exception& error) {
-                        std::cerr << "Realtime client session failed: " << error.what() << '\\n';
+                        std::cerr << "Realtime client session failed: " << error.what() << '\n';
                     }
                     gOpenSockets.fetch_sub(1);
                 }).detach();
