@@ -18,6 +18,7 @@ const fs = require('node:fs');
     const alice = env.authenticatedContext('alice').firestore();
     const bob = env.authenticatedContext('bob').firestore();
     const admin = env.authenticatedContext('admin-user', { admin: true }).firestore();
+    const charlie = env.authenticatedContext('charlie').firestore();
     const anonymous = env.unauthenticatedContext().firestore();
 
     await env.withSecurityRulesDisabled(async context => {
@@ -47,6 +48,10 @@ const fs = require('node:fs');
       await setDoc(doc(db, 'networkMembers/private-member'), {
         displayName: 'Private Member', bio: '', discoverable: false,
         lastSeen: networkTimestamp, createdAt: networkTimestamp, updatedAt: networkTimestamp
+      });
+      await setDoc(doc(db, 'networkLocations/alice'), {
+        userId: 'alice', displayName: 'Alice Network', latitude: 30.1, longitude: 31.2,
+        precision: 'coarse-0.1-degree', discoverable: true, consented: true, updatedAt: networkTimestamp
       });
       await setDoc(doc(db, 'pointWallets/alice'), { availablePoints: 100, withdrawablePoints: 20 });
       await setDoc(doc(db, 'pointTransactions/tx-alice'), { userId: 'alice', amountPoints: 5, type: 'signup_reward' });
@@ -142,8 +147,67 @@ const fs = require('node:fs');
     await assertFails(getDoc(doc(bob, 'networkMembers/alice')));
     await assertSucceeds(getDoc(doc(alice, 'networkMembers/alice')));
 
+    // Approximate map coordinates are private to the authenticated API; clients cannot read or forge them.
+    await assertFails(getDoc(doc(alice, 'networkLocations/alice')));
+    await assertFails(getDoc(doc(bob, 'networkLocations/alice')));
+    await assertFails(setDoc(doc(alice, 'networkLocations/bob'), {
+      userId: 'bob', latitude: 1, longitude: 2, consented: true, discoverable: true, updatedAt: Timestamp.now()
+    }));
+
+    // Group messages are private to the explicit member list; open rooms can be joined one user at a time.
+    const now = Timestamp.now();
+    await assertSucceeds(setDoc(doc(alice, 'conversations/private-group'), {
+      kind: 'group', groupName: 'فريق العوامي', memberIds: ['alice', 'bob'],
+      createdBy: 'alice', isPublicRoom: false, createdAt: now, updatedAt: now
+    }));
+    await assertSucceeds(getDoc(doc(bob, 'conversations/private-group')));
+    await assertFails(getDoc(doc(charlie, 'conversations/private-group')));
+    await assertSucceeds(setDoc(doc(bob, 'conversations/private-group/messages/bob-message'), {
+      senderId: 'bob', text: 'مرحبًا بالمجموعة', createdAt: Timestamp.now()
+    }));
+    await assertFails(setDoc(doc(charlie, 'conversations/private-group/messages/outsider-message'), {
+      senderId: 'charlie', text: 'رسالة غير مصرح بها', createdAt: Timestamp.now()
+    }));
+
+    await assertSucceeds(setDoc(doc(alice, 'conversations/open-room'), {
+      kind: 'room', groupName: 'غرفة عامة', memberIds: ['alice'],
+      createdBy: 'alice', isPublicRoom: true, createdAt: now, updatedAt: now
+    }));
+    await assertSucceeds(getDoc(doc(charlie, 'conversations/open-room')));
+    await assertSucceeds(updateDoc(doc(bob, 'conversations/open-room'), {
+      memberIds: ['alice', 'bob'], updatedAt: Timestamp.now()
+    }));
+    await assertSucceeds(setDoc(doc(bob, 'conversations/open-room/messages/joined-message'), {
+      senderId: 'bob', text: 'انضممت للغرفة', createdAt: Timestamp.now()
+    }));
+    await assertFails(updateDoc(doc(charlie, 'conversations/open-room'), {
+      memberIds: ['alice', 'bob', 'charlie', 'someone-else'], updatedAt: Timestamp.now()
+    }));
+
+    // Call setup is allowed only between the two participants of an existing conversation.
+    await assertSucceeds(setDoc(doc(alice, 'conversations/direct-call'), {
+      buyerId: 'alice', sellerId: 'bob', createdAt: now, updatedAt: now
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'networkCalls/call-one'), {
+      callerId: 'alice', calleeId: 'bob', conversationId: 'direct-call',
+      mode: 'video', status: 'ringing', offer: '{"type":"offer"}',
+      createdAt: now, updatedAt: now
+    }));
+    await assertSucceeds(getDoc(doc(bob, 'networkCalls/call-one')));
+    await assertFails(getDoc(doc(charlie, 'networkCalls/call-one')));
+    await assertSucceeds(updateDoc(doc(bob, 'networkCalls/call-one'), {
+      answer: '{"type":"answer"}', status: 'accepted', updatedAt: Timestamp.now()
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'networkCalls/call-one/candidates/alice-candidate'), {
+      fromUid: 'alice', candidate: '{"candidate":"test"}', createdAt: Timestamp.now()
+    }));
+    await assertSucceeds(getDoc(doc(bob, 'networkCalls/call-one/candidates/alice-candidate')));
+    await assertFails(setDoc(doc(charlie, 'networkCalls/call-one/candidates/forged'), {
+      fromUid: 'charlie', candidate: '{"candidate":"forged"}', createdAt: Timestamp.now()
+    }));
+
     await assertSucceeds(getDoc(doc(anonymous, 'services/public-approved')));
-    console.log('Firestore Emulator tests passed: private user isolation, admin-only controls, immutable monetary points wallets/ledger/topups/withdrawals, server-only verification charges, and approved public service reads.');
+    console.log('Firestore Emulator tests passed: private user isolation, opt-in member profiles, server-only coarse locations, private groups, joinable rooms, conversation-scoped WebRTC signaling, and existing admin/points/service rules.');
   } finally {
     await env.cleanup();
   }
