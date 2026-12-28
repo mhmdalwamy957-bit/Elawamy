@@ -91,6 +91,9 @@ const path = require('node:path');
   assert.match(deploy, /npm run test:network/, 'production deploy must run network tests');
   assert.match(deploy, /NETWORK_CODE=.*\/network/, 'production verification must request the network page');
   assert.match(deploy, /NETWORK_CORE_CODE=.*network-core\.js/, 'production verification must request the network core module');
+  assert.match(deploy, /MESSAGES_CODE=.*\\/messages/, 'production verification must request the chat page');
+  assert.match(deploy, /MESSAGES_JS_CODE=.*messages\\.js/, 'production verification must request the live chat script');
+  assert.match(deploy, /MESSAGES_CSS_CODE=.*messages\\.css/, 'production verification must request the responsive chat stylesheet');
 
   process.stdout.write('Network and WhatsApp-style chat tests passed: opt-in profiles, bounded presence, Arabic search, live conversations, live messages, mobile layout, escaping, and Firestore chat permissions.\n');
 })().catch(error => {
