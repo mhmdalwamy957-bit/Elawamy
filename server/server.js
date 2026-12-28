@@ -5890,6 +5890,7 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
         errorCode: admin.firestore.FieldValue.delete(),
         retryable: admin.firestore.FieldValue.delete(),
         providerStatus: admin.firestore.FieldValue.delete(),
+        providerMessage: admin.firestore.FieldValue.delete(),
         recoveredExistingTask: true,
         proposalsPerDay: schedulerSettings.proposalsPerDay,
         slot,
@@ -6137,7 +6138,8 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     console.error('ELAWAMY AI TEAM PROACTIVE PROPOSAL ERROR:', JSON.stringify({
       errorCode: diagnostic.errorCode,
       retryable: diagnostic.retryable,
-      providerStatus: diagnostic.providerStatus
+      providerStatus: diagnostic.providerStatus,
+      providerMessage: diagnostic.providerMessage
     }));
     try {
       if (runRef) await runRef.set({
@@ -6145,12 +6147,14 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
         errorCode: diagnostic.errorCode,
         retryable: diagnostic.retryable,
         providerStatus: diagnostic.providerStatus,
+        providerMessage: diagnostic.providerMessage,
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
       }, { merge: true });
     } catch {}
     return res.status(502).json({
       error: 'AI_TEAM_PROPOSAL_FAILED',
       diagnosticCode: diagnostic.errorCode,
+      diagnosticMessage: diagnostic.providerMessage,
       retryable: diagnostic.retryable,
       runId: runRef?.id || null,
       message: diagnostic.retryable
