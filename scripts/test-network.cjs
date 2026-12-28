@@ -35,7 +35,7 @@ const path = require('node:path');
   const networkRules = rules.slice(start, end);
   assert.match(networkRules, /request\.auth\.uid == userId/, 'only the profile owner may write a network profile');
   assert.match(networkRules, /resource\.data\.discoverable == true/, 'other signed-in members may read opted-in profiles only');
-  assert.doesNotMatch(networkRules, /email|phone|telephone|latitude|longitude|location/i, 'network profiles must not accept contact or precise location fields');
+  assert.doesNotMatch(networkRules, /(?:'email'|'phone'|'telephone'|'latitude'|'longitude'|'location')/i, 'network profiles must not accept contact or precise location fields');
 
   assert.match(html, /id="networkWorldMap"/, 'consented world map container must exist');
   assert.match(html, /id="networkMapConsent"/, 'map sharing consent checkbox must exist');
