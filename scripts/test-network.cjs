@@ -124,7 +124,7 @@ const path = require('node:path');
   assert.match(groupRules, /request\.resource\.data\.senderId == request\.auth\.uid/, 'group messages must bind sender to authenticated user');
   assert.match(groupRules, /memberIds\.size\(\) <= 30/, 'group membership must be bounded');
   assert.match(callRules, /resource\.data\.callerId == request\.auth\.uid/, 'only call participants may read call signaling');
-  assert.match(callRules, /request\.resource\.data\.calleeId == request\.auth\.uid/, 'call answers must be written by the callee');
+  assert.match(callRules, /request\.auth\.uid == resource\.data\.calleeId/, 'call answers must be written by the callee');
   assert.match(callRules, /candidate\.candidate\.size\(\) <= 4096/, 'ICE candidate payloads must be bounded');
   assert.match(callRules, /status in \['accepted', 'rejected'\]/, 'only the invited callee may accept or reject');
   assert.match(callRules, /allow update: if false/, 'ICE candidate documents must be immutable');
