@@ -530,3 +530,12 @@
   outline: 3px solid rgba(255,255,255,.55);
   outline-offset: 3px;
 }
+
+.network-map-panel { overflow: hidden; }
+.network-location-controls { max-width: 760px; margin-bottom: 16px; }
+.network-location-note { margin: 4px 0 12px; color: var(--text-soft); font-size: 12px; line-height: 1.7; }
+.network-world-map { width: 100%; min-height: 360px; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: #eef4f2; z-index: 0; }
+.network-world-map .empty { padding: 24px; text-align: center; }
+.network-location-controls .network-consent { margin-top: 0; }
+.network-map-panel .leaflet-popup-content { direction: rtl; text-align: right; }
+@media (max-width: 620px) { .network-world-map { min-height: 300px; } }
