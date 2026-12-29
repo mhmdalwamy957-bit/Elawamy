@@ -614,9 +614,18 @@ async function loadPaymentConfig() {
     option.style.display = 'none';
   }
   const method = $('bookingPaymentMethod');
-  if (method) method.value = 'onsite';
+  if (method) method.value = 'points';
   const help = $('onlinePaymentHelp');
-  if (help) help.textContent = 'الدفع نقدًا داخل الصالون فقط، ويتم سداد قيمة الخدمة للصالون عند الحضور.';
+  if (help) help.textContent = 'يتم خصم قيمة الحجز من محفظة نقاط العوامي عند التأكيد. كل نقطة تساوي جنيهًا مصريًا.';
+  const balance = $('bookingPointsBalance');
+  if (balance) {
+    balance.textContent = currentUser ? 'جاري تحميل رصيد النقاط...' : 'سجّل الدخول لعرض رصيد نقاطك.';
+    if (currentUser) api('/api/points/wallet').then(result => {
+      balance.textContent = 'رصيدك المتاح: ' + Number(result.wallet?.availablePoints || 0).toLocaleString('ar-EG') + ' نقطة.';
+    }).catch(() => {
+      balance.textContent = 'سيتم التحقق من رصيدك بأمان عند تأكيد الحجز.';
+    });
+  }
 }
 
 async function openBooking(shopId) {
@@ -706,10 +715,10 @@ function updateBookingSummary() {
     $('submitBooking').disabled = true;
     return;
   }
-  $('bookingSummary').innerHTML = `موعدك: <strong>${esc(service.name)}</strong> مع <strong>${esc(barber.name)}</strong> يوم <strong>${esc(date)}</strong> الساعة <strong>${esc(selectedTime)}</strong> · السعر <strong>${money(service.price)} ج.م</strong>`;
+  $('bookingSummary').innerHTML = `موعدك: <strong>${esc(service.name)}</strong> مع <strong>${esc(barber.name)}</strong> يوم <strong>${esc(date)}</strong> الساعة <strong>${esc(selectedTime)}</strong> · السعر <strong>${money(service.price)} نقطة</strong>`;
   $('bookingSummary').hidden = false;
   $('submitBooking').disabled = !currentUser;
-  $('submitBooking').textContent = $('bookingPaymentMethod').value === 'online' ? 'احجز وانتقل للدفع' : 'أكد الحجز';
+  $('submitBooking').textContent = 'أكد الحجز وادفع بالنقاط';
 }
 function statusName(booking) {
   if (booking.attendanceStatus === 'completed') return 'تم تنفيذ الخدمة';
@@ -748,8 +757,8 @@ function showBookingReceipt(booking, service, barber, customerName, customerPhon
       <div class="barber-receipt-address-row"><dt>عنوان الصالون</dt><dd>${esc(shop?.address || '')}${shop?.city ? ' — ' + esc(shop.city) : ''}</dd></div>
     </dl>
     <section class="barber-receipt-payment">
-      <div class="barber-receipt-total"><span>إجمالي الحجز</span><strong>${money(service?.price)} <small>جنيه مصري</small></strong></div>
-      <div class="barber-receipt-payment-method"><span>طريقة الدفع</span><strong>نقدًا داخل الصالون</strong><p>يُدفع المبلغ مباشرةً عند الحضور.</p></div>
+      <div class="barber-receipt-total"><span>إجمالي الحجز</span><strong>${money(service?.price)} <small>نقطة</small></strong></div>
+      <div class="barber-receipt-payment-method"><span>طريقة الدفع</span><strong>محفظة نقاط العوامي</strong><p>تم خصم النقاط وحجز مستحق الصالون حتى تأكيد تنفيذ الخدمة.</p></div>
     </section>
     <footer class="barber-receipt-footer"><span class="barber-receipt-footer-brand">ElaWamy</span><p>تم إصدار هذا الإيصال بواسطة ElaWamy. يُرجى الاحتفاظ برقم الحجز وذكره عند الوصول إلى الصالون.</p><span class="barber-receipt-footer-tag">شكرًا لاختيارك ElaWamy</span></footer>
   </article>`;
@@ -761,7 +770,9 @@ function showBookingReceipt(booking, service, barber, customerName, customerPhon
 $('printBookingReceipt').addEventListener('click', () => window.print());
 
 function canRescheduleBooking(booking) {
-  if (booking.viewerRole !== 'customer' || booking.userId !== currentUser?.uid || booking.status !== 'confirmed' || booking.paymentMethod !== 'onsite' || booking.paymentStatus !== 'unpaid' || booking.attendanceStatus) return false;
+  const isUnpaidLegacyCash = booking.paymentMethod === 'onsite' && booking.paymentStatus === 'unpaid';
+  const isPointsEscrow = booking.paymentMethod === 'points' && booking.paymentProvider === 'points' && booking.pointsPaymentState === 'pending';
+  if (booking.viewerRole !== 'customer' || booking.userId !== currentUser?.uid || booking.status !== 'confirmed' || (!isUnpaidLegacyCash && !isPointsEscrow) || booking.attendanceStatus) return false;
   const today = cairoToday();
   if (String(booking.localDate || '') > today) return true;
   if (String(booking.localDate || '') < today) return false;
@@ -774,7 +785,8 @@ function canRescheduleBooking(booking) {
 function renderBookings(bookings) {
   myBookingsData = Array.isArray(bookings) ? bookings : [];
   $('myBookings').innerHTML = myBookingsData.length ? myBookingsData.map(booking => {
-    const canCancel = ['confirmed', 'pending_payment'].includes(booking.status) && booking.paymentStatus !== 'paid' && !booking.attendanceStatus;
+    const pointsEscrow = booking.paymentMethod === 'points' && booking.paymentProvider === 'points' && booking.pointsPaymentState === 'pending';
+    const canCancel = ['confirmed', 'pending_payment'].includes(booking.status) && (booking.paymentStatus !== 'paid' || pointsEscrow) && !booking.attendanceStatus;
     const owner = booking.viewerRole === 'owner' && booking.userId !== currentUser?.uid;
     const statusClass = booking.status === 'cancelled' ? 'cancelled' : booking.status === 'pending_payment' ? 'pending' : '';
     return `<article class="barber-booking-card">
@@ -782,7 +794,7 @@ function renderBookings(bookings) {
       <h3>${esc(booking.shopName || 'صالون حلاقة')}</h3>
       <p>${esc(booking.serviceName || '')} · ${esc(booking.barberName || '')}</p>
       <p>التاريخ: ${esc(booking.localDate || '')} · من ${esc(booking.startTime || '')} إلى ${esc(booking.endTime || '')}</p>
-      <p>السعر: ${money(booking.price)} ج.م · طريقة الدفع: ${booking.paymentMethod === 'online' ? 'أونلاين (حجز سابق)' : 'نقدًا داخل الصالون'} · ${booking.paymentStatus === 'paid' ? 'تم الدفع' : 'غير مدفوع'}</p>
+      <p>السعر: ${money(booking.price)} ${booking.paymentMethod === 'points' ? 'نقطة' : 'ج.م'} · طريقة الدفع: ${booking.paymentMethod === 'points' ? 'محفظة نقاط العوامي' : booking.paymentMethod === 'online' ? 'أونلاين (حجز سابق)' : 'نقدًا داخل الصالون'} · ${booking.paymentMethod === 'points' && booking.pointsPaymentState === 'pending' ? 'النقاط محجوزة حتى تنفيذ الخدمة' : booking.paymentStatus === 'paid' ? 'تم الدفع' : 'غير مدفوع'}</p>
       ${owner ? `<p>العميل: ${esc(booking.customerName || 'عميل')} ${booking.customerPhone ? '· ' + esc(booking.customerPhone) : ''}</p>` : ''}
       ${booking.viewerRole === 'customer' && booking.ratingSubmitted ? `<p class="barber-rating-summary">تقييمك للحلاق: ★ ${Number(booking.rating || 0)} / 5</p>` : ''}
       ${canRateBooking(booking) ? `<form class="barber-rate-form" data-rate-booking="${esc(booking.id)}"><label>قيّم الحلاق<select name="rating" required><option value="">اختار التقييم</option><option value="5">★★★★★ ممتاز</option><option value="4">★★★★ جيد جدًا</option><option value="3">★★★ جيد</option><option value="2">★★ يحتاج تحسين</option><option value="1">★ ضعيف</option></select></label><label>تعليق (اختياري)<input name="comment" maxlength="500" placeholder="اكتب تجربتك"></label><button class="barber-button barber-button-primary" type="submit">إرسال التقييم</button></form>` : ''}
@@ -891,7 +903,7 @@ $('bookingForm').addEventListener('submit', async event => {
   try {
     const result = await api('/api/barber-bookings', { method: 'POST', body: {
       shopId: selectedShop.id, serviceId: $('bookingService').value, barberId: $('bookingBarber').value,
-      date: $('bookingDate').value, startTime: selectedTime, paymentMethod: $('bookingPaymentMethod').value,
+      date: $('bookingDate').value, startTime: selectedTime, paymentMethod: 'points',
       customerName: $('bookingCustomerName').value.trim(), customerPhone: $('bookingCustomerPhone').value.trim()
     }});
     const service = selectedDetails.services.find(item => item.id === $('bookingService').value);
@@ -904,7 +916,7 @@ $('bookingForm').addEventListener('submit', async event => {
     showNotice(error.message, 'error');
     await loadSlots();
   } finally {
-    button.textContent = $('bookingPaymentMethod').value === 'online' ? 'احجز وانتقل للدفع' : 'أكد الحجز';
+    button.textContent = 'أكد الحجز وادفع بالنقاط';
     updateBookingSummary();
   }
 });
