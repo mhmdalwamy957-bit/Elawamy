@@ -28,7 +28,7 @@ export function splitPointsCommission(totalPoints) {
   return { totalPoints: total, platformFee, sellerNetPoints: total - platformFee };
 }
 
-function walletDefaults(data = {}) {
+export function walletDefaults(data = {}) {
   const whole = value => {
     const n = Number(value ?? 0);
     return Number.isSafeInteger(n) && n >= 0 ? n : 0;
@@ -57,7 +57,7 @@ function txnRef(db) {
   return db.collection('pointTransactions').doc();
 }
 
-function writeTxn(tx, db, data) {
+export function writeTxn(tx, db, data) {
   const ref = txnRef(db);
   tx.create(ref, { ...data, createdAt: now(), unitValueEGP: 1 });
   return ref.id;

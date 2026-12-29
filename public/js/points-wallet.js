@@ -19,7 +19,15 @@ const labels = {
   withdrawal_paid: 'سحب مدفوع',
   withdrawal_reversal: 'إرجاع نقاط طلب سحب',
   order_points_refund: 'استرداد طلب',
-  sale_reversal: 'عكس عملية بيع'
+  sale_reversal: 'عكس عملية بيع',
+  barber_booking_points_payment: 'دفع حجز صالون بالنقاط',
+  barber_booking_pending_credit: 'مستحق حجز صالون معلّق',
+  barber_booking_platform_commission_pending: 'عمولة صالون معلّقة للمنصة',
+  barber_booking_sale_release: 'تحرير مستحق الصالون بعد التنفيذ',
+  barber_booking_commission_release: 'تحرير عمولة حجز صالون',
+  barber_booking_points_refund: 'استرداد نقاط حجز صالون',
+  barber_booking_sale_reversal: 'عكس مستحق حجز صالون',
+  barber_booking_commission_reversal: 'عكس عمولة حجز صالون'
 };
 const statusText = {
   pending: 'قيد المراجعة',

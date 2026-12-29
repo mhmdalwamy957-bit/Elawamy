@@ -157,11 +157,10 @@ export function openOrderCheckout(service) {
         <section class="checkout-section">
           <h3>طريقة الدفع</h3>
           <select id="checkoutPaymentMethod">
-            <option value="standard">طرق الدفع المتاحة حاليًا</option>
-            <option value="points">الدفع من رصيد النقاط (1 نقطة = 1 جنيه)</option>
+            <option value="points" selected>الدفع من رصيد النقاط (1 نقطة = 1 جنيه)</option>
           </select>
           <p id="checkoutPointsHint" class="muted">جاري معرفة رصيد النقاط...</p>
-          <p class="muted">عمولة المنصة 10% كاملة بلا كسور؛ يجب أن يكون إجمالي الطلب من مضاعفات 10 عند الدفع بالنقاط.</p>
+          <p class="muted">عمولة منصة العوامي 10%، وتُحسب بالنقاط الصحيحة. لا تحتاج أن يكون إجمالي الطلب من مضاعفات 10.</p>
         </section>
 
         <p
@@ -337,7 +336,7 @@ export function openOrderCheckout(service) {
           );
         }
 
-        const paymentMethod = modal.querySelector('#checkoutPaymentMethod')?.value || 'standard';
+        const paymentMethod = 'points';
         if (paymentMethod === 'points') {
           const payResponse = await fetch(`${API_BASE}/api/points/orders/pay`, {
             method: 'POST',
@@ -347,13 +346,13 @@ export function openOrderCheckout(service) {
           const payResult = await payResponse.json().catch(() => ({}));
           if (!payResponse.ok) {
             message.textContent = payResult.error === 'INSUFFICIENT_POINTS'
-              ? 'تم إنشاء الطلب، لكن رصيد نقاطك غير كافٍ. اشحن النقاط أو افتح الطلبات لاستخدام وسيلة دفع أخرى.'
+              ? 'تم إنشاء الطلب، لكن رصيد نقاطك غير كافٍ. اشحن النقاط ثم افتح الطلبات لإكمال الدفع.'
               : payResult.error === 'INVALID_POINTS_AMOUNT'
                 ? 'سعر الطلب يحتوي على كسور. الدفع بالنقاط متاح فقط للمبالغ الصحيحة بدون كسور.'
                 : (payResult.error || 'تم إنشاء الطلب لكن لم يكتمل الدفع بالنقاط.');
             button.disabled = true;
             button.textContent = 'تم إنشاء الطلب';
-            message.textContent += ' سيتم فتح الطلب الآن لاختيار طريقة دفع أخرى أو إكماله لاحقًا.';
+            message.textContent += ' سيتم فتح الطلب؛ بعد شحن النقاط ادفعه من صفحة الطلبات.';
             setTimeout(() => {
               location.href = `/orders?order=${encodeURIComponent(result.orderId || '')}`;
             }, 1300);
@@ -381,7 +380,9 @@ export function openOrderCheckout(service) {
         message.textContent =
           error.message === 'MISSING_REQUIRED_REQUIREMENT'
             ? 'أكمل المتطلبات المطلوبة.'
-            : 'تعذر إنشاء الطلب. حاول مرة أخرى.';
+            : error.message === 'INVALID_POINTS_AMOUNT'
+              ? 'سعر الخدمة والإضافات يجب أن يكون بالجنيه الصحيح بدون كسور حتى يمكن الدفع بالنقاط.'
+              : 'تعذر إنشاء الطلب. حاول مرة أخرى.';
 
         button.disabled = false;
         button.textContent =

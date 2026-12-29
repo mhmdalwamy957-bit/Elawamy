@@ -8,7 +8,7 @@ function snapshot(id, data) {
   return { id, exists: data !== undefined, data: () => data };
 }
 
-function mockDb({ orders = [], wallets = {}, platform = undefined } = {}) {
+function mockDb({ orders = [], barberBookings = [], wallets = {}, platform = undefined } = {}) {
   const walletEntries = Object.entries(wallets);
   return {
     collection(name) {
@@ -22,6 +22,22 @@ function mockDb({ orders = [], wallets = {}, platform = undefined } = {}) {
                     const filtered = orders.filter(item => operator === '=='
                       ? item.data[field] === value
                       : operator === '>' ? Number(item.data[field] ?? 0) > Number(value) : false);
+                    return { docs: filtered.slice(0, count).map(item => snapshot(item.id, item.data)) };
+                  }
+                };
+              }
+            };
+          }
+        };
+      }
+      if (name === 'barberBookings') {
+        return {
+          where(field, operator, value) {
+            return {
+              limit(count) {
+                return {
+                  async get() {
+                    const filtered = barberBookings.filter(item => item.data[field] === value);
                     return { docs: filtered.slice(0, count).map(item => snapshot(item.id, item.data)) };
                   }
                 };
@@ -67,32 +83,37 @@ function mockDb({ orders = [], wallets = {}, platform = undefined } = {}) {
     { id: 'order-100', data: { paymentProvider: 'points', pointsPaymentState: 'pending', pointsAmount: 100, sellerNetPoints: 90, pointsCommission: 10, sellerId: 'seller-aaaaaa' } },
     { id: 'order-015', data: { paymentProvider: 'points', pointsPaymentState: 'pending', pointsAmount: 15, sellerNetPoints: 14, pointsCommission: 1, sellerId: 'seller-bbbbbb' } }
   ];
+  const barberBookings = [
+    { id: 'booking-200', data: { paymentProvider: 'points', paymentMethod: 'points', pointsPaymentState: 'pending', pointsAmount: 200, sellerNetPoints: 180, pointsCommission: 20, shopOwnerId: 'seller-cccccc' } }
+  ];
 
   const balanced = await getPointsWalletReconciliation({
     db: mockDb({
-      orders,
-      wallets: { 'seller-aaaaaa': { pendingPoints: 90 }, 'seller-bbbbbb': { pendingPoints: 14 } },
-      platform: { pendingPoints: 11 }
+      orders, barberBookings,
+      wallets: { 'seller-aaaaaa': { pendingPoints: 90 }, 'seller-bbbbbb': { pendingPoints: 14 }, 'seller-cccccc': { pendingPoints: 180 } },
+      platform: { pendingPoints: 31 }
     })
   });
   assert.equal(balanced.status, 'balanced');
   assert.equal(balanced.complete, true);
   assert.equal(balanced.checkedOrders, 2);
-  assert.equal(balanced.expectedSellerPendingPoints, 104);
-  assert.equal(balanced.actualSellerPendingPoints, 104);
-  assert.equal(balanced.expectedPlatformPendingPoints, 11);
-  assert.equal(balanced.actualPlatformPendingPoints, 11);
+  assert.equal(balanced.checkedBarberBookings, 1);
+  assert.equal(balanced.expectedSellerPendingPoints, 284);
+  assert.equal(balanced.actualSellerPendingPoints, 284);
+  assert.equal(balanced.expectedPlatformPendingPoints, 31);
+  assert.equal(balanced.actualPlatformPendingPoints, 31);
   assert.equal(balanced.discrepancyCount, 0);
 
   const mismatch = await getPointsWalletReconciliation({
     db: mockDb({
-      orders,
+      orders, barberBookings,
       wallets: {
         'seller-aaaaaa': { pendingPoints: 80 },
         'seller-bbbbbb': { pendingPoints: 14 },
+        'seller-cccccc': { pendingPoints: 180 },
         'seller-orphan': { pendingPoints: 4 }
       },
-      platform: { pendingPoints: 10 }
+      platform: { pendingPoints: 30 }
     })
   });
   assert.equal(mismatch.status, 'mismatch');
@@ -101,7 +122,7 @@ function mockDb({ orders = [], wallets = {}, platform = undefined } = {}) {
   assert.ok(mismatch.discrepancies.every(item => !JSON.stringify(item).includes('seller-aaaaaa')));
 
   const incomplete = await getPointsWalletReconciliation({
-    db: mockDb({ orders, wallets: {}, platform: { pendingPoints: 0 } }),
+    db: mockDb({ orders, barberBookings, wallets: {}, platform: { pendingPoints: 0 } }),
     limit: 1
   });
   assert.equal(incomplete.complete, false);
@@ -109,13 +130,13 @@ function mockDb({ orders = [], wallets = {}, platform = undefined } = {}) {
 
   const malformed = await getPointsWalletReconciliation({
     db: mockDb({
-      orders: [{ id: 'order-bad', data: { paymentProvider: 'points', pointsPaymentState: 'pending', pointsAmount: 15, sellerNetPoints: 14, pointsCommission: 0, sellerId: 'seller-cccccc' } }],
+      barberBookings: [{ id: 'booking-bad', data: { paymentProvider: 'points', paymentMethod: 'points', pointsPaymentState: 'pending', pointsAmount: 15, sellerNetPoints: 14, pointsCommission: 0, shopOwnerId: 'seller-cccccc' } }],
       wallets: { 'seller-cccccc': { pendingPoints: 14 } },
       platform: { pendingPoints: 0 }
     })
   });
   assert.equal(malformed.status, 'mismatch');
-  assert.ok(malformed.discrepancies.some(item => item.type === 'invalid_order_split'));
+  assert.ok(malformed.discrepancies.some(item => item.type === 'invalid_barber_booking_split'));
 
   const server = fs.readFileSync(path.join(__dirname, '../server/server.js'), 'utf8');
   const html = fs.readFileSync(path.join(__dirname, '../public/admin.html'), 'utf8');

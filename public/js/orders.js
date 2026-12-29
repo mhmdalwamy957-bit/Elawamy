@@ -154,19 +154,15 @@ function row(o, sellerView = false, files = []) {
     } else if (o.paymentStatus === 'pending') {
       if (o.paymentProvider === 'direct_transfer' && o.directPaymentStatus === 'buyer_submitted') {
         action = `<span class="status pending-payment">تم إرسال مرجع التحويل — بانتظار تأكيد البائع</span>`;
-      } else {
-        const legacyPaymentReview = o.paymentProvider === 'xpay' && o.paymentStatus === 'pending';
-        const paymentUnavailable = financeConfig.configured === false
-          || !['direct_transfer', 'demo'].includes(financeConfig.provider);
-        const payButton = legacyPaymentReview
-          ? `<span class="status pending-payment">عملية دفع سابقة تحتاج مراجعة الدعم قبل الإلغاء أو إعادة الدفع.</span>`
-          : paymentUnavailable
-            ? `<button class="btn small" type="button" disabled title="الدفع غير متاح حتى يتم تأكيد الإعدادات">الدفع غير متاح مؤقتًا</button>`
-            : financeConfig.provider === 'direct_transfer'
-              ? `<button class="btn small" data-status="pay" data-id="${esc(o.id)}">الدفع عبر Vodafone Cash</button>`
-              : `<button class="btn small" data-status="pay" data-id="${esc(o.id)}">دفع تجريبي</button>`;
+      } else if (o.paymentProvider === 'direct_transfer' && o.directPaymentStatus === 'awaiting_transfer') {
         action = `
-          ${payButton}
+          <span class="status pending-payment">عملية تحويل قديمة بدأت بالفعل. أكملها من نفس الطلب لتجنب الدفع مرتين.</span>
+          <button class="btn small" data-status="pay" data-id="${esc(o.id)}">استكمال التحويل القديم</button>
+        `;
+      } else {
+        const pointsPayButton = `<button class="btn small" data-status="pay_points" data-id="${esc(o.id)}">الدفع من محفظة النقاط</button>`;
+        action = `
+          ${pointsPayButton}
           <button class="btn small secondary" data-status="cancelled" data-id="${esc(o.id)}">إلغاء الطلب</button>
         `;
       }
@@ -538,6 +534,28 @@ async function load(user) {
         const nextStatus = btn.dataset.status;
 
         try {
+          if (nextStatus === 'pay_points') {
+            btn.disabled = true;
+            const token = await getIdToken(user, true);
+            const response = await fetch(`${API_BASE}/api/points/orders/pay`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ orderId })
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) {
+              const messages = {
+                INSUFFICIENT_POINTS: 'رصيد النقاط غير كافٍ. اشحن محفظتك أولًا ثم أعد المحاولة.',
+                INVALID_POINTS_AMOUNT: 'قيمة الطلب يجب أن تكون جنيهات كاملة بدون كسور عند الدفع بالنقاط.',
+                ORDER_NOT_PAYABLE: 'هذا الطلب لم يعد متاحًا للدفع.'
+              };
+              throw new Error(messages[result.error] || result.error || 'تعذر الدفع بالنقاط.');
+            }
+            alert(`تم دفع ${Number(result.totalPoints || 0).toLocaleString('ar-EG')} نقطة. صافي البائع والعمولة محجوزان حتى اكتمال الطلب.`);
+            await load(user);
+            return;
+          }
+
           if (nextStatus === 'pay') {
             if (financeConfig.configured === false
               || !['direct_transfer', 'demo'].includes(financeConfig.provider)) {
