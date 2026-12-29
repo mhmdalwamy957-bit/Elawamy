@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>الأرباح والسحب | ElaWamy</title>
+  <title>محفظة النقاط | ElaWamy</title>
   <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
@@ -12,7 +12,7 @@
   <nav>
     <a href="/">الخدمات</a>
     <a href="/seller-dashboard">لوحة البائع</a>
-    <a href="/wallet">أرباحي</a>
+    <a href="/wallet">محفظة النقاط</a>
     <a href="/orders">الطلبات</a>
     <a href="/buyer-dashboard">لوحة المشتري</a>
     <a href="/profile">حسابي</a>
@@ -21,23 +21,19 @@
   </nav>
 </header>
 <main>
-  <section class="box wide" id="walletPage">
-    <p class="muted">جاري تحميل المحفظة...</p>
-  </section>
-
   <section class="box wide" id="pointsWallet">
-    <h2>💳 محفظة النقاط</h2>
-    <p class="muted">كل نقطة تساوي جنيهًا مصريًا واحدًا بالضبط، ولا توجد كسور. رصيد النقاط منفصل عن أرباح المحفظة القديمة.</p>
+    <h2>💳 محفظة العوامي بالنقاط</h2>
+    <p class="muted">دي المحفظة الأساسية لكل معاملاتك الجديدة في الموقع: شراء الخدمات، حجوزات الصالونات، وأرباح البائعين. كل نقطة تساوي جنيهًا مصريًا واحدًا بالضبط، ولا توجد كسور.</p>
     <div class="dashboard-stats" id="pointsStats">
-      <div class="dashboard-stat"><span>الرصيد المتاح</span><strong>— نقطة</strong></div>
-      <div class="dashboard-stat"><span>رصيد معلّق من الطلبات</span><strong>— نقطة</strong></div>
+      <div class="dashboard-stat"><span>الرصيد المتاح للشراء</span><strong>— نقطة</strong></div>
+      <div class="dashboard-stat"><span>أرباح معلّقة من الطلبات والحجوزات</span><strong>— نقطة</strong></div>
       <div class="dashboard-stat"><span>نقاط محجوزة للسحب</span><strong>— نقطة</strong></div>
     </div>
     <p id="pointsWalletStatus" class="muted" aria-live="polite">جاري تحميل محفظة النقاط...</p>
 
     <div class="dashboard-section">
       <h3>شحن النقاط عبر Vodafone Cash</h3>
-      <p class="muted">حوّل المبلغ إلى وسيلة التحصيل التي تعلنها الإدارة، ثم ارفع صورة الإيصال وأدخل مرجع التحويل. لن تُضاف النقاط إلا بعد مراجعة الأدمن.</p>
+      <p class="muted">حوّل المبلغ إلى وسيلة التحصيل التي تعلنها الإدارة، ثم ارفع صورة الإيصال وأدخل مرجع التحويل. لن تُضاف النقاط إلا بعد مراجعة الإدارة.</p>
       <p class="muted" id="pointsCollectionDetails" aria-live="polite">جاري تحميل وسيلة التحصيل...</p>
       <form id="pointsTopupForm" class="support-form">
         <div class="form-grid">
@@ -54,7 +50,7 @@
 
     <div class="dashboard-section">
       <h3>طلب سحب النقاط</h3>
-      <p class="muted">أقل سحب 200 نقطة من صافي أرباح المبيعات المكتملة فقط. نقاط الشحن ومكافآت التسجيل والإحالات متاحة للشراء والاستخدام، لكنها غير قابلة للسحب. يتم حجز نقاط الأرباح حتى تؤكد الإدارة التحويل أو ترفض الطلب.</p>
+      <p class="muted">أقل سحب 200 نقطة من صافي أرباح المبيعات والحجوزات المكتملة فقط. نقاط الشحن ومكافآت التسجيل والإحالات متاحة للشراء والاستخدام، لكنها غير قابلة للسحب. تُحجز نقاط الأرباح حتى تؤكد الإدارة التحويل أو ترفض الطلب.</p>
       <form id="pointsWithdrawalForm" class="support-form">
         <div class="form-grid">
           <input id="pointsWithdrawalAmount" type="number" min="200" max="100000" step="1" required placeholder="عدد النقاط (200 على الأقل)">
@@ -90,12 +86,18 @@
       <div id="pointsRequestsList"><p class="muted">جاري التحميل...</p></div>
     </div>
     <div class="dashboard-section">
-      <h3>سجل حركات النقاط</h3>
+      <h3>سجل كل حركات النقاط</h3>
       <div id="pointsTransactionsList"><p class="muted">جاري التحميل...</p></div>
     </div>
   </section>
+
+  <section class="box wide" id="walletPage">
+    <p class="muted">جاري تحميل سجل الأرصدة النقدية السابقة...</p>
+  </section>
 </main>
-<script type="module" src="/js/wallet.js?v=20261002-direct-pay-01"></script>
-<script type="module" src="/js/points-wallet.js?v=20261227-idempotent-03"></script>
-<script type="module" src="/js/site-nav.js"></script><script type="module" src="/js/affiliate-tracker.js"></script></body>
+<script type="module" src="/js/wallet.js?v=20261229-points-history-readonly"></script>
+<script type="module" src="/js/points-wallet.js?v=20261229-salon-points"></script>
+<script type="module" src="/js/site-nav.js"></script>
+<script type="module" src="/js/affiliate-tracker.js"></script>
+</body>
 </html>
