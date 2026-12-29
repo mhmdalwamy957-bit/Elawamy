@@ -7,7 +7,7 @@ const fs = require('node:fs');
     import('@firebase/rules-unit-testing'),
     import('firebase/firestore')
   ]);
-  const { collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, query, where, Timestamp } = firestore;
+  const { collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, query, where, Timestamp, serverTimestamp } = firestore;
   const rules = fs.readFileSync('firestore.rules', 'utf8');
   const env = await initializeTestEnvironment({
     projectId: 'demo-elawamy-firestore-rules',
@@ -73,6 +73,16 @@ const fs = require('node:fs');
         note: '', status: 'pending', feePoints: 30, createdAt: Timestamp.now(), updatedAt: Timestamp.now()
       });
       const rtcTimestamp = Timestamp.now();
+      await setDoc(doc(db, 'conversations/direct-alice-bob'), {
+        buyerId: 'alice', sellerId: 'bob', createdAt: rtcTimestamp, updatedAt: rtcTimestamp,
+        lastMessage: 'Hello Bob', lastSenderId: 'alice'
+      });
+      await setDoc(doc(db, 'conversations/direct-alice-bob/messages/direct-message-one'), {
+        senderId: 'alice', text: 'Original direct message', createdAt: rtcTimestamp
+      });
+      await setDoc(doc(db, 'conversations/direct-alice-bob/messages/direct-message-two'), {
+        senderId: 'bob', text: 'Reply from Bob', createdAt: rtcTimestamp
+      });
       await setDoc(doc(db, 'chatGroups/group-alice-bob'), {
         name: 'Network Team', createdBy: 'alice', memberIds: ['alice', 'bob'],
         createdAt: rtcTimestamp, updatedAt: rtcTimestamp,
@@ -243,6 +253,48 @@ const fs = require('node:fs');
     await assertFails(getDoc(doc(bob, 'networkMembers/alice')));
     await assertSucceeds(getDoc(doc(alice, 'networkMembers/alice')));
 
+    // Direct messages support participant-only reads, sender editing/deletion, reactions, attachments and receipts.
+    await assertSucceeds(getDoc(doc(alice, 'conversations/direct-alice-bob')));
+    await assertSucceeds(getDoc(doc(bob, 'conversations/direct-alice-bob/messages/direct-message-one')));
+    await assertFails(getDoc(doc(privateMember, 'conversations/direct-alice-bob/messages/direct-message-one')));
+    await assertSucceeds(updateDoc(doc(alice, 'conversations/direct-alice-bob/messages/direct-message-one'), {
+      text: 'Edited by Alice', editedAt: serverTimestamp()
+    }));
+    await assertFails(updateDoc(doc(bob, 'conversations/direct-alice-bob/messages/direct-message-one'), {
+      text: 'Edited by Bob', editedAt: serverTimestamp()
+    }));
+    await assertSucceeds(updateDoc(doc(bob, 'conversations/direct-alice-bob/messages/direct-message-one'), {
+      'reactions.bob': '👍'
+    }));
+    await assertFails(updateDoc(doc(privateMember, 'conversations/direct-alice-bob/messages/direct-message-one'), {
+      'reactions.private-member': '❤️'
+    }));
+    await assertSucceeds(setDoc(doc(bob, 'conversations/direct-alice-bob/messages/direct-image'), {
+      senderId: 'bob', text: '', type: 'image',
+      attachmentPath: 'chat-attachments/direct/direct-alice-bob/bob/550e8400-e29b-41d4-a716-446655440000-photo.png',
+      attachmentName: 'photo.png', attachmentMime: 'image/png', attachmentSize: 1200,
+      createdAt: serverTimestamp()
+    }));
+    await assertFails(setDoc(doc(privateMember, 'conversations/direct-alice-bob/messages/outsider-file'), {
+      senderId: 'private-member', text: 'no', type: 'text', createdAt: serverTimestamp()
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'conversations/direct-alice-bob/typing/alice'), {
+      typing: true, displayName: 'Alice', updatedAt: serverTimestamp()
+    }));
+    await assertFails(setDoc(doc(bob, 'conversations/direct-alice-bob/typing/alice'), {
+      typing: true, displayName: 'Forged Alice', updatedAt: serverTimestamp()
+    }));
+    await assertFails(getDoc(doc(privateMember, 'conversations/direct-alice-bob/typing/alice')));
+    await assertSucceeds(updateDoc(doc(alice, 'conversations/direct-alice-bob'), {
+      'readBy.alice': serverTimestamp()
+    }));
+    await assertFails(updateDoc(doc(alice, 'conversations/direct-alice-bob'), {
+      'readBy.bob': serverTimestamp()
+    }));
+    await assertSucceeds(updateDoc(doc(bob, 'conversations/direct-alice-bob'), {
+      'deliveredTo.bob': serverTimestamp()
+    }));
+
     // Group conversations are durable but visible and writable only to their fixed members.
     await assertSucceeds(getDoc(doc(alice, 'chatGroups/group-alice-bob')));
     await assertSucceeds(getDoc(doc(bob, 'chatGroups/group-alice-bob')));
@@ -258,6 +310,37 @@ const fs = require('node:fs');
     await assertSucceeds(setDoc(doc(bob, 'chatGroups/group-alice-bob/messages/message-two'), {
       senderId: 'bob', senderName: 'Bob Network', text: 'Hello everyone', createdAt: Timestamp.now()
     }));
+    await assertSucceeds(updateDoc(doc(alice, 'chatGroups/group-alice-bob/messages/message-one'), {
+      text: 'Updated welcome', editedAt: serverTimestamp()
+    }));
+    await assertFails(updateDoc(doc(bob, 'chatGroups/group-alice-bob/messages/message-one'), {
+      text: 'Edited by a different sender', editedAt: serverTimestamp()
+    }));
+    await assertSucceeds(updateDoc(doc(bob, 'chatGroups/group-alice-bob/messages/message-one'), {
+      'reactions.bob': '❤️'
+    }));
+    await assertSucceeds(setDoc(doc(bob, 'chatGroups/group-alice-bob/messages/group-audio'), {
+      senderId: 'bob', senderName: 'Bob Network', text: '', type: 'audio',
+      attachmentPath: 'chat-attachments/group/group-alice-bob/bob/550e8400-e29b-41d4-a716-446655440001-voice.webm',
+      attachmentName: 'voice.webm', attachmentMime: 'audio/webm', attachmentSize: 1200,
+      durationMs: 4500, createdAt: serverTimestamp()
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'chatGroups/group-alice-bob/typing/alice'), {
+      typing: true, displayName: 'Alice', updatedAt: serverTimestamp()
+    }));
+    await assertFails(setDoc(doc(bob, 'chatGroups/group-alice-bob/typing/alice'), {
+      typing: true, displayName: 'Forged Alice', updatedAt: serverTimestamp()
+    }));
+    await assertSucceeds(updateDoc(doc(bob, 'chatGroups/group-alice-bob'), {
+      'readBy.bob': serverTimestamp()
+    }));
+    await assertFails(updateDoc(doc(bob, 'chatGroups/group-alice-bob'), {
+      'readBy.alice': serverTimestamp()
+    }));
+    await assertSucceeds(updateDoc(doc(alice, 'chatGroups/group-alice-bob/messages/message-two'), {
+      text: '', deleted: true, deletedAt: serverTimestamp()
+    }));
+
     await assertFails(setDoc(doc(privateMember, 'chatGroups/group-alice-bob/messages/outsider-message'), {
       senderId: 'private-member', senderName: 'Private', text: 'Intrusion', createdAt: Timestamp.now()
     }));
@@ -304,7 +387,7 @@ const fs = require('node:fs');
     }));
 
     await assertSucceeds(getDoc(doc(anonymous, 'services/public-approved')));
-    console.log('Firestore Emulator tests passed: private user isolation, points wallet protections, active/expired network stories and owner-only deletion, opt-in network map privacy, participant-only group chats, and caller/callee-only WebRTC signaling.');
+    console.log('Firestore Emulator tests passed: private user isolation, network stories and map privacy, participant-only direct/group chat, attachments, sender-only edits/deletes, reactions, read/delivery receipts, typing indicators, and WebRTC signaling.');
   } finally {
     await env.cleanup();
   }
