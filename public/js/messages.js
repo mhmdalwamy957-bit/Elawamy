@@ -315,7 +315,7 @@ function renderMessageMarkup(item, user, target, urls) {
   const reactions = Object.entries(reactionCounts).map(([emoji, count]) =>
     '<span class="message-reaction-chip">' + esc(emoji) + ' ' + count + '</span>'
   ).join('');
-  const actions = MESSAGE_REACTIONS.slice(0, 4).map(emoji =>
+  const actions = MESSAGE_REACTIONS.map(emoji =>
     '<button class="message-action" type="button" data-message-react="' + esc(emoji) + '" data-message-id="' + esc(item.id) + '" aria-label="تفاعل ' + esc(emoji) + '">' + esc(emoji) + '</button>'
   ).join('');
   const ownerActions = mine && !deleted && type === 'text'
