@@ -58,10 +58,6 @@ import {
 } from './ai-team-publish-result.js';
 import {
   confirmDemoPayment,
-  confirmXPayPayment,
-  markXPayPaymentFailed,
-  recordXPayRefund,
-  beginXPayRefund,
   completeOrderAndRelease,
   cancelOrder,
   requestWithdrawal,
@@ -92,13 +88,6 @@ import {
   cancelPointsOrder
 } from './points-wallet.js';
 import { getPointsWalletReconciliation } from './points-wallet-reconciliation.js';
-import {
-  XPayApiError,
-  getXPayConfig,
-  createXPayCheckoutSession,
-  createXPayRefund,
-  verifyXPaySignature
-} from './xpay.js';
 let serviceAccount;
 
 try {
@@ -141,7 +130,6 @@ app.use(cors({
   methods: ['GET', 'POST', 'DELETE', 'OPTIONS']
 }));
 
-app.use('/api/webhooks/xpay', express.raw({ type: 'application/json', limit: '1mb' }));
 app.use(express.json({ limit: '1mb' }));
 
 const PORT = process.env.PORT || 3000;
@@ -1021,77 +1009,6 @@ async function barberGetResources(db, shopId, serviceId, barberId) {
   };
 }
 
-async function barberConfirmXPayPayment(db, session) {
-  const bookingId = barberCleanText(session?.metadata?.bookingId, 150);
-  const sessionId = barberCleanText(session?.id, 200);
-  const amount = Number(session?.amountTotal) / 100;
-  if (!bookingId || !sessionId || !Number.isFinite(amount)) throw new Error('BARBER_XPAY_METADATA_INVALID');
-  if (String(session?.currency || 'EGP').toUpperCase() !== 'EGP') throw new Error('BARBER_XPAY_CURRENCY_MISMATCH');
-  const ref = db.collection('barberBookings').doc(bookingId);
-  return db.runTransaction(async tx => {
-    const snap = await tx.get(ref);
-    if (!snap.exists) return { ok: false, needsRefund: true, bookingId };
-    const booking = snap.data() || {};
-    if (booking.paymentStatus === 'paid' && booking.xpayCheckoutSessionId === sessionId) return { ok: true, alreadyPaid: true, bookingId };
-    if (booking.xpayCheckoutSessionId !== sessionId) return { ok: false, needsRefund: true, bookingId };
-    const holdUntil = booking.paymentHoldExpiresAt?.toMillis?.() || 0;
-    if (booking.status !== 'pending_payment' || booking.paymentStatus !== 'pending' || holdUntil <= Date.now()) {
-      if (booking.status === 'pending_payment') {
-        const lockIds = Array.isArray(booking.lockIds) ? booking.lockIds : [];
-        const lockRefs = lockIds.map(id => db.collection('barberBookingLocks').doc(id));
-        const locks = await Promise.all(lockRefs.map(lockRef => tx.get(lockRef)));
-        for (let i = 0; i < locks.length; i += 1) if (locks[i].exists && locks[i].data()?.bookingId === bookingId) tx.delete(lockRefs[i]);
-        tx.update(ref, { status: 'cancelled', paymentStatus: 'expired', cancelledAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp() });
-      }
-      return { ok: false, needsRefund: true, bookingId };
-    }
-    const lockIds = Array.isArray(booking.lockIds) ? booking.lockIds : [];
-    const lockRefs = lockIds.map(id => db.collection('barberBookingLocks').doc(id));
-    const locks = await Promise.all(lockRefs.map(lockRef => tx.get(lockRef)));
-    if (Math.round(Number(booking.price) * 100) !== Math.round(amount * 100)) {
-      for (let i = 0; i < locks.length; i += 1) if (locks[i].exists && locks[i].data()?.bookingId === bookingId) tx.delete(lockRefs[i]);
-      tx.update(ref, { status: 'cancelled', paymentStatus: 'refund_pending', paymentFailureReason: 'amount_mismatch', cancelledAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp() });
-      return { ok: false, needsRefund: true, bookingId };
-    }
-    for (let i = 0; i < locks.length; i += 1) {
-      if (locks[i].exists && locks[i].data()?.bookingId === bookingId) tx.update(lockRefs[i], { expiresAt: null });
-    }
-    tx.update(ref, {
-      status: 'confirmed', paymentStatus: 'paid', paymentProvider: 'xpay', paymentHoldExpiresAt: null,
-      paidAt: admin.firestore.FieldValue.serverTimestamp(),
-      xpayPaymentIntentId: session?.paymentIntent?.id || null,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp()
-    });
-    return { ok: true, bookingId, alreadyPaid: false };
-  });
-}
-
-async function barberFailXPayPayment(db, session, reason = 'payment_failed') {
-  const bookingId = barberCleanText(session?.metadata?.bookingId, 150);
-  const sessionId = barberCleanText(session?.id, 200);
-  if (!bookingId || !sessionId) return { ok: false, skipped: true };
-  const bookingRef = db.collection('barberBookings').doc(bookingId);
-  return db.runTransaction(async tx => {
-    const snap = await tx.get(bookingRef);
-    if (!snap.exists) return { ok: false, skipped: true };
-    const booking = snap.data() || {};
-    if (booking.paymentStatus === 'paid' || booking.status !== 'pending_payment') return { ok: true, ignored: true };
-    if (booking.xpayCheckoutSessionId && booking.xpayCheckoutSessionId !== sessionId) return { ok: true, ignored: true };
-    const lockIds = Array.isArray(booking.lockIds) ? booking.lockIds : [];
-    const lockRefs = lockIds.map(id => db.collection('barberBookingLocks').doc(id));
-    const locks = await Promise.all(lockRefs.map(ref => tx.get(ref)));
-    for (let i = 0; i < locks.length; i += 1) {
-      if (locks[i].exists && locks[i].data()?.bookingId === bookingId) tx.delete(lockRefs[i]);
-    }
-    tx.update(bookingRef, {
-      status: 'cancelled', paymentStatus: 'failed', paymentFailureReason: String(reason).slice(0, 120),
-      cancelledAt: admin.firestore.FieldValue.serverTimestamp(),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp()
-    });
-    return { ok: true, bookingId };
-  });
-}
-
 app.get('/api/barbershops', publicRateLimit({ name: 'barber-shops-list', maxRequests: 60 }), async (_req, res) => {
   try {
     const db = admin.firestore();
@@ -1924,14 +1841,9 @@ app.post('/api/barber-bookings', requireFirebaseUser, requireUserPermission('bar
     const paymentMethod = 'onsite';
     const customerName = barberCleanText(req.body?.customerName || req.user.name || '', 100);
     const customerPhone = barberCleanText(req.body?.customerPhone || '', 24);
-    if (!shopId || !serviceId || !barberId || !startTime || !['onsite', 'online'].includes(paymentMethod)) return res.status(400).json({ error: 'بيانات الحجز غير مكتملة.' });
+    if (!shopId || !serviceId || !barberId || !startTime) return res.status(400).json({ error: 'بيانات الحجز غير مكتملة.' });
     if (customerName.length < 2) return res.status(400).json({ error: 'اكتب اسم العميل.' });
     if (customerPhone && !/^[+0-9 ()-]{6,24}$/.test(customerPhone)) return res.status(400).json({ error: 'رقم الهاتف غير صحيح.' });
-    if (paymentMethod === 'online') {
-      const paymentControls = await getUserControls(admin.firestore(), req.user.uid);
-      if (paymentControls.disabledFeatures.includes('payments')) return res.status(403).json({ error: 'ميزة الدفع موقوفة لهذا الحساب.' });
-      if (getFinanceConfig().provider !== 'xpay' || getXPayConfig().configured !== true) return res.status(503).json({ error: 'ONLINE_PAYMENT_NOT_CONFIGURED' });
-    }
     const dayOfWeek = barberValidateDate(date);
     const startMinute = barberParseTime(startTime);
     if (startMinute === null || startMinute % 15 !== 0) return res.status(400).json({ error: 'وقت الحجز غير صحيح.' });
@@ -1974,7 +1886,7 @@ app.post('/api/barber-bookings', requireFirebaseUser, requireUserPermission('bar
       const expiredBookingSnaps = await Promise.all(expiredBookingRefs.map(ref => tx.get(ref)));
       const price = Number(service.price);
       if (!Number.isFinite(price) || price < 1 || price > 100000) throw new Error('INVALID_BARBER_SERVICE_PRICE');
-      const holdExpiresAt = paymentMethod === 'online' ? admin.firestore.Timestamp.fromMillis(nowMs + 15 * 60 * 1000) : null;
+      const holdExpiresAt = null;
       for (let i = 0; i < expiredBookingSnaps.length; i += 1) {
         const stale = expiredBookingSnaps[i];
         if (stale.exists && stale.data()?.status === 'pending_payment') tx.update(expiredBookingRefs[i], { status: 'cancelled', paymentStatus: 'expired', cancelledAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp() });
@@ -1988,9 +1900,9 @@ app.post('/api/barber-bookings', requireFirebaseUser, requireUserPermission('bar
         customerName, customerPhone, localDate: date, startTime, startMinute,
         endTime: barberFormatTime(startMinute + duration), endMinute: startMinute + duration,
         durationMinutes: duration, price: Math.round(price * 100) / 100, currency: 'EGP',
-        paymentMethod, paymentProvider: paymentMethod === 'online' ? 'xpay' : null,
-        paymentStatus: paymentMethod === 'online' ? 'pending' : 'unpaid',
-        status: paymentMethod === 'online' ? 'pending_payment' : 'confirmed',
+        paymentMethod: 'onsite', paymentProvider: null,
+        paymentStatus: 'unpaid',
+        status: 'confirmed',
         paymentHoldExpiresAt: holdExpiresAt, lockIds,
         purgeAt: admin.firestore.Timestamp.fromMillis(purgeAtMs),
         createdAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp()
@@ -2009,7 +1921,7 @@ app.post('/api/barber-bookings', requireFirebaseUser, requireUserPermission('bar
           createdAt: admin.firestore.FieldValue.serverTimestamp()
         });
       }
-      return { id: bookingRef.id, paymentMethod, status: paymentMethod === 'online' ? 'pending_payment' : 'confirmed', price: Math.round(price * 100) / 100, nextBookingAllowedAt: new Date(nowMs + 7 * 24 * 60 * 60 * 1000).toISOString(), purgeAt: new Date(purgeAtMs).toISOString() };
+      return { id: bookingRef.id, paymentMethod: 'onsite', status: 'confirmed', price: Math.round(price * 100) / 100, nextBookingAllowedAt: new Date(nowMs + 7 * 24 * 60 * 60 * 1000).toISOString(), purgeAt: new Date(purgeAtMs).toISOString() };
     });
     return res.status(201).json({ ok: true, booking: result });
   } catch (error) {
@@ -2657,244 +2569,6 @@ app.post('/api/admin/platform-fees/mark-paid', requireFirebaseUser, rateLimit({ 
 
 
 app.post(
-  '/api/payments/xpay/checkout',
-  requireFirebaseUser,
-  requireUserPermission('payments'),
-  rateLimit({ name: 'xpay-checkout', maxRequests: 8, windowMs: 60_000 }),
-  async (req, res) => {
-    try {
-      const orderId = String(req.body?.orderId || '').trim();
-      if (!orderId) return res.status(400).json({ error: 'orderId is required' });
-
-      const config = getFinanceConfig();
-      const xpay = getXPayConfig();
-      if (config.provider !== 'xpay' || !xpay.configured) {
-        return res.status(503).json({ error: 'XPAY_NOT_CONFIGURED' });
-      }
-
-      const db = admin.firestore();
-      const orderRef = db.collection('orders').doc(orderId);
-      const nowMs = Date.now();
-
-      const claim = await db.runTransaction(async tx => {
-        const snap = await tx.get(orderRef);
-        if (!snap.exists) throw new Error('ORDER_NOT_FOUND');
-        const order = snap.data() || {};
-        if (order.userId !== req.user.uid) throw new Error('NOT_ORDER_BUYER');
-        if (order.status !== 'pending') throw new Error('ORDER_NOT_PAYABLE');
-        if (order.paymentStatus === 'paid' && order.financeStatus === 'escrowed') {
-          throw new Error('ORDER_ALREADY_PAID');
-        }
-        if (order.paymentStatus !== 'pending' || order.financeStatus !== 'unfunded') {
-          throw new Error('ORDER_PAYMENT_STATE_INVALID');
-        }
-
-        const expiresAt = order.xpayCheckoutExpiresAt ? Date.parse(order.xpayCheckoutExpiresAt) : 0;
-        if (order.xpayCheckoutUrl && expiresAt > nowMs + 60_000) {
-          return {
-            existing: true,
-            url: order.xpayCheckoutUrl,
-            sessionId: order.xpayCheckoutSessionId || null
-          };
-        }
-
-        if (order.xpayPaymentCreationStatus === 'creating') {
-          const started = Number(order.xpayPaymentCreationStartedAtMs || 0);
-          if (started > nowMs - 120_000) {
-            throw new Error('PAYMENT_CREATION_IN_PROGRESS');
-          }
-        }
-
-        const nextAttempt = Number(order.xpayPaymentAttempt || 0) + 1;
-        const idempotencyKey = `elawamy-order-${orderId}-${nextAttempt}`;
-        tx.update(orderRef, {
-          paymentProvider: 'xpay',
-          xpayPaymentAttempt: nextAttempt,
-          xpayPaymentCreationStatus: 'creating',
-          xpayPaymentCreationStartedAtMs: nowMs,
-          xpayAttemptKey: idempotencyKey,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp()
-        });
-
-        return {
-          existing: false,
-          idempotencyKey,
-          serviceName: String(order.serviceName || 'طلب ElaWamy'),
-          totalPrice: Number(order.totalPrice ?? order.price),
-          email: String(order.userEmail || req.user.email || '')
-        };
-      });
-
-      if (claim.existing) {
-        return res.json({ ok: true, provider: 'xpay', url: claim.url, sessionId: claim.sessionId, reused: true });
-      }
-
-      const returnUrl = String(
-        process.env.XPAY_RETURN_URL || `https://elawamy-8d7e9.web.app/orders?order=${encodeURIComponent(orderId)}&payment=return`
-      ).replace('{ORDER_ID}', encodeURIComponent(orderId));
-      const cancelUrl = String(
-        process.env.XPAY_CANCEL_URL || `https://elawamy-8d7e9.web.app/orders?order=${encodeURIComponent(orderId)}&payment=cancelled`
-      ).replace('{ORDER_ID}', encodeURIComponent(orderId));
-
-      try {
-        const session = await createXPayCheckoutSession({
-          orderId,
-          serviceName: claim.serviceName,
-          totalPrice: claim.totalPrice,
-          returnUrl,
-          cancelUrl,
-          idempotencyKey: claim.idempotencyKey
-        });
-
-        const expiresAt = session?.expiresAt || null;
-        await orderRef.update({
-          paymentProvider: 'xpay',
-          xpayCheckoutSessionId: session?.id || null,
-          xpayCheckoutUrl: session?.url || null,
-          xpayCheckoutExpiresAt: expiresAt,
-          xpayPaymentCreationStatus: 'ready',
-          xpayPaymentCreationStartedAtMs: null,
-          xpayPaymentStatus: session?.paymentStatus || 'unpaid',
-          updatedAt: admin.firestore.FieldValue.serverTimestamp()
-        });
-
-        if (!session?.url) throw new Error('XPAY_CHECKOUT_URL_MISSING');
-        return res.json({ ok: true, provider: 'xpay', url: session.url, sessionId: session.id });
-      } catch (error) {
-        await orderRef.update({
-          xpayPaymentCreationStatus: 'failed',
-          xpayPaymentCreationStartedAtMs: null,
-          xpayLastErrorCode: error?.code || 'xpay_error',
-          xpayLastErrorRequestId: error?.requestId || null,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp()
-        }).catch(() => {});
-        throw error;
-      }
-    } catch (error) {
-      console.error('XPAY CHECKOUT ERROR:', error?.code || error?.message, error?.requestId || '');
-      const status = {
-        ORDER_NOT_FOUND: 404,
-        NOT_ORDER_BUYER: 403,
-        ORDER_NOT_PAYABLE: 409,
-        ORDER_ALREADY_PAID: 409,
-        ORDER_PAYMENT_STATE_INVALID: 409,
-        PAYMENT_CREATION_IN_PROGRESS: 409,
-        XPAY_NOT_CONFIGURED: 503,
-        XPAY_CHECKOUT_URL_MISSING: 502,
-        INVALID_ORDER_TOTAL: 409
-      }[error?.message] || error?.status || 500;
-      const code = error?.code || error?.message || 'XPAY_CHECKOUT_ERROR';
-      return res.status(status).json({
-        error: status >= 500 ? 'تعذر بدء الدفع عبر XPay.' : code
-      });
-    }
-  }
-);
-
-app.post('/api/webhooks/xpay', async (req, res) => {
-  try {
-    const signature = req.headers['xpay-signature'];
-    const rawBody = req.body;
-    const verified = verifyXPaySignature(rawBody, signature);
-    if (!verified.valid) {
-      return res.status(400).send('invalid signature');
-    }
-
-    const event = verified.event || {};
-    const eventId = String(event.id || '').trim();
-    if (!eventId) return res.status(400).send('missing event id');
-
-    const db = admin.firestore();
-    const eventRef = db.collection('xpayWebhookEvents').doc(eventId);
-    const previous = await eventRef.get();
-    if (previous.exists && previous.data()?.status === 'processed') {
-      return res.status(200).send('ok');
-    }
-
-    const object = event?.data?.object || {};
-    switch (event.type) {
-      case 'checkout.session.completed':
-      case 'checkout.session.async_payment_succeeded': {
-        if (object.paymentStatus === 'paid') {
-          const isBarberBookingPayment = object?.metadata?.context === 'barber_booking';
-          const result = isBarberBookingPayment
-            ? await barberConfirmXPayPayment(db, object)
-            : await confirmXPayPayment({ db, session: object });
-          if (isBarberBookingPayment) {
-            if (result?.needsRefund) {
-              const paymentIntentId = String(object?.paymentIntent?.id || '').trim();
-              if (!paymentIntentId) throw new Error('BARBER_LATE_PAYMENT_REFUND_REQUIRES_PAYMENT_INTENT');
-              await createXPayRefund({ paymentIntentId, orderId: String(result.bookingId), reason: 'requested_by_customer' });
-            }
-            break;
-          }
-          try {
-            const notificationId = `payment_received__${result.orderId}`;
-            const orderSnap = await db.collection('orders').doc(result.orderId).get();
-            if (orderSnap.exists) {
-              const order = orderSnap.data() || {};
-              await db.collection('notifications').doc(notificationId).set({
-                userId: order.sellerId,
-                type: 'payment_received',
-                title: 'تم دفع الطلب',
-                body: 'تم تأكيد الدفع للطلب ويمكنك البدء في التنفيذ.',
-                orderId: result.orderId,
-                read: false,
-                createdAt: admin.firestore.FieldValue.serverTimestamp()
-              });
-            }
-          } catch (notificationError) {
-            console.error('XPAY PAYMENT NOTIFICATION ERROR:', notificationError);
-          }
-        }
-        break;
-      }
-
-      case 'checkout.session.async_payment_failed':
-        if (object?.metadata?.context === 'barber_booking') await barberFailXPayPayment(db, object, 'async_payment_failed');
-        else await markXPayPaymentFailed({ db, session: object, reason: 'async_payment_failed' });
-        break;
-
-      case 'checkout.session.expired':
-        if (object?.metadata?.context === 'barber_booking') await barberFailXPayPayment(db, object, 'checkout_expired');
-        else await markXPayPaymentFailed({ db, session: object, reason: 'checkout_expired' });
-        break;
-
-      case 'refund.created':
-        if (object.status === 'succeeded') {
-          await recordXPayRefund({ db, refund: object });
-        }
-        break;
-
-      case 'charge.refunded': {
-        const refund = Array.isArray(object.refunds) ? object.refunds[object.refunds.length - 1] : null;
-        if (refund?.status === 'succeeded') {
-          await recordXPayRefund({ db, refund });
-        }
-        break;
-      }
-
-      default:
-        break;
-    }
-
-    await eventRef.set({
-      eventId,
-      type: String(event.type || ''),
-      livemode: Boolean(event.livemode),
-      status: 'processed',
-      processedAt: admin.firestore.FieldValue.serverTimestamp()
-    }, { merge: true });
-
-    return res.status(200).send('ok');
-  } catch (error) {
-    console.error('XPAY WEBHOOK ERROR:', error?.message, error?.requestId || '');
-    return res.status(500).send('webhook processing failed');
-  }
-});
-
-
-app.post(
   '/api/payments/demo/confirm',
   requireFirebaseUser,
   requireUserPermission('payments'),
@@ -3029,30 +2703,6 @@ app.post(
         return res.json(pointsRefund);
       }
 
-      if (getFinanceConfig().provider === 'xpay' && order.paymentProvider === 'xpay' && order.paymentStatus === 'paid') {
-        const begin = await beginXPayRefund({ db, uid: req.user.uid, orderId });
-        if (begin.alreadyRefunded) return res.json(begin);
-        if (begin.refundPending) {
-          try {
-            const refund = await createXPayRefund({
-              paymentIntentId: begin.paymentIntentId,
-              orderId
-            });
-            const finalRefund = refund?.status === 'succeeded'
-              ? await recordXPayRefund({ db, refund })
-              : { ok: true, refundPending: true, orderId, refundId: refund?.id || null };
-            return res.json(finalRefund);
-          } catch (refundError) {
-            await db.collection('orders').doc(orderId).update({
-              xpayRefundStatus: 'failed',
-              xpayRefundError: refundError?.code || 'XPAY_REFUND_ERROR',
-              updatedAt: admin.firestore.FieldValue.serverTimestamp()
-            }).catch(() => {});
-            throw refundError;
-          }
-        }
-      }
-
       const result = await cancelOrder({
         db,
         uid: req.user.uid,
@@ -3070,9 +2720,7 @@ app.post(
         DIRECT_PAYMENT_REFUND_REQUIRED: 409,
         INVALID_FINANCIAL_DATA: 409,
         SELLER_PENDING_BALANCE_MISMATCH: 409,
-        XPAY_PAYMENT_INTENT_MISSING: 409,
-        XPAY_PAYMENT_PENDING_CANNOT_CANCEL: 409,
-        XPAY_NOT_CONFIGURED: 503,
+        LEGACY_EXTERNAL_PAYMENT_REVIEW_REQUIRED: 409,
         ORDER_REFUND_STATE_INVALID: 409,
         INVALID_POINTS_ORDER: 409,
         POINTS_ESCROW_MISMATCH: 409
@@ -4481,7 +4129,7 @@ const ELAWAMY_AI_TEAM_GROUPS = [
     roles: [
       ['node_backend', 'مهندس Node.js', 'يراجع وحدات الخادم والتزامن وإدارة الموارد والأخطاء.'],
       ['api_contracts', 'مهندس عقود API', 'يراجع المدخلات والمخرجات والحالات ورموز HTTP والتوافق الخلفي.'],
-      ['integration_engineer', 'مهندس التكاملات', 'يراجع تكامل Firebase وSupabase وXPay والخدمات الخارجية.'],
+      ['integration_engineer', 'مهندس التكاملات', 'يراجع تكامل Firebase وSupabase وخدمات الدفع الخارجية المعتمدة.'],
       ['background_jobs', 'مهندس المهام الخلفية', 'يراجع الطوابير والمهام المجدولة وإعادة المحاولة ومنع التكرار.'],
       ['backend_reliability', 'مهندس موثوقية الخادم', 'يراجع المهلات وحدود الطلبات والسجلات والتعافي من الأعطال.'],
       ['api_security', 'مراجع أمان API', 'يراجع المصادقة والتفويض والتحقق من ملكية الموارد.'],
@@ -4657,7 +4305,10 @@ async function requestElaWamyOpenRouterReview({ prompt, systemInstruction, maxTo
   );
   const fallbackModels = await discoverElaWamyOpenRouterFreeZdrModels({
     apiKey,
-    preferredModels
+    preferredModels,
+    // OpenRouter's chat-completions router accepts at most three model IDs per request.
+    // Keep the larger discovery pool available, but cap this actual provider request.
+    maxModels: 3
   });
   const safeReasoningEffort = ['minimal', 'low', 'medium', 'high'].includes(String(reasoningEffort).toLowerCase())
     ? String(reasoningEffort).toLowerCase()

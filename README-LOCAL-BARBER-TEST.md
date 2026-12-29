@@ -13,17 +13,16 @@ firebase emulators:start --project elawamy-8d7e9 --only auth,firestore,hosting
 
 This starts local emulators only. Do not run `firebase deploy` during testing. The project ID matches the existing Firebase configuration, but Auth, Firestore and Hosting are directed to local emulator ports.
 
-## 2. Start the local API with XPay disabled
+## 2. Start the local API
 
-In another terminal, run this exact command. It masks XPay keys for this process so tests cannot create an online checkout session:
+In another terminal, run this command. Salon bookings are onsite-cash only and do not create online payment sessions.
 
 ```bash
 cd ~/elawamy/server || exit 1
 NODE_ENV=development \
+PAYMENTS_PROVIDER=unconfigured \
 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 \
-XPAY_SECRET_KEY= \
-XPAY_WEBHOOK_SECRET= \
 npm start
 ```
 
@@ -50,7 +49,7 @@ The integration test first checks that the API explicitly reports both local emu
 
 ## 4. Open the local page
 
-Open `http://127.0.0.1:5000/barbers` in the same Android device's browser. Local page requests go to local port 3000, and local login goes to Auth Emulator on port 9099. The production website and production API are unchanged by this patch. Online checkout is deliberately disabled in this test.
+Open `http://127.0.0.1:5000/barbers` in the same Android device's browser. Local page requests go to local port 3000, and local login goes to Auth Emulator on port 9099. The production website and production API are unchanged by this patch. Online payments are not part of this test; salon bookings use onsite cash only.
 
 The temporary test user, its local-only admin custom claim, and test salon are stored in the local emulators only. They are not production records. No deployment is performed by this patch or test script.
 

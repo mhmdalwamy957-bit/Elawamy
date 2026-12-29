@@ -115,7 +115,7 @@ async function main() {
 
   const config = await api('/api/barber-bookings/payment-config', { token });
   assert(config.status === 200 && config.data.onlineAvailable === false,
-    'Safety stop: online payment is not confirmed disabled. Restart the local server with XPAY_SECRET_KEY= and XPAY_WEBHOOK_SECRET=; no shop was created.');
+    'Safety stop: online payment is not confirmed disabled. Restart the local server with PAYMENTS_PROVIDER=unconfigured; no shop was created.');
   console.log('PASS: local test server confirms online payment is disabled.');
 
   const shopResult = await api('/api/barbershops', {
