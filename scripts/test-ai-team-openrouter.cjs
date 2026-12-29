@@ -265,7 +265,7 @@ const assert = require('node:assert/strict');
   assert.match(serverSource, /batchStart \+= 4/);
   assert.match(serverSource, /isElaWamyOpenRouterRetryableError\(error\)/);
   assert.match(serverSource, /await discoverElaWamyOpenRouterFreeZdrModels/);
-  assert.match(serverSource, /preferredModels,\\s*maxModels:\\s*3/,
+  assert.match(serverSource, /preferredModels,\s*maxModels:\s*3/,
     'The live OpenRouter request must pass an explicit three-model ceiling to discovery.');
   assert.match(serverSource, /process\.env\.OPENROUTER_REVIEW_MODEL \|\| 'openrouter\/free'/);
   assert.match(serverSource, /data_collection:\s*'deny'/);
