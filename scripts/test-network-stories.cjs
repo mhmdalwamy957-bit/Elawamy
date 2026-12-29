@@ -49,6 +49,47 @@ const { pathToFileURL } = require('node:url');
   assert.equal(stories.networkStoryExpiryMs(24, 1000), 86401000);
   assert.throws(() => stories.networkStoryExpiryMs(0, 1000), /INVALID_NETWORK_STORY_DURATION/);
   assert.throws(() => stories.networkStoryExpiryMs(8641, 1000), /INVALID_NETWORK_STORY_DURATION/);
+  const removedStoryRefs = [];
+  let cleanupCommitted = false;
+  const fakeDb = {
+    collection(name) {
+      assert.equal(name, 'networkStories');
+      return {
+        where(field, operator, value) {
+          assert.equal(field, 'expiresAt');
+          assert.equal(operator, '<=');
+          assert.ok(value instanceof Date);
+          return {
+            limit(value) {
+              assert.equal(value, 500);
+              return {
+                async get() {
+                  return {
+                    size: 2,
+                    docs: [{ ref: 'expired-a' }, { ref: 'expired-b' }]
+                  };
+                }
+              };
+            }
+          };
+        }
+      };
+    },
+    batch() {
+      return {
+        delete(ref) { removedStoryRefs.push(ref); },
+        async commit() { cleanupCommitted = true; }
+      };
+    }
+  };
+  const removedCount = await stories.cleanupExpiredNetworkStories(fakeDb, 999);
+  assert.equal(removedCount, 2);
+  assert.deepEqual(removedStoryRefs, ['expired-a', 'expired-b']);
+  assert.equal(cleanupCommitted, true);
+  assert.equal(await stories.cleanupExpiredNetworkStories({
+    collection() { return { where() { return { limit() { return { get: async () => ({ size: 0, docs: [] }) }; } }; } }; },
+    batch() { throw new Error('Empty cleanup must not create a batch'); }
+  }), 0);
 
   assert.match(html, /id="networkStories"/, 'story rail section must exist');
   assert.match(html, /id="networkStoryForm"/, 'story composer form must exist');
@@ -78,7 +119,7 @@ const { pathToFileURL } = require('node:url');
   const ruleEnd = rules.indexOf('match /communityPosts/{postId}', ruleStart);
   assert.ok(ruleStart >= 0 && ruleEnd > ruleStart);
   const storyRules = rules.slice(ruleStart, ruleEnd);
-  assert.match(storyRules, /resource\.data\.expiresAt > request\.time/, 'expired stories must no longer be readable');
+  assert.match(storyRules, /allow read: if signedIn\(\) && resource\.data\.expiresAt is timestamp/, 'only signed-in members may read story records');
   assert.match(storyRules, /allow create, update: if false/, 'clients must not forge or extend story expiry');
   assert.match(storyRules, /resource\.data\.authorId == request\.auth\.uid/, 'only each story owner may delete it');
   assert.ok(indexes.indexes.some(index => index.collectionGroup === 'networkStories'
@@ -88,6 +129,7 @@ const { pathToFileURL } = require('node:url');
   assert.match(firestoreTests, /networkStories\/story-active/, 'Firestore rules tests must seed an active story');
   assert.match(firestoreTests, /networkStories\/story-expired/, 'Firestore rules tests must seed an expired story');
   assert.match(firestoreTests, /Network story feed must return only active stories/, 'Firestore rules tests must query active stories');
+  assert.match(server, /cleanupExpiredNetworkStories/, 'scheduled cleanup must purge expired story records');
   assert.equal(packageJson.scripts['test:network'], 'node scripts/test-network.cjs && node scripts/test-network-stories.cjs');
   assert.match(ci, /npm run test:network/, 'CI must run network story tests');
   assert.match(deploy, /npm run test:network/, 'production deploy must run network story tests');
