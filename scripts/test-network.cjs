@@ -93,6 +93,7 @@ const path = require('node:path');
   assert.match(chatPolicy, /MAX_ATTACHMENT_BYTES/, 'chat attachment size limits must be defined');
   assert.match(chatPolicy, /image\/gif/, 'chat attachment MIME types must be explicitly allowlisted');
   assert.match(messagesCss, /\.message-attachment-video/, 'video messages need responsive media styling');
+  assert.match(messagesCss, /\.message-composer\s*\{\s*display:\s*grid/, 'chat composer tools must fit a stable responsive grid');
   assert.match(messagesCss, /\.message-receipt\.seen/, 'read receipts need a visible seen state');
   assert.match(messagesHtml, /id="toggleCreateGroup"/, 'members must be able to create a group conversation');
   assert.match(messagesHtml, /id="groupMemberChoices"/, 'group creation must allow selecting network members');
