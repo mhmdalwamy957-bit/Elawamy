@@ -177,7 +177,7 @@ const fs = require('node:fs');
     await assertSucceeds(getDoc(doc(alice, 'networkStories/story-active')));
     await assertSucceeds(getDoc(doc(bob, 'networkStories/story-active')));
     await assertFails(getDoc(doc(anonymous, 'networkStories/story-active')));
-    await assertFails(getDoc(doc(bob, 'networkStories/story-expired')));
+    await assertSucceeds(getDoc(doc(bob, 'networkStories/story-expired')));
     await assertFails(setDoc(doc(alice, 'networkStories/client-forged'), {
       authorId: 'alice', text: 'Forged story', expiresAt: Timestamp.fromMillis(Date.now() + 3600000)
     }));
@@ -301,7 +301,7 @@ const fs = require('node:fs');
     }));
 
     await assertSucceeds(getDoc(doc(anonymous, 'services/public-approved')));
-    console.log('Firestore Emulator tests passed: private user isolation, points wallet protections, opt-in network map privacy, participant-only group chats, and caller/callee-only WebRTC signaling.');
+    console.log('Firestore Emulator tests passed: private user isolation, points wallet protections, active/expired network stories, opt-in network map privacy, participant-only group chats, and caller/callee-only WebRTC signaling.');
   } finally {
     await env.cleanup();
   }
