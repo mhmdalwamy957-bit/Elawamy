@@ -210,16 +210,16 @@ function renderStories() {
     const theme = storyBackground(latest.background);
     const preview = String(latest.text || '').slice(0, 68);
     const ownLabel = group.authorId === currentUser?.uid ? 'قصتك' : name;
-    return \`
-      <button class="network-story-card" type="button" data-story-author="\${escapeNetworkText(group.authorId)}">
-        <span class="network-story-ring" data-background="\${theme}">
-          <span class="network-story-avatar">\${escapeNetworkText(initial)}</span>
-          <span class="network-story-count">\${group.stories.length}</span>
+    return `
+      <button class="network-story-card" type="button" data-story-author="${escapeNetworkText(group.authorId)}">
+        <span class="network-story-ring" data-background="${theme}">
+          <span class="network-story-avatar">${escapeNetworkText(initial)}</span>
+          <span class="network-story-count">${group.stories.length}</span>
         </span>
-        <strong>\${escapeNetworkText(ownLabel)}</strong>
-        <span class="network-story-card-preview">\${escapeNetworkText(preview)}</span>
-        <small>\${escapeNetworkText(storyRemainingLabel(latest.expiresAt, now))}</small>
-      </button>\`;
+        <strong>${escapeNetworkText(ownLabel)}</strong>
+        <span class="network-story-card-preview">${escapeNetworkText(preview)}</span>
+        <small>${escapeNetworkText(storyRemainingLabel(latest.expiresAt, now))}</small>
+      </button>`;
   }).join('');
 }
 
@@ -269,9 +269,9 @@ function renderStoryViewer() {
     storyViewerContent.textContent = String(story.text || '');
   }
   if (storyProgress) {
-    storyProgress.innerHTML = viewingStoryGroup.map((item, index) => \`
-      <span class="network-story-progress-track"><span class="network-story-progress-fill \${index <= viewingStoryIndex ? 'done' : ''}"></span></span>
-    \`).join('');
+    storyProgress.innerHTML = viewingStoryGroup.map((item, index) => `
+      <span class="network-story-progress-track"><span class="network-story-progress-fill ${index <= viewingStoryIndex ? 'done' : ''}"></span></span>
+    `).join('');
   }
   if (storyPreviousButton) storyPreviousButton.disabled = viewingStoryIndex <= 0;
   if (storyNextButton) storyNextButton.disabled = viewingStoryIndex >= viewingStoryGroup.length - 1;
@@ -392,11 +392,11 @@ storyForm?.addEventListener('submit', async event => {
   storyMessage.textContent = 'جاري نشر الحالة...';
   try {
     const token = await currentUser.getIdToken(true);
-    const response = await fetch(\`\${API_BASE}/api/network/stories\`, {
+    const response = await fetch(`${API_BASE}/api/network/stories`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: \`Bearer \${token}\`
+        Authorization: `Bearer ${token}`
       },
       body: JSON.stringify({
         text,
