@@ -1359,6 +1359,17 @@ service cloud.firestore {
       allow delete: if signedIn() && request.auth.uid == userId;
     }
 
+    // Stories are created by the authenticated API so duration and expiry use server time.
+    // Signed-in network members can read only stories that have not expired.
+    match /networkStories/{storyId} {
+      allow read: if signedIn()
+        && resource.data.expiresAt is timestamp
+        && resource.data.expiresAt > request.time;
+      allow create, update: if false;
+      allow delete: if signedIn()
+        && resource.data.authorId == request.auth.uid;
+    }
+
     match /communityPosts/{postId} {
       allow read: if true;
       allow create: if signedIn()
