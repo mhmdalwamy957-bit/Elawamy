@@ -139,6 +139,14 @@ const assert = require('node:assert/strict');
   });
   assert.equal(selectedEightyModels.length, 80, 'Runtime discovery must expose at most 80 eligible free model routes.');
 
+  const selectedThreeModels = selectElaWamyOpenRouterFreeZdrModels(largeFreeCatalog, {
+    preferredModels: ['openrouter/free'],
+    maxModels: 3
+  });
+  assert.equal(selectedThreeModels.length, 3, 'Every OpenRouter chat-completions request must stay within the provider limit of three models.');
+  assert.equal(selectedThreeModels[0], 'openrouter/free', 'Keep the adaptive free router as the first model choice.');
+  assert.ok(selectedThreeModels.every(model => model === 'openrouter/free' || model.endsWith(':free')));
+
   assert.deepEqual(
     selectElaWamyOpenRouterFreeZdrModels(catalogModels, {
       preferredModels: ['openrouter/free', 'provider/preferred-zdr:free', 'provider/missing:free']
@@ -257,6 +265,8 @@ const assert = require('node:assert/strict');
   assert.match(serverSource, /batchStart \+= 4/);
   assert.match(serverSource, /isElaWamyOpenRouterRetryableError\(error\)/);
   assert.match(serverSource, /await discoverElaWamyOpenRouterFreeZdrModels/);
+  assert.match(serverSource, /preferredModels,\\s*maxModels:\\s*3/,
+    'The live OpenRouter request must pass an explicit three-model ceiling to discovery.');
   assert.match(serverSource, /process\.env\.OPENROUTER_REVIEW_MODEL \|\| 'openrouter\/free'/);
   assert.match(serverSource, /data_collection:\s*'deny'/);
   assert.match(serverSource, /allow_fallbacks:\s*true/);
