@@ -57,3 +57,17 @@ export function networkStoryDurationLabel(durationUnit, durationValue) {
   if (durationUnit === 'months') label = value === 1 ? 'شهر واحد' : value === 2 ? 'شهرين' : value >= 3 && value <= 10 ? value + ' أشهر' : value + ' شهرًا';
   return label + (durationUnit === 'months' ? ' (الشهر = 30 يومًا)' : '');
 }
+
+export async function cleanupExpiredNetworkStories(db, limit = 250) {
+  const boundedLimit = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 250;
+  const expired = await db.collection('networkStories')
+    .where('expiresAt', '<=', new Date())
+    .limit(boundedLimit)
+    .get();
+
+  if (!expired.size) return 0;
+  const batch = db.batch();
+  expired.docs.forEach(snapshot => batch.delete(snapshot.ref));
+  await batch.commit();
+  return expired.size;
+}
