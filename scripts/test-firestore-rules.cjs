@@ -198,7 +198,8 @@ const fs = require('node:fs');
       throw new Error('A member must be able to list only their own active stories for privacy cleanup.');
     }
     await assertSucceeds(deleteDoc(doc(alice, 'networkStories/story-active')));
-    await assertFails(getDoc(doc(bob, 'networkStories/story-active')));
+    const deletedStory = await getDoc(doc(bob, 'networkStories/story-active'));
+    if (deletedStory.exists()) throw new Error('A deleted story must disappear from every member feed.');
 
     // World-map locations are separate, approximate, opt-in records.
     await assertSucceeds(getDoc(doc(alice, 'networkMapLocations/alice')));
