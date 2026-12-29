@@ -135,7 +135,9 @@ function row(o, sellerView = false, files = []) {
   }
 
   if (sellerView && o.status === 'pending' && o.paymentStatus !== 'paid') {
-    if (o.paymentProvider === 'direct_transfer' && o.directPaymentStatus === 'buyer_submitted') {
+    if (o.paymentProvider === 'xpay' && o.paymentStatus === 'pending') {
+      action = `<span class="status pending-payment">عملية دفع سابقة تحتاج مراجعة الدعم قبل بدء التنفيذ.</span>`;
+    } else if (o.paymentProvider === 'direct_transfer' && o.directPaymentStatus === 'buyer_submitted') {
       action = `
         <div class="notice-box"><strong>تم إرسال إثبات دفع مباشر.</strong><p class="muted">راجع مرجع التحويل ثم أكد الاستلام إذا وصل المبلغ فعلًا.</p></div>
         <button class="btn small" data-status="confirm_direct" data-id="${esc(o.id)}">تأكيد استلام الدفع</button>
@@ -147,16 +149,19 @@ function row(o, sellerView = false, files = []) {
   }
 
   if (!sellerView && o.status === 'pending') {
-    if (o.paymentStatus === 'pending') {
+    if (o.paymentProvider === 'xpay' && o.paymentStatus === 'pending') {
+      action = `<span class="status pending-payment">عملية دفع سابقة تحتاج مراجعة الدعم؛ لا تعِد الدفع أو تلغِ الطلب الآن.</span>`;
+    } else if (o.paymentStatus === 'pending') {
       if (o.paymentProvider === 'direct_transfer' && o.directPaymentStatus === 'buyer_submitted') {
         action = `<span class="status pending-payment">تم إرسال مرجع التحويل — بانتظار تأكيد البائع</span>`;
       } else {
+        const legacyPaymentReview = o.paymentProvider === 'xpay' && o.paymentStatus === 'pending';
         const paymentUnavailable = financeConfig.configured === false
-          || !['xpay', 'direct_transfer', 'demo'].includes(financeConfig.provider);
-        const payButton = paymentUnavailable
-          ? `<button class="btn small" type="button" disabled title="الدفع غير متاح حتى يتم تأكيد الإعدادات">الدفع غير متاح مؤقتًا</button>`
-          : financeConfig.provider === 'xpay'
-            ? `<button class="btn small" data-status="pay" data-id="${esc(o.id)}">دفع عبر XPay</button>`
+          || !['direct_transfer', 'demo'].includes(financeConfig.provider);
+        const payButton = legacyPaymentReview
+          ? `<span class="status pending-payment">عملية دفع سابقة تحتاج مراجعة الدعم قبل الإلغاء أو إعادة الدفع.</span>`
+          : paymentUnavailable
+            ? `<button class="btn small" type="button" disabled title="الدفع غير متاح حتى يتم تأكيد الإعدادات">الدفع غير متاح مؤقتًا</button>`
             : financeConfig.provider === 'direct_transfer'
               ? `<button class="btn small" data-status="pay" data-id="${esc(o.id)}">الدفع عبر Vodafone Cash</button>`
               : `<button class="btn small" data-status="pay" data-id="${esc(o.id)}">دفع تجريبي</button>`;
@@ -535,7 +540,7 @@ async function load(user) {
         try {
           if (nextStatus === 'pay') {
             if (financeConfig.configured === false
-              || !['xpay', 'direct_transfer', 'demo'].includes(financeConfig.provider)) {
+              || !['direct_transfer', 'demo'].includes(financeConfig.provider)) {
               throw new Error('الدفع غير متاح مؤقتًا لأن إعدادات مزود الدفع غير مؤكدة.');
             }
             btn.disabled = true;
@@ -581,9 +586,7 @@ async function load(user) {
               return;
             }
 
-            const endpoint = financeConfig.provider === 'xpay'
-              ? `${API_BASE}/api/payments/xpay/checkout`
-              : `${API_BASE}/api/payments/demo/confirm`;
+            const endpoint = `${API_BASE}/api/payments/demo/confirm`;
             const response = await fetch(endpoint, {
               method: 'POST',
               headers: {
@@ -594,12 +597,6 @@ async function load(user) {
             });
             const result = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(result.error || 'تعذر بدء الدفع');
-
-            if (financeConfig.provider === 'xpay') {
-              if (!result.url) throw new Error('لم يتم إنشاء رابط الدفع.');
-              window.location.href = result.url;
-              return;
-            }
 
             alert(`تم الدفع تجريبيًا بنجاح. عمولة العوامي: ${Number(result.platformFee || 0).toLocaleString('ar-EG')} ج.م`);
             await load(user);
@@ -644,7 +641,7 @@ async function load(user) {
           }
 
           if (nextStatus === 'cancelled') {
-            const confirmed = confirm(financeConfig.provider === 'xpay' ? 'هل تريد إلغاء الطلب؟ سيتم طلب استرداد المبلغ عبر XPay إذا كان الطلب مدفوعًا.' : financeConfig.provider === 'direct_transfer' ? 'هل تريد إلغاء الطلب؟ بعد الدفع المباشر لا يوجد رد آلي؛ قد تحتاج لفتح نزاع/دعم لاسترداد المبلغ.' : 'هل تريد إلغاء الطلب؟ سيتم رد المبلغ في وضع الدفع التجريبي إذا كان الطلب مدفوعًا.');
+            const confirmed = confirm(financeConfig.provider === 'direct_transfer' ? 'هل تريد إلغاء الطلب؟ بعد الدفع المباشر لا يوجد رد آلي؛ قد تحتاج لفتح نزاع/دعم لاسترداد المبلغ.' : 'هل تريد إلغاء الطلب؟ سيتم رد المبلغ في وضع الدفع التجريبي إذا كان الطلب مدفوعًا.');
             if (!confirmed) return;
             btn.disabled = true;
             const token = await getIdToken(user, true);
