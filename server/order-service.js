@@ -184,6 +184,11 @@ export async function createOrder({
   );
 
   const totalPrice = basePrice + extrasTotal;
+
+  // The unified points wallet only supports whole EGP values (1 point = 1 EGP).
+  if (!Number.isSafeInteger(totalPrice) || totalPrice < 1) {
+    throw new Error('INVALID_POINTS_AMOUNT');
+  }
   const deliveryDays =
     baseDeliveryDays + extrasDeliveryDays;
 
