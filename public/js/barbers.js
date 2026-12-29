@@ -459,16 +459,18 @@ function renderFinanceReport() {
   const report = summarizeBarberFinance(financeReportBookings);
   const stats = [
     ['قيمة الخدمات المنفذة', `${money(report.serviceValue)} ج.م`, `${report.completedCount} خدمة مكتملة`],
-    ['التحصيل المؤكد', `${money(report.collected)} ج.م`, 'من الحجوزات غير الملغاة'],
-    ['مستحق عن خدمات منفذة', `${money(report.outstanding)} ج.م`, `${report.outstandingCount} خدمة غير محصّلة`],
+    ['نقاط صافي الصالون المحررة', `${money(report.releasedPoints)} نقطة`, 'بعد تنفيذ الخدمة وخصم عمولة المنصة'],
+    ['نقاط معلّقة حتى التنفيذ', `${money(report.pendingPoints)} نقطة`, `${report.pendingPointsCount} حجز ينتظر إنهاء الخدمة`],
+    ['تحصيل نقدي تاريخي', `${money(report.collected)} ج.م`, 'من الحجوزات النقدية القديمة فقط'],
+    ['مستحق نقدي تاريخي', `${money(report.outstanding)} ج.م`, `${report.outstandingCount} حجز قديم غير محصّل`],
     ['إجمالي الحجوزات', report.bookingCount, 'كل الحالات خلال الفترة'],
     ['ملغي / لم يحضر', `${report.cancelledCount} / ${report.noShowCount}`, 'لا تُحسب كخدمة منفذة'],
     ['بانتظار تسجيل الحضور', report.pendingAttendanceCount, 'حجز مؤكد بلا حالة حضور']
   ];
   $('financeReportStats').innerHTML = stats.map(([label, value, detail]) => `<article class="barber-operations-stat"><span>${esc(label)}</span><strong>${esc(value)}</strong><small>${esc(detail)}</small></article>`).join('');
-  renderFinanceTable('financeByBarber', ['الحلاق', 'مواعيد غير ملغاة', 'خدمات منفذة', 'قيمة المنفّذ', 'المحصّل', 'مستحق'], report.barberTotals.map(item => [item.name, item.bookingCount, item.completedCount, `${money(item.serviceValue)} ج.م`, `${money(item.collected)} ج.م`, `${money(item.outstanding)} ج.م`]), 'لا توجد حجوزات للحلاقين في هذه الفترة.');
-  renderFinanceTable('financeByService', ['الخدمة', 'مواعيد غير ملغاة', 'خدمات منفذة', 'قيمة المنفّذ', 'المحصّل', 'مستحق'], report.serviceTotals.map(item => [item.name, item.bookingCount, item.completedCount, `${money(item.serviceValue)} ج.م`, `${money(item.collected)} ج.م`, `${money(item.outstanding)} ج.م`]), 'لا توجد خدمات مسجلة في هذه الفترة.');
-  renderFinanceTable('financeByDay', ['التاريخ', 'مواعيد غير ملغاة', 'خدمات منفذة', 'قيمة المنفّذ', 'المحصّل', 'مستحق'], report.dayTotals.map(item => [item.date, item.bookingCount, item.completedCount, `${money(item.serviceValue)} ج.م`, `${money(item.collected)} ج.م`, `${money(item.outstanding)} ج.م`]), 'لا توجد بيانات يومية لهذه الفترة.');
+  renderFinanceTable('financeByBarber', ['الحلاق', 'مواعيد غير ملغاة', 'خدمات منفذة', 'قيمة المنفّذ', 'نقاط محررة', 'نقاط معلّقة', 'نقدي تاريخي'], report.barberTotals.map(item => [item.name, item.bookingCount, item.completedCount, `${money(item.serviceValue)} ج.م`, `${money(item.releasedPoints)} نقطة`, `${money(item.pendingPoints)} نقطة`, `${money(item.outstanding)} ج.م`]), 'لا توجد حجوزات للحلاقين في هذه الفترة.');
+  renderFinanceTable('financeByService', ['الخدمة', 'مواعيد غير ملغاة', 'خدمات منفذة', 'قيمة المنفّذ', 'المحصّل', 'مستحق'], report.serviceTotals.map(item => [item.name, item.bookingCount, item.completedCount, `${money(item.serviceValue)} ج.م`, `${money(item.releasedPoints)} نقطة`, `${money(item.pendingPoints)} نقطة`, `${money(item.outstanding)} ج.م`]), 'لا توجد خدمات مسجلة في هذه الفترة.');
+  renderFinanceTable('financeByDay', ['التاريخ', 'مواعيد غير ملغاة', 'خدمات منفذة', 'قيمة المنفّذ', 'المحصّل', 'مستحق'], report.dayTotals.map(item => [item.date, item.bookingCount, item.completedCount, `${money(item.serviceValue)} ج.م`, `${money(item.releasedPoints)} نقطة`, `${money(item.pendingPoints)} نقطة`, `${money(item.outstanding)} ج.م`]), 'لا توجد بيانات يومية لهذه الفترة.');
   $('exportFinanceReport').disabled = financeReportBookings.length === 0;
 }
 async function loadFinanceReport() {
