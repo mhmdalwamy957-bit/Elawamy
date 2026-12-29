@@ -50,13 +50,10 @@ export function networkStoryExpiryMs(durationHours, nowMs = Date.now()) {
 
 export function networkStoryDurationLabel(durationUnit, durationValue) {
   const value = Number(durationValue);
-  const units = { hours: 'ساعة', days: 'يوم', months: 'شهر' };
-  if (!Number.isSafeInteger(value) || value < 1 || !units[durationUnit]) return '';
-  const label = units[durationUnit];
-  const plural = durationUnit === 'hours'
-    ? value === 2 ? 'ساعتين' : value >= 3 && value <= 10 ? 'ساعات' : 'ساعة'
-    : durationUnit === 'days'
-      ? value === 2 ? 'يومين' : value >= 3 && value <= 10 ? 'أيام' : 'يوم'
-      : value === 2 ? 'شهرين' : value >= 3 && value <= 10 ? 'أشهر' : 'شهر';
-  return (value === 1 ? label : plural) + (durationUnit === 'months' ? ' (الشهر = 30 يومًا)' : '');
+  if (!Number.isSafeInteger(value) || value < 1 || !NETWORK_STORY_DURATION_LIMITS[durationUnit]) return '';
+  let label = '';
+  if (durationUnit === 'hours') label = value === 1 ? 'ساعة واحدة' : value === 2 ? 'ساعتين' : value >= 3 && value <= 10 ? value + ' ساعات' : value + ' ساعة';
+  if (durationUnit === 'days') label = value === 1 ? 'يوم واحد' : value === 2 ? 'يومين' : value >= 3 && value <= 10 ? value + ' أيام' : value + ' يومًا';
+  if (durationUnit === 'months') label = value === 1 ? 'شهر واحد' : value === 2 ? 'شهرين' : value >= 3 && value <= 10 ? value + ' أشهر' : value + ' شهرًا';
+  return label + (durationUnit === 'months' ? ' (الشهر = 30 يومًا)' : '');
 }
