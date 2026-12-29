@@ -269,6 +269,9 @@ const fs = require('node:fs');
     await assertFails(updateDoc(doc(privateMember, 'conversations/direct-alice-bob/messages/direct-message-one'), {
       'reactions.private-member': '❤️'
     }));
+    await assertSucceeds(updateDoc(doc(bob, 'conversations/direct-alice-bob/messages/direct-message-two'), {
+      text: '', deleted: true, deletedAt: serverTimestamp()
+    }));
     await assertSucceeds(setDoc(doc(bob, 'conversations/direct-alice-bob/messages/direct-image'), {
       senderId: 'bob', text: '', type: 'image',
       attachmentPath: 'chat-attachments/direct/direct-alice-bob/bob/550e8400-e29b-41d4-a716-446655440000-photo.png',
@@ -337,7 +340,7 @@ const fs = require('node:fs');
     await assertFails(updateDoc(doc(bob, 'chatGroups/group-alice-bob'), {
       'readBy.alice': serverTimestamp()
     }));
-    await assertSucceeds(updateDoc(doc(alice, 'chatGroups/group-alice-bob/messages/message-two'), {
+    await assertSucceeds(updateDoc(doc(bob, 'chatGroups/group-alice-bob/messages/message-two'), {
       text: '', deleted: true, deletedAt: serverTimestamp()
     }));
 
