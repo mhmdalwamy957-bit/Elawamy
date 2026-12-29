@@ -29,7 +29,7 @@ const assert = require('node:assert/strict');
   assert.equal(result.pendingPointsCount, 1);
   assert.equal(result.outstanding, 120);
   assert.equal(result.outstandingCount, 1);
-  assert.deepEqual(result.dayTotals.map(item => item.date), ['2026-10-01', '2026-10-02', '2026-10-03']);
+  assert.deepEqual(result.dayTotals.map(item => item.date), ['2026-10-01', '2026-10-02', '2026-10-03', '2026-10-04']);
   assert.equal(result.barberTotals.find(item => item.name === 'أحمد').serviceValue, 300);
   assert.equal(result.barberTotals.find(item => item.name === 'أحمد').releasedPoints, 90);
   assert.equal(result.barberTotals.find(item => item.name === 'أحمد').pendingPoints, 90);
