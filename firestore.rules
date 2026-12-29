@@ -963,6 +963,25 @@ service cloud.firestore {
         return request.resource.data.attachmentPath is string
           && request.resource.data.attachmentPath.matches('^chat-attachments/direct/' + conversationId + '/' + request.auth.uid + '/[0-9a-fA-F-]{36}-[A-Za-z0-9._-]{1,160}
 
+    match /conversations/{conversationId}/typing/{userId} {
+      function isConversationMember() {
+        let conversation = get(/databases/$(database)/documents/conversations/$(conversationId)).data;
+        return request.auth.uid == conversation.buyerId || request.auth.uid == conversation.sellerId;
+      }
+      allow read: if isAdmin() || (signedIn() && isConversationMember());
+      allow create, update: if signedIn()
+        && featureEnabled('chat')
+        && userId == request.auth.uid
+        && isConversationMember()
+        && request.resource.data.keys().hasOnly(['typing','displayName','updatedAt'])
+        && request.resource.data.keys().hasAll(['typing','displayName','updatedAt'])
+        && request.resource.data.typing is bool
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 60
+        && request.resource.data.updatedAt is timestamp;
+      allow delete: if signedIn() && userId == request.auth.uid && isConversationMember();
+    }
+
     match /customOffers/{offerId} {
       allow read: if isAdmin()
         || (signedIn() && (resource.data.buyerId == request.auth.uid || resource.data.sellerId == request.auth.uid));
@@ -1163,6 +1182,25 @@ service cloud.firestore {
           let mime = request.resource.data.get('attachmentMime', '');
           return request.resource.data.attachmentPath is string
             && request.resource.data.attachmentPath.matches('^chat-attachments/group/' + groupId + '/' + request.auth.uid + '/[0-9a-fA-F-]{36}-[A-Za-z0-9._-]{1,160}
+      match /typing/{userId} {
+        function isGroupMember() {
+          let group = get(/databases/$(database)/documents/chatGroups/$(groupId)).data;
+          return group.memberIds is list && request.auth.uid in group.memberIds;
+        }
+        allow read: if isAdmin() || (signedIn() && isGroupMember());
+        allow create, update: if signedIn()
+          && featureEnabled('chat')
+          && userId == request.auth.uid
+          && isGroupMember()
+          && request.resource.data.keys().hasOnly(['typing','displayName','updatedAt'])
+          && request.resource.data.keys().hasAll(['typing','displayName','updatedAt'])
+          && request.resource.data.typing is bool
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() <= 60
+          && request.resource.data.updatedAt is timestamp;
+        allow delete: if signedIn() && userId == request.auth.uid && isGroupMember();
+      }
+
     }
 
     // Direct one-to-one WebRTC signaling. Media stays peer-to-peer; only SDP and ICE metadata are stored here.
@@ -1745,20 +1783,7 @@ service cloud.firestore {
 
       allow delete: if false;
 
-      match /typing/{userId} {
-        allow read: if isAdmin() || (signedIn() && isConversationMember());
-        allow create, update: if signedIn()
-          && featureEnabled('chat')
-          && userId == request.auth.uid
-          && isConversationMember()
-          && request.resource.data.keys().hasOnly(['typing','displayName','updatedAt'])
-          && request.resource.data.keys().hasAll(['typing','displayName','updatedAt'])
-          && request.resource.data.typing is bool
-          && request.resource.data.displayName is string
-          && request.resource.data.displayName.size() <= 60
-          && request.resource.data.updatedAt is timestamp;
-        allow delete: if signedIn() && userId == request.auth.uid && isConversationMember();
-      }
+
     }
 
     match /customOffers/{offerId} {
@@ -2538,20 +2563,7 @@ service cloud.firestore {
 
         allow delete: if false;
 
-        match /typing/{userId} {
-          allow read: if isAdmin() || (signedIn() && isGroupMember());
-          allow create, update: if signedIn()
-            && featureEnabled('chat')
-            && userId == request.auth.uid
-            && isGroupMember()
-            && request.resource.data.keys().hasOnly(['typing','displayName','updatedAt'])
-            && request.resource.data.keys().hasAll(['typing','displayName','updatedAt'])
-            && request.resource.data.typing is bool
-            && request.resource.data.displayName is string
-            && request.resource.data.displayName.size() <= 60
-            && request.resource.data.updatedAt is timestamp;
-          allow delete: if signedIn() && userId == request.auth.uid && isGroupMember();
-        }
+
       }
     }
 
