@@ -1082,6 +1082,7 @@
 
 /* WhatsApp-like message tools, media, reactions and receipts */
 .message-composer {
+  display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: end;
 }
