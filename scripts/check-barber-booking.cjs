@@ -134,8 +134,12 @@ assert.match(admin, /api\/admin\/barbershops\/pending/, 'Admin UI must load pend
 assert.match(admin, /data-review-barber-shop/, 'Admin UI must offer shop review actions');
 assert.match(client, /قيد مراجعة الإدارة/, 'Shop owners must be told new shops require approval');
 assert.match(localTest, /BARBER_SHOP_NOT_PENDING|status.*pending/i, 'Local test must cover the pending approval flow');
-assert.match(server, /requestedPaymentMethod !== 'onsite'/, 'Online salon booking attempts must be rejected');
-assert.match(server, /paymentMethod: 'onsite', paymentProvider: null/, 'New salon bookings must remain onsite-cash only');
+assert.match(server, /requestedPaymentMethod !== 'points'/, 'New salon bookings must require the points wallet');
+assert.match(server, /paymentMethod: 'points', paymentProvider: 'points'/, 'New salon bookings must be paid from the points wallet');
+assert.match(server, /pointsPaymentState: 'pending'/, 'Salon seller proceeds must stay in escrow until attendance is recorded');
+assert.match(server, /barber_booking_points_refund/, 'Salon cancellation or no-show must reverse points through the ledger');
+assert.match(server, /barber_booking_sale_release/, 'Salon earnings must only be released after service completion');
+assert.match(client, /أكد الحجز وادفع بالنقاط/, 'Salon booking UI must describe points payment');
 assert.match(rules, /match \/barberBookings\/{bookingId}\s*\{\s*allow read, create, update, delete: if false;/);
 assert.match(rules, /match \/barberBookingLocks\/{lockId}\s*\{\s*allow read, create, update, delete: if false;/);
 assert.match(rules, /match \/barberAccounts\/{userId}\s*\{\s*allow read, create, update, delete: if false;/);
@@ -150,4 +154,4 @@ assert.match(server, /LOCAL_DEV_ORIGINS/);
 assert.match(server, /const localEmulators =/);
 assert.doesNotMatch(client, /\b(addDoc|setDoc|updateDoc|deleteDoc)\b/, 'Browser must not write booking data directly to Firestore');
 
-console.log('Barber booking checks passed: syntax, page IDs, API routes, transactional locks, rules isolation, WhatsApp reminders, and onsite-only payments.');
+console.log('Barber booking checks passed: syntax, page IDs, API routes, transactional locks, rules isolation, WhatsApp reminders, and points-wallet payments.');
