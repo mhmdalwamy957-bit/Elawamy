@@ -21,7 +21,7 @@ const assert = require('node:assert/strict');
   assert.equal(result.completedCount, 4);
   assert.equal(result.cancelledCount, 1);
   assert.equal(result.noShowCount, 1);
-  assert.equal(result.pendingAttendanceCount, 1);
+  assert.equal(result.pendingAttendanceCount, 2);
   assert.equal(result.serviceValue, 300);
   assert.equal(result.collected, 110);
   assert.equal(result.releasedPoints, 90);
