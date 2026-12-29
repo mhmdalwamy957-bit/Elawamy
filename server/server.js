@@ -1110,7 +1110,7 @@ app.post('/api/barbershops/:shopId/services/:serviceId/settings', requireFirebas
     const durationMinutes = Number(req.body?.durationMinutes);
     const price = Number(req.body?.price);
     const active = req.body?.active === true;
-    if (name.length < 2 || !Number.isInteger(durationMinutes) || durationMinutes < 15 || durationMinutes > 180 || durationMinutes % 15 !== 0 || !Number.isFinite(price) || price < 1 || price > 100000) return res.status(400).json({ error: 'أدخل اسمًا ومدة وسعرًا صحيحًا للخدمة.' });
+    if (name.length < 2 || !Number.isInteger(durationMinutes) || durationMinutes < 15 || durationMinutes > 180 || durationMinutes % 15 !== 0 || !Number.isSafeInteger(price) || price < 1 || price > 100000) return res.status(400).json({ error: 'أدخل اسمًا ومدة وسعرًا صحيحًا للخدمة (سعر كامل بالنقاط بدون كسور).' });
     await serviceRef.update({ name, durationMinutes, price: Math.round(price * 100) / 100, active, updatedAt: admin.firestore.FieldValue.serverTimestamp(), updatedBy: req.user.uid, lastUpdatedBy: barberCleanText(req.user.email || req.user.uid, 200) });
     await barberLogAudit(db, shopRef.id, req, 'update-service', 'service', serviceRef.id, `تعديل الخدمة: ${name}${active ? '' : ' (موقوفة)'}`);
     return res.json({ ok: true, service: { id: serviceRef.id, name, durationMinutes, price, active } });
@@ -1454,7 +1454,7 @@ app.post('/api/barbershops/:shopId/services', requireFirebaseUser, requireUserPe
     const name = barberCleanText(req.body?.name, 100);
     const durationMinutes = Number(req.body?.durationMinutes);
     const price = Number(req.body?.price);
-    if (name.length < 2 || !Number.isInteger(durationMinutes) || durationMinutes < 15 || durationMinutes > 180 || durationMinutes % 15 !== 0 || !Number.isFinite(price) || price < 1 || price > 100000) return res.status(400).json({ error: 'أدخل اسم خدمة صحيحًا ومدة من 15 إلى 180 دقيقة بفواصل 15 دقيقة وسعرًا صالحًا.' });
+    if (name.length < 2 || !Number.isInteger(durationMinutes) || durationMinutes < 15 || durationMinutes > 180 || durationMinutes % 15 !== 0 || !Number.isSafeInteger(price) || price < 1 || price > 100000) return res.status(400).json({ error: 'أدخل اسم خدمة صحيحًا ومدة من 15 إلى 180 دقيقة بفواصل 15 دقيقة وسعرًا كاملًا بالنقاط بدون كسور.' });
     const serviceRef = shopRef.collection('services').doc();
     await serviceRef.create({ name, durationMinutes, price: Math.round(price * 100) / 100, active: true, updatedBy: req.user.uid, lastUpdatedBy: barberCleanText(req.user.email || req.user.uid, 200), createdAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp() });
     await barberLogAudit(db, shopRef.id, req, 'create-service', 'service', serviceRef.id, `إضافة الخدمة: ${name}`);
