@@ -4657,7 +4657,10 @@ async function requestElaWamyOpenRouterReview({ prompt, systemInstruction, maxTo
   );
   const fallbackModels = await discoverElaWamyOpenRouterFreeZdrModels({
     apiKey,
-    preferredModels
+    preferredModels,
+    // OpenRouter's chat-completions router accepts at most three model IDs per request.
+    // Keep the larger discovery pool available, but cap this actual provider request.
+    maxModels: 3
   });
   const safeReasoningEffort = ['minimal', 'low', 'medium', 'high'].includes(String(reasoningEffort).toLowerCase())
     ? String(reasoningEffort).toLowerCase()
