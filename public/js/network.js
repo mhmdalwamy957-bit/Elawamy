@@ -112,17 +112,26 @@ function storyRemainingLabel(expiresAt, now = Date.now()) {
 }
 
 function storyDurationText(unit, value) {
-  const words = {
-    hours: value === 1 ? 'ساعة' : value === 2 ? 'ساعتين' : 'ساعة',
-    days: value === 1 ? 'يوم' : value === 2 ? 'يومين' : 'يوم',
-    months: value === 1 ? 'شهر' : value === 2 ? 'شهرين' : 'شهر'
-  };
-  const plural = {
-    hours: 'ساعة', days: 'يوم', months: 'شهر'
-  };
   const number = Number(value);
-  if (number >= 3) return number + ' ' + (unit === 'hours' ? 'ساعة' : unit === 'days' ? 'يوم' : 'شهر');
-  return number + ' ' + (words[unit] || plural[unit] || '');
+  if (unit === 'hours') {
+    if (number === 1) return 'ساعة واحدة';
+    if (number === 2) return 'ساعتين';
+    if (number >= 3 && number <= 10) return number + ' ساعات';
+    return number + ' ساعة';
+  }
+  if (unit === 'days') {
+    if (number === 1) return 'يوم واحد';
+    if (number === 2) return 'يومين';
+    if (number >= 3 && number <= 10) return number + ' أيام';
+    return number + ' يومًا';
+  }
+  if (unit === 'months') {
+    if (number === 1) return 'شهر واحد';
+    if (number === 2) return 'شهرين';
+    if (number >= 3 && number <= 10) return number + ' أشهر';
+    return number + ' شهرًا';
+  }
+  return '';
 }
 
 function updateStoryDurationControls(resetValue = false) {
