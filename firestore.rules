@@ -1313,7 +1313,7 @@ service cloud.firestore {
             || (
               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
               && request.resource.data.reactions is map
-              && request.resource.data.reactions.keys().hasOnly(resource.data.memberIds)
+              && request.resource.data.reactions.keys().hasOnly(get(/databases/$(database)/documents/chatGroups/$(groupId)).data.memberIds)
               && request.resource.data.reactions.diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([request.auth.uid])
               && request.resource.data.reactions.get(request.auth.uid, '') in ['','👍','❤️','😂','😮','😢','🙏','🔥','👏']
             )
