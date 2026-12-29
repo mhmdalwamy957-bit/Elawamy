@@ -23,15 +23,18 @@ export async function getPointsWalletReconciliation({ db, limit = DEFAULT_LIMIT 
 
   const requestedLimit = Number.isSafeInteger(Number(limit)) ? Number(limit) : DEFAULT_LIMIT;
   const boundedLimit = Math.max(1, Math.min(MAX_LIMIT, requestedLimit));
-  const [ordersSnap, pendingWalletsSnap, platformSnap] = await Promise.all([
+  const [ordersSnap, barberBookingsSnap, pendingWalletsSnap, platformSnap] = await Promise.all([
     db.collection('orders').where('pointsPaymentState', '==', 'pending').limit(boundedLimit + 1).get(),
+    db.collection('barberBookings').where('pointsPaymentState', '==', 'pending').limit(boundedLimit + 1).get(),
     db.collection('pointWallets').where('pendingPoints', '>', 0).limit(boundedLimit + 1).get(),
     db.collection('pointPlatformWallets').doc('main').get()
   ]);
 
   const orderDocs = (ordersSnap.docs || []).slice(0, boundedLimit);
+  const barberBookingDocs = (barberBookingsSnap.docs || []).slice(0, boundedLimit);
   const pendingWalletDocs = (pendingWalletsSnap.docs || []).slice(0, boundedLimit);
   const complete = (ordersSnap.docs || []).length <= boundedLimit
+    && (barberBookingsSnap.docs || []).length <= boundedLimit
     && (pendingWalletsSnap.docs || []).length <= boundedLimit;
   const expectedBySeller = new Map();
   const discrepancies = [];
@@ -50,6 +53,30 @@ export async function getPointsWalletReconciliation({ db, limit = DEFAULT_LIMIT 
       discrepancies.push({
         type: 'invalid_order_split',
         reference: shortReference('طلب', doc.id),
+        expectedPoints: total,
+        actualPoints: sellerNet === null || fee === null ? null : sellerNet + fee,
+        differencePoints: null
+      });
+      continue;
+    }
+
+    expectedBySeller.set(sellerId, (expectedBySeller.get(sellerId) || 0) + sellerNet);
+    expectedPlatformPendingPoints += fee;
+  }
+
+  for (const doc of barberBookingDocs) {
+    const booking = doc.data() || {};
+    const total = wholePoints(booking.pointsAmount, 1);
+    const sellerNet = wholePoints(booking.sellerNetPoints);
+    const fee = wholePoints(booking.pointsCommission);
+    const sellerId = String(booking.shopOwnerId || '').trim();
+
+    if (booking.paymentProvider !== 'points' || booking.paymentMethod !== 'points' || !sellerId
+      || total === null || sellerNet === null || fee === null
+      || sellerNet + fee !== total) {
+      discrepancies.push({
+        type: 'invalid_barber_booking_split',
+        reference: shortReference('حجز', doc.id),
         expectedPoints: total,
         actualPoints: sellerNet === null || fee === null ? null : sellerNet + fee,
         differencePoints: null
@@ -127,6 +154,7 @@ export async function getPointsWalletReconciliation({ db, limit = DEFAULT_LIMIT 
     complete,
     sampleLimit: boundedLimit,
     checkedOrders: orderDocs.length,
+    checkedBarberBookings: barberBookingDocs.length,
     checkedSellerWallets: relevantSellerIds.size,
     expectedSellerPendingPoints,
     actualSellerPendingPoints,
