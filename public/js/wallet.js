@@ -2,7 +2,6 @@ import {
   auth,
   db,
   onAuthStateChanged,
-  getIdToken,
   collection,
   doc,
   getDoc,
@@ -13,7 +12,6 @@ import {
   limit
 } from './firebase.js';
 
-const API_BASE = 'https://elawamy-file-server.vercel.app';
 const page = document.getElementById('walletPage');
 const money = value => Number(value || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 });
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -27,123 +25,61 @@ function dateText(value) {
 
 function txnLabel(type) {
   return ({
-    order_payment: 'دفع طلب',
-    sale_hold: 'مبلغ معلق من بيع',
-    sale_release: 'تحويل ربح إلى الرصيد',
-    sale_reversal: 'عكس عملية بيع',
-    order_refund: 'رد مبلغ',
-    direct_sale: 'بيع مباشر — المبلغ دُفع للبائع',
-    platform_fee_due: 'عمولة مستحقة للعوامي',
-    platform_fee_payment: 'سداد عمولة العوامي',
-    withdrawal_hold: 'طلب سحب',
-    withdrawal_paid: 'سحب مدفوع',
-    withdrawal_reversal: 'إرجاع سحب'
-  }[type] || type || 'عملية');
+    order_payment: 'دفع طلب قديم',
+    sale_hold: 'مبلغ معلق من بيع قديم',
+    sale_release: 'تحرير ربح نقدي قديم',
+    sale_reversal: 'عكس عملية بيع قديمة',
+    order_refund: 'رد مبلغ قديم',
+    direct_sale: 'بيع مباشر قديم',
+    platform_fee_due: 'عمولة نقدية تاريخية مستحقة',
+    platform_fee_payment: 'سداد عمولة تاريخية',
+    withdrawal_hold: 'طلب سحب نقدي قديم',
+    withdrawal_paid: 'سحب نقدي قديم مدفوع',
+    withdrawal_reversal: 'إرجاع سحب نقدي قديم'
+  }[type] || type || 'عملية تاريخية');
 }
 
 async function load(user) {
   if (!user) {
-    location.replace(`/login?redirect=${encodeURIComponent('/wallet')}`);
+    location.replace('/login?redirect=' + encodeURIComponent('/wallet'));
     return;
   }
 
   try {
     const walletSnap = await getDoc(doc(db, 'wallets', user.uid));
     const wallet = walletSnap.exists() ? walletSnap.data() : {};
-
-    const [txSnap, withdrawalSnap, configResponse, paymentProfileResponse] = await Promise.all([
-      getDocs(query(
-        collection(db, 'transactions'),
-        where('userId', '==', user.uid),
-        orderBy('createdAt', 'desc'),
-        limit(30)
-      )),
-      getDocs(query(
-        collection(db, 'withdrawals'),
-        where('sellerId', '==', user.uid),
-        orderBy('createdAt', 'desc'),
-        limit(20)
-      )),
-      fetch(`${API_BASE}/api/finance/config`, {
-        headers: { Authorization: `Bearer ${await getIdToken(user, true)}` }
-      }).catch(() => null),
-      fetch(`${API_BASE}/api/seller/direct-payment-profile`, {
-        headers: { Authorization: `Bearer ${await getIdToken(user, true)}` }
-      }).catch(() => null)
+    const [txSnap, withdrawalSnap] = await Promise.all([
+      getDocs(query(collection(db, 'transactions'), where('userId', '==', user.uid), orderBy('createdAt', 'desc'), limit(30))),
+      getDocs(query(collection(db, 'withdrawals'), where('sellerId', '==', user.uid), orderBy('createdAt', 'desc'), limit(20)))
     ]);
-
-    const config = configResponse?.ok
-      ? await configResponse.json().catch(() => ({ provider: 'unconfigured', mode: 'unavailable', configured: false }))
-      : { provider: 'unconfigured', mode: 'unavailable', configured: false, feePercent: 7, minWithdrawal: 100, directPaymentMethod: null };
-
-    const paymentProfile = paymentProfileResponse?.ok
-      ? await paymentProfileResponse.json().catch(() => ({}))
-      : { configured: false, method: 'vodafone_cash', account: '', accountName: '' };
-
     const transactions = txSnap.docs.map(d => ({ id: d.id, ...d.data() }));
     const withdrawals = withdrawalSnap.docs.map(d => ({ id: d.id, ...d.data() }));
 
     page.innerHTML = `
       <section class="dashboard-header">
         <div>
-          <span class="muted">الحساب المالي للبائع</span>
-          <h1>الأرباح والمحفظة</h1>
-          <p class="muted">الوضع الحالي: <strong>${esc(config.mode === 'demo' ? 'تجريبي' : config.configured === false ? 'غير متاح' : config.mode === 'live' ? 'فعلي' : 'يدوي')}</strong> — عمولة المنصة ${money(config.feePercent)}%</p>
+          <span class="muted">سجل مالي سابق</span>
+          <h1>الأرصدة النقدية التاريخية</h1>
+          <p class="muted">هذا القسم للعمليات النقدية التي تمت قبل توحيد الدفع. كل المشتريات وأرباح البائعين الجديدة تُدار من محفظة النقاط.</p>
         </div>
-        <a class="btn" href="/seller-dashboard">لوحة البائع</a>
+        <a class="btn" href="#pointsWallet">فتح محفظة النقاط</a>
       </section>
 
       <div class="dashboard-stats">
-        <div class="dashboard-stat"><span>الرصيد المتاح</span><strong>${money(wallet.availableBalance)} <small>ج.م</small></strong></div>
-        <div class="dashboard-stat"><span>أرباح معلقة</span><strong>${money(wallet.pendingBalance)} <small>ج.م</small></strong></div>
-        <div class="dashboard-stat"><span>سحوبات معلقة</span><strong>${money(wallet.lockedBalance)} <small>ج.م</small></strong></div>
-        <div class="dashboard-stat"><span>صافي الأرباح التاريخية</span><strong>${money(wallet.lifetimeNet)} <small>ج.م</small></strong></div>
-        <div class="dashboard-stat"><span>عمولة العوامي المستحقة</span><strong>${money(wallet.platformFeeDue)} <small>ج.م</small></strong></div>
+        <div class="dashboard-stat"><span>رصيد نقدي تاريخي متاح</span><strong>${money(wallet.availableBalance)} <small>ج.م</small></strong></div>
+        <div class="dashboard-stat"><span>مبالغ نقدية قديمة معلقة</span><strong>${money(wallet.pendingBalance)} <small>ج.م</small></strong></div>
+        <div class="dashboard-stat"><span>سحوبات نقدية تاريخية محجوزة</span><strong>${money(wallet.lockedBalance)} <small>ج.م</small></strong></div>
+        <div class="dashboard-stat"><span>صافي الأرباح النقدية التاريخية</span><strong>${money(wallet.lifetimeNet)} <small>ج.م</small></strong></div>
+        <div class="dashboard-stat"><span>عمولات تاريخية مستحقة</span><strong>${money(wallet.platformFeeDue)} <small>ج.م</small></strong></div>
       </div>
 
-      ${config.provider === 'direct_transfer' ? `
-      <section class="dashboard-section">
-        <div class="dashboard-section-head">
-          <h2>بيانات استلام المدفوعات المباشرة</h2>
-          <span class="muted">Vodafone Cash</span>
-        </div>
-        <p class="muted">هذه البيانات يراها المشتري فقط عند بدء الدفع لهذا الطلب. استخدم رقم محفظتك الحقيقي.</p>
-        <form id="directPaymentProfileForm" class="support-form">
-          <div class="form-grid">
-            <input id="directPaymentAccount" inputmode="numeric" maxlength="11" required placeholder="رقم Vodafone Cash" value="${esc(paymentProfile.account || '')}">
-            <input id="directPaymentAccountName" maxlength="100" required placeholder="اسم صاحب المحفظة" value="${esc(paymentProfile.accountName || '')}">
-          </div>
-          <button class="btn" type="submit">حفظ بيانات الدفع المباشر</button>
-          <p id="directPaymentProfileMessage" class="muted"></p>
-        </form>
-      </section>
-      ` : ''}
+      <div class="notice-box">
+        <strong>عرض فقط — لا تُنشأ معاملات نقدية جديدة من هذا القسم</strong>
+        <p>لم ننقل الأرصدة أو السحوبات القديمة تلقائيًا إلى نقاط؛ ستظل سجلاتها محفوظة للمراجعة. الشحن والسحب والمعاملات الجديدة تتم من محفظة النقاط، وكل نقطة تساوي جنيهًا واحدًا.</p>
+      </div>
 
       <section class="dashboard-section">
-        <div class="dashboard-section-head">
-          <h2>طلب سحب</h2>
-          <span class="muted">الحد الأدنى ${money(config.minWithdrawal || 100)} ج.م</span>
-        </div>
-        <form id="withdrawForm" class="support-form">
-          <div class="form-grid">
-            <select id="withdrawMethod" required>
-              <option value="">طريقة السحب</option>
-              <option value="instapay">InstaPay</option>
-              <option value="ewallet">محفظة إلكترونية</option>
-              <option value="bank">حساب بنكي</option>
-            </select>
-            <input id="withdrawAccount" maxlength="120" required placeholder="رقم الحساب / الهاتف / بيانات السحب">
-          </div>
-          <div class="form-grid">
-            <input id="withdrawAmount" type="number" min="${Number(config.minWithdrawal || 100)}" step="0.01" required placeholder="المبلغ بالجنيه">
-            <button class="btn" type="submit">طلب سحب</button>
-          </div>
-          <p id="withdrawMessage" class="muted"></p>
-        </form>
-      </section>
-
-      <section class="dashboard-section">
-        <div class="dashboard-section-head"><h2>طلبات السحب</h2></div>
+        <div class="dashboard-section-head"><h2>طلبات السحب النقدية السابقة</h2></div>
         ${withdrawals.length ? `
           <div class="dashboard-orders">
             ${withdrawals.map(item => `
@@ -156,11 +92,11 @@ async function load(user) {
               </div>
             `).join('')}
           </div>
-        ` : '<div class="empty">لا توجد طلبات سحب حتى الآن.</div>'}
+        ` : '<div class="empty">لا توجد طلبات سحب نقدية سابقة.</div>'}
       </section>
 
       <section class="dashboard-section">
-        <div class="dashboard-section-head"><h2>آخر الحركات المالية</h2></div>
+        <div class="dashboard-section-head"><h2>سجل الحركات النقدية السابقة</h2></div>
         ${transactions.length ? `
           <div class="dashboard-orders">
             ${transactions.map(tx => `
@@ -176,75 +112,12 @@ async function load(user) {
               </div>
             `).join('')}
           </div>
-        ` : '<div class="empty">لا توجد حركات مالية بعد.</div>'}
+        ` : '<div class="empty">لا توجد حركات نقدية تاريخية.</div>'}
       </section>
-
-      <div class="notice-box">
-        <strong>${config.configured === false ? 'الدفع غير متاح مؤقتًا' : config.provider === 'xpay' ? 'الدفع عبر XPay' : config.provider === 'direct_transfer' ? 'الدفع المباشر للبائع' : 'الدفع التجريبي'}</strong>
-        <p>${config.configured === false ? 'تعذر تأكيد إعدادات الدفع. لم يتم تحويلك إلى وسيلة دفع بديلة تلقائيًا. حاول لاحقًا أو تواصل مع الدعم.' : config.provider === 'xpay' ? 'المدفوعات تمر عبر XPay.' : config.provider === 'direct_transfer' ? 'المشتري يحول قيمة الطلب مباشرة إلى Vodafone Cash الخاصة بالبائع. عمولة العوامي 7% تسجل كرسوم مستحقة على البائع ويتم تسويتها يدويًا مع الإدارة. لا تحتفظ ElaWamy بأموال العميل في هذه المرحلة.' : 'المحفظة والعمولات والسحب تعمل داخليًا للاختبار. لا يتم تحويل أموال حقيقية في الوضع التجريبي.'}</p>
-      </div>
     `;
-
-    document.getElementById('directPaymentProfileForm')?.addEventListener('submit', async event => {
-      event.preventDefault();
-      const button = event.currentTarget.querySelector('button');
-      const message = document.getElementById('directPaymentProfileMessage');
-      button.disabled = true;
-      message.textContent = 'جاري حفظ بيانات المحفظة...';
-      try {
-        const token = await getIdToken(user, true);
-        const response = await fetch(`${API_BASE}/api/seller/direct-payment-profile`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({
-            method: 'vodafone_cash',
-            account: document.getElementById('directPaymentAccount').value.trim(),
-            accountName: document.getElementById('directPaymentAccountName').value.trim()
-          })
-        });
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.error || 'تعذر حفظ بيانات المحفظة');
-        message.textContent = '✅ تم حفظ بيانات Vodafone Cash.';
-      } catch (error) {
-        message.textContent = `❌ ${error.message}`;
-      } finally {
-        button.disabled = false;
-      }
-    });
-
-    document.getElementById('withdrawForm').addEventListener('submit', async event => {
-      event.preventDefault();
-      const button = event.currentTarget.querySelector('button');
-      const message = document.getElementById('withdrawMessage');
-      button.disabled = true;
-      message.textContent = 'جاري إرسال طلب السحب...';
-
-      try {
-        const token = await getIdToken(user, true);
-        const response = await fetch(`${API_BASE}/api/wallet/withdraw`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`
-          },
-          body: JSON.stringify({
-            method: document.getElementById('withdrawMethod').value,
-            account: document.getElementById('withdrawAccount').value.trim(),
-            amount: Number(document.getElementById('withdrawAmount').value)
-          })
-        });
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.error || 'تعذر إنشاء طلب السحب');
-        message.textContent = '✅ تم إنشاء طلب السحب، وسينتظر مراجعة الإدارة.';
-        setTimeout(() => load(user), 500);
-      } catch (error) {
-        message.textContent = `❌ ${error.message}`;
-        button.disabled = false;
-      }
-    });
   } catch (error) {
-    console.error('WALLET ERROR:', error);
-    page.innerHTML = `<div class="empty"><strong>تعذر تحميل المحفظة</strong><p>${esc(error?.message || 'حاول مرة أخرى.')}</p></div>`;
+    console.error('LEGACY WALLET HISTORY ERROR:', error);
+    page.innerHTML = `<div class="empty"><strong>تعذر تحميل السجل التاريخي</strong><p>${esc(error?.message || 'حاول مرة أخرى.')}</p></div>`;
   }
 }
 
