@@ -36,7 +36,10 @@ async function api(path, options = {}) {
       BARBER_SHOP_CLOSED: 'الصالون إجازة في اليوم المختار. اختار يومًا آخر.',
       BARBER_DATE_CLOSED: 'الحلاق إجازة في التاريخ المختار. اختار حلاقًا أو يومًا آخر.',
       BARBER_WEEKLY_DAY_OFF: 'هذا يوم الإجازة الأسبوعية للحلاق. اختار يومًا آخر.',
-      BARBER_BOOKING_NOT_CANCELLABLE: 'لا يمكن إلغاء الحجز في حالته الحالية.'
+      BARBER_BOOKING_NOT_CANCELLABLE: 'لا يمكن إلغاء الحجز في حالته الحالية.',
+      POINTS_ONLY: 'حجوزات الصالونات الجديدة تُدفع من محفظة نقاط العوامي فقط.',
+      INSUFFICIENT_POINTS: 'رصيد النقاط غير كافٍ. اشحن محفظتك ثم أعد تأكيد الحجز.',
+      INVALID_POINTS_AMOUNT: 'سعر خدمة الصالون يجب أن يكون جنيهات صحيحة بدون كسور.'
     };
     throw new Error(data.message || messages[data.error] || data.error || `HTTP_${response.status}`);
   }
@@ -127,13 +130,28 @@ async function loadSlots() {
     } else { $('bookingSlots').innerHTML = result.slots.map(time => `<button class="barber-slot" type="button" data-slot="${esc(time)}" aria-pressed="false">${esc(time)}</button>`).join(''); $('slotsMeta').textContent = `${result.slots.length} موعد متاح للحلاق المختار`; }
   } catch (error) { $('bookingSlots').innerHTML = `<p class="barber-muted">${esc(error.message)}</p>`; $('slotsMeta').textContent = 'تعذر تحميل المواعيد'; }
 }
+async function loadPointsBalance() {
+  const element = $('bookingPointsBalance');
+  if (!element) return;
+  if (!currentUser) {
+    element.textContent = 'سجّل الدخول لعرض رصيد نقاطك.';
+    return;
+  }
+  element.textContent = 'جاري تحميل رصيد النقاط...';
+  try {
+    const result = await api('/api/points/wallet');
+    element.textContent = 'رصيدك المتاح: ' + Number(result.wallet?.availablePoints || 0).toLocaleString('ar-EG') + ' نقطة.';
+  } catch {
+    element.textContent = 'تعذر تحميل الرصيد الآن. سيتم التحقق منه بأمان عند تأكيد الحجز.';
+  }
+}
 function updateSummary() {
   const service = details?.services?.find(item => item.id === $('bookingService').value);
   const barber = details?.barbers?.find(item => item.id === $('bookingBarber').value);
   const date = $('bookingDate').value;
   if (!service || !barber || !date || !selectedTime) { $('bookingSummary').hidden = true; $('submitBooking').disabled = true; return; }
-  $('bookingSummary').innerHTML = `الحجز: <strong>${esc(selectedShop.name)}</strong> · <strong>${esc(service.name)}</strong> مع <strong>${esc(barber.name)}</strong> يوم <strong>${esc(date)}</strong> الساعة <strong>${esc(selectedTime)}</strong> · السعر <strong>${money(service.price)} ج.م</strong> · تقييم الحلاق <strong>${esc(ratingLabel(barber))}</strong>`;
-  $('bookingSummary').hidden = false; $('submitBooking').disabled = !currentUser; $('submitBooking').textContent = currentUser ? 'أكد الحجز النقدي' : 'سجّل الدخول لإتمام الحجز';
+  $('bookingSummary').innerHTML = `الحجز: <strong>${esc(selectedShop.name)}</strong> · <strong>${esc(service.name)}</strong> مع <strong>${esc(barber.name)}</strong> يوم <strong>${esc(date)}</strong> الساعة <strong>${esc(selectedTime)}</strong> · السعر <strong>${money(service.price)} نقطة</strong> · تقييم الحلاق <strong>${esc(ratingLabel(barber))}</strong>`;
+  $('bookingSummary').hidden = false; $('submitBooking').disabled = !currentUser; $('submitBooking').textContent = currentUser ? 'أكد الحجز وادفع بالنقاط' : 'سجّل الدخول لإتمام الحجز';
 }
 $('bookingShop').addEventListener('change', async () => { const url = new URL(location.href); if ($('bookingShop').value) url.searchParams.set('shop', $('bookingShop').value); else url.searchParams.delete('shop'); history.replaceState(null, '', url); await loadShopDetails(); });
 for (const id of ['bookingService', 'bookingBarber', 'bookingDate']) $(id).addEventListener('change', loadSlots);
@@ -168,8 +186,8 @@ function renderBookingReceipt(booking, service, barber, customerName, customerPh
       <div class="barber-receipt-address-row"><dt>عنوان الصالون</dt><dd>${esc(shop?.address || '')}${shop?.city ? ' — ' + esc(shop.city) : ''}</dd></div>
     </dl>
     <section class="barber-receipt-payment">
-      <div class="barber-receipt-total"><span>إجمالي الحجز</span><strong>${money(service?.price)} <small>جنيه مصري</small></strong></div>
-      <div class="barber-receipt-payment-method"><span>طريقة الدفع</span><strong>نقدًا داخل الصالون</strong><p>يُدفع المبلغ مباشرةً عند الحضور.</p></div>
+      <div class="barber-receipt-total"><span>إجمالي الحجز</span><strong>${money(service?.price)} <small>نقطة</small></strong></div>
+      <div class="barber-receipt-payment-method"><span>طريقة الدفع</span><strong>محفظة نقاط العوامي</strong><p>تم خصم النقاط وحجز صافي الصالون حتى تأكيد تنفيذ الخدمة.</p></div>
     </section>
     <footer class="barber-receipt-footer"><span class="barber-receipt-footer-brand">ElaWamy</span><p>تم إصدار هذا الإيصال بواسطة ElaWamy. يُرجى الاحتفاظ برقم الحجز وذكره عند الوصول إلى الصالون.</p><span class="barber-receipt-footer-tag">شكرًا لاختيارك ElaWamy</span></footer>
   </article>`;
@@ -184,7 +202,7 @@ $('bookingForm').addEventListener('submit', async event => {
   try {
     const result = await api('/api/barber-bookings', { method: 'POST', body: {
       shopId: selectedShop.id, serviceId: $('bookingService').value, barberId: $('bookingBarber').value,
-      date: $('bookingDate').value, startTime: selectedTime, paymentMethod: 'onsite',
+      date: $('bookingDate').value, startTime: selectedTime, paymentMethod: 'points',
       customerName: $('bookingCustomerName').value.trim(), customerPhone: $('bookingCustomerPhone').value.trim()
     }});
     const service = details.services.find(item => item.id === $('bookingService').value);
@@ -192,16 +210,16 @@ $('bookingForm').addEventListener('submit', async event => {
     const bookingDate = $('bookingDate').value;
     const customerName = $('bookingCustomerName').value.trim();
     const customerPhone = $('bookingCustomerPhone').value.trim();
-    $('bookingSuccessText').textContent = `تم حجز ${service.name} مع ${barber.name} يوم ${bookingDate} الساعة ${selectedTime}. ادفع ${money(service.price)} جنيه نقدًا داخل الصالون عند الحضور.`;
+    $('bookingSuccessText').textContent = `تم حجز ${service.name} مع ${barber.name} يوم ${bookingDate} الساعة ${selectedTime}. تم خصم ${money(service.price)} نقطة من محفظتك.`;
     renderBookingReceipt(result.booking || {}, service, barber, customerName, customerPhone, bookingDate, selectedTime, details.shop || selectedShop);
     $('bookingSuccess').hidden = false; $('bookingSuccess').scrollIntoView({ behavior: 'smooth', block: 'start' });
     notice('تم تأكيد الحجز. جاري فتح شاشة الطباعة؛ يمكنك اختيار حفظ PDF إذا لم تتوفر طابعة.');
     await loadSlots();
     window.setTimeout(() => { try { window.print(); } catch {} }, 250);
   } catch (error) { notice(error.message, 'error'); await loadSlots(); }
-  finally { button.textContent = currentUser ? 'أكد الحجز النقدي' : 'سجّل الدخول لإتمام الحجز'; updateSummary(); }
+  finally { button.textContent = currentUser ? 'أكد الحجز وادفع بالنقاط' : 'سجّل الدخول لإتمام الحجز'; updateSummary(); await loadPointsBalance(); }
 });
 $('bookingDate').min = cairoToday(); $('bookingDate').max = dateInDays(90); $('bookingDate').value = cairoToday();
 $('bookingCustomerName').addEventListener('input', updateSummary);
-onAuthStateChanged(auth, async user => { currentUser = user; setLoginState(user); if (user) $('bookingCustomerName').value = user.displayName || ''; updateSummary(); });
+onAuthStateChanged(auth, async user => { currentUser = user; setLoginState(user); if (user) $('bookingCustomerName').value = user.displayName || ''; updateSummary(); await loadPointsBalance(); });
 loadShops();
