@@ -75,6 +75,11 @@ import {
 } from './finance.js';
 import {
   getPointsOverview,
+  toWholePoints,
+  splitPointsCommission,
+  withdrawablePointsToConsume,
+  walletDefaults as pointsWalletDefaults,
+  writeTxn as writePointsTxn,
   requestPointsTopUp,
   processPointsTopUp,
   requestPointsWithdrawal,
@@ -1831,14 +1836,14 @@ app.post('/api/barber-bookings', requireFirebaseUser, requireUserPermission('bar
     const barberId = barberCleanText(req.body?.barberId, 150);
     const date = barberCleanText(req.body?.date, 10);
     const startTime = barberCleanText(req.body?.startTime, 5);
-    const requestedPaymentMethod = String(req.body?.paymentMethod || 'onsite');
-    if (requestedPaymentMethod !== 'onsite') {
+    const requestedPaymentMethod = String(req.body?.paymentMethod || 'points');
+    if (requestedPaymentMethod !== 'points') {
       return res.status(403).json({
-        error: 'SALON_CASH_ONLY',
-        message: 'حجوزات الصالونات تُدفع نقدًا داخل الصالون فقط.'
+        error: 'POINTS_ONLY',
+        message: 'حجوزات الصالونات الجديدة تُدفع من محفظة نقاط العوامي فقط.'
       });
     }
-    const paymentMethod = 'onsite';
+    const paymentMethod = 'points';
     const customerName = barberCleanText(req.body?.customerName || req.user.name || '', 100);
     const customerPhone = barberCleanText(req.body?.customerPhone || '', 24);
     if (!shopId || !serviceId || !barberId || !startTime) return res.status(400).json({ error: 'بيانات الحجز غير مكتملة.' });
@@ -1886,6 +1891,20 @@ app.post('/api/barber-bookings', requireFirebaseUser, requireUserPermission('bar
       const expiredBookingSnaps = await Promise.all(expiredBookingRefs.map(ref => tx.get(ref)));
       const price = Number(service.price);
       if (!Number.isFinite(price) || price < 1 || price > 100000) throw new Error('INVALID_BARBER_SERVICE_PRICE');
+      const shopOwnerId = String(shop.ownerId || '').trim();
+      if (!shopOwnerId || shopOwnerId === req.user.uid) throw new Error('BARBER_SHOP_OWNER_INVALID');
+      const pointsSplit = splitPointsCommission(price);
+      const buyerWalletRef = db.collection('pointWallets').doc(req.user.uid);
+      const sellerWalletRef = db.collection('pointWallets').doc(shopOwnerId);
+      const platformWalletRef = db.collection('pointPlatformWallets').doc('main');
+      const [buyerWalletSnap, sellerWalletSnap, platformWalletSnap] = await Promise.all([
+        tx.get(buyerWalletRef), tx.get(sellerWalletRef), tx.get(platformWalletRef)
+      ]);
+      const buyerWallet = pointsWalletDefaults(buyerWalletSnap.exists ? buyerWalletSnap.data() : {});
+      const sellerWallet = pointsWalletDefaults(sellerWalletSnap.exists ? sellerWalletSnap.data() : {});
+      const platformWallet = pointsWalletDefaults(platformWalletSnap.exists ? platformWalletSnap.data() : {});
+      if (buyerWallet.availablePoints < pointsSplit.totalPoints) throw new Error('INSUFFICIENT_POINTS');
+      const buyerWithdrawablePointsUsed = withdrawablePointsToConsume(buyerWallet, pointsSplit.totalPoints);
       const holdExpiresAt = null;
       for (let i = 0; i < expiredBookingSnaps.length; i += 1) {
         const stale = expiredBookingSnaps[i];
@@ -1894,14 +1913,49 @@ app.post('/api/barber-bookings', requireFirebaseUser, requireUserPermission('bar
       const lockIds = lockRefs.map(ref => ref.id);
       const endMinute = startMinute + duration;
       const purgeAtMs = (barberCairoLocalToEpoch(date, endMinute) || (nowMs + duration * 60 * 1000)) + 60 * 60 * 1000;
+      tx.set(buyerWalletRef, {
+        ...buyerWallet,
+        availablePoints: buyerWallet.availablePoints - pointsSplit.totalPoints,
+        withdrawablePoints: buyerWallet.withdrawablePoints - buyerWithdrawablePointsUsed,
+        totalSpentPoints: buyerWallet.totalSpentPoints + pointsSplit.totalPoints,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      tx.set(sellerWalletRef, {
+        ...sellerWallet,
+        pendingPoints: sellerWallet.pendingPoints + pointsSplit.sellerNetPoints,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      tx.set(platformWalletRef, {
+        ...platformWallet,
+        pendingPoints: platformWallet.pendingPoints + pointsSplit.platformFee,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      writePointsTxn(tx, db, {
+        userId: req.user.uid, type: 'barber_booking_points_payment', direction: 'debit',
+        amountPoints: pointsSplit.totalPoints, status: 'completed', referenceId: bookingRef.id,
+        note: 'دفع حجز صالون من محفظة النقاط'
+      });
+      writePointsTxn(tx, db, {
+        userId: shopOwnerId, type: 'barber_booking_pending_credit', direction: 'credit',
+        amountPoints: pointsSplit.sellerNetPoints, status: 'pending', referenceId: bookingRef.id,
+        note: 'صافي حجز صالون معلّق حتى تنفيذ الخدمة'
+      });
+      writePointsTxn(tx, db, {
+        userId: '__platform__', type: 'barber_booking_platform_commission_pending', direction: 'credit',
+        amountPoints: pointsSplit.platformFee, status: 'pending', referenceId: bookingRef.id,
+        note: 'عمولة منصة العوامي 10% من حجز صالون — معلّقة'
+      });
       tx.create(bookingRef, {
-        shopId, shopName: String(shop.name || ''), serviceId, serviceName: String(service.name || ''),
+        shopId, shopOwnerId, shopName: String(shop.name || ''), serviceId, serviceName: String(service.name || ''),
         barberId, barberName: String(barber.name || ''), userId: req.user.uid,
         customerName, customerPhone, localDate: date, startTime, startMinute,
         endTime: barberFormatTime(startMinute + duration), endMinute: startMinute + duration,
-        durationMinutes: duration, price: Math.round(price * 100) / 100, currency: 'EGP',
-        paymentMethod: 'onsite', paymentProvider: null,
-        paymentStatus: 'unpaid',
+        durationMinutes: duration, price: pointsSplit.totalPoints, currency: 'EGP',
+        paymentMethod: 'points', paymentProvider: 'points',
+        paymentStatus: 'paid', pointsPaymentState: 'pending',
+        pointsAmount: pointsSplit.totalPoints, pointsCommission: pointsSplit.platformFee,
+        sellerNetPoints: pointsSplit.sellerNetPoints, buyerWithdrawablePointsUsed,
+        financeStatus: 'points_escrowed',
         status: 'confirmed',
         paymentHoldExpiresAt: holdExpiresAt, lockIds,
         purgeAt: admin.firestore.Timestamp.fromMillis(purgeAtMs),
@@ -1921,7 +1975,7 @@ app.post('/api/barber-bookings', requireFirebaseUser, requireUserPermission('bar
           createdAt: admin.firestore.FieldValue.serverTimestamp()
         });
       }
-      return { id: bookingRef.id, paymentMethod: 'onsite', status: 'confirmed', price: Math.round(price * 100) / 100, nextBookingAllowedAt: new Date(nowMs + 7 * 24 * 60 * 60 * 1000).toISOString(), purgeAt: new Date(purgeAtMs).toISOString() };
+      return { id: bookingRef.id, paymentMethod: 'points', status: 'confirmed', paymentStatus: 'paid', price: pointsSplit.totalPoints, pointsAmount: pointsSplit.totalPoints, nextBookingAllowedAt: new Date(nowMs + 7 * 24 * 60 * 60 * 1000).toISOString(), purgeAt: new Date(purgeAtMs).toISOString() };
     });
     return res.status(201).json({ ok: true, booking: result });
   } catch (error) {
@@ -1930,6 +1984,7 @@ app.post('/api/barber-bookings', requireFirebaseUser, requireUserPermission('bar
       BARBER_SHOP_NOT_FOUND: 404, BARBER_SERVICE_NOT_FOUND: 404, BARBER_NOT_FOUND: 404,
       BARBER_SHOP_CLOSED: 409, BARBER_SHOP_DATE_CLOSED: 409, BARBER_DATE_CLOSED: 409, BARBER_WEEKLY_DAY_OFF: 409, BARBER_TIME_OUTSIDE_HOURS: 400, BARBER_SLOT_UNAVAILABLE: 409,
       INVALID_BARBER_SERVICE_DURATION: 409, INVALID_BARBER_SERVICE_PRICE: 409,
+      INVALID_POINTS_AMOUNT: 400, INSUFFICIENT_POINTS: 409, BARBER_SHOP_OWNER_INVALID: 409,
       BARBER_BOOKING_COOLDOWN: 429
     };
     const status = statuses[error?.message] || 500;
@@ -2111,7 +2166,10 @@ app.post('/api/barber-bookings/:bookingId/reschedule', requireFirebaseUser, requ
       if (!bookingSnap.exists) throw new Error('BARBER_BOOKING_NOT_FOUND');
       const booking = bookingSnap.data() || {};
       if (String(booking.userId || '') !== String(req.user.uid)) throw new Error('BARBER_RESCHEDULE_FORBIDDEN');
-      if (booking.status !== 'confirmed' || booking.paymentMethod !== 'onsite' || booking.paymentStatus !== 'unpaid' || booking.attendanceStatus) {
+      const isUnpaidLegacyCashBooking = booking.paymentMethod === 'onsite' && booking.paymentStatus === 'unpaid';
+      const isPointsEscrowBooking = booking.paymentMethod === 'points' && booking.paymentProvider === 'points'
+        && booking.paymentStatus === 'paid' && booking.pointsPaymentState === 'pending';
+      if (booking.status !== 'confirmed' || (!isUnpaidLegacyCashBooking && !isPointsEscrowBooking) || booking.attendanceStatus) {
         throw new Error('BARBER_BOOKING_NOT_RESCHEDULABLE');
       }
       const oldDate = String(booking.localDate || '');
@@ -2221,7 +2279,7 @@ app.post('/api/barber-bookings/:bookingId/reschedule', requireFirebaseUser, requ
     if (status >= 500) console.error('BARBER BOOKING RESCHEDULE ERROR:', error?.message || error);
     const friendly = {
       BARBER_RESCHEDULE_FORBIDDEN: 'لا يمكنك تعديل موعد ليس تابعًا لحسابك.',
-      BARBER_BOOKING_NOT_RESCHEDULABLE: 'يمكن تعديل الحجز المؤكد غير المدفوع فقط، قبل تسجيل الحضور.',
+      BARBER_BOOKING_NOT_RESCHEDULABLE: 'يمكن تعديل الحجز المؤكد قبل تسجيل الحضور، سواء كان مدفوعًا بالنقاط أو حجزًا نقديًا قديمًا.',
       BARBER_RESCHEDULE_TOO_LATE: 'لا يمكن تعديل الموعد بعد بدايته.',
       BARBER_RESCHEDULE_UNCHANGED: 'اختار تاريخًا أو وقتًا مختلفًا عن الموعد الحالي.',
       BARBER_BOOKING_RESOURCES_INVALID: 'تعذر التحقق من تفاصيل الحجز.',
@@ -2242,9 +2300,7 @@ app.post('/api/barber-bookings/attendance', requireFirebaseUser, requireUserPerm
   try {
     const bookingId = barberCleanText(req.body?.bookingId, 150);
     const attendanceStatus = barberCleanText(req.body?.attendanceStatus, 20);
-    if (!bookingId || !['completed', 'no_show'].includes(attendanceStatus)) {
-      return res.status(400).json({ error: 'اختار حالة حضور صحيحة.' });
-    }
+    if (!bookingId || !['completed', 'no_show'].includes(attendanceStatus)) return res.status(400).json({ error: 'اختار حالة حضور صحيحة.' });
     const db = admin.firestore();
     const bookingRef = db.collection('barberBookings').doc(bookingId);
     let auditShopId = '';
@@ -2273,30 +2329,114 @@ app.post('/api/barber-bookings/attendance', requireFirebaseUser, requireUserPerm
       const endEpoch = barberCairoLocalToEpoch(String(booking.localDate || ''), endMinute);
       if (!Number.isFinite(endEpoch)) throw new Error('BARBER_ATTENDANCE_INVALID_TIME');
       if (endEpoch > Date.now()) throw new Error('BARBER_ATTENDANCE_TOO_EARLY');
+
+      const isPointsBooking = booking.paymentMethod === 'points' && booking.paymentProvider === 'points';
+      if (isPointsBooking) {
+        if (booking.pointsPaymentState !== 'pending' || booking.paymentStatus !== 'paid') throw new Error('BARBER_POINTS_ESCROW_STATE_INVALID');
+        const total = toWholePoints(booking.pointsAmount, { min: 1, max: 100000 });
+        const sellerAmount = toWholePoints(booking.sellerNetPoints, { min: 0, max: 100000 });
+        const fee = toWholePoints(booking.pointsCommission, { min: 0, max: 100000 });
+        const buyerWithdrawableUsed = toWholePoints(booking.buyerWithdrawablePointsUsed ?? 0, { min: 0, max: total ?? 0 });
+        const buyerUid = String(booking.userId || '');
+        const sellerUid = String(booking.shopOwnerId || shopSnap.data()?.ownerId || '');
+        if (total === null || sellerAmount === null || fee === null || buyerWithdrawableUsed === null
+          || sellerAmount + fee !== total || !buyerUid || !sellerUid || buyerUid === sellerUid) throw new Error('INVALID_BARBER_POINTS_BOOKING');
+        const buyerRef = db.collection('pointWallets').doc(buyerUid);
+        const sellerRef = db.collection('pointWallets').doc(sellerUid);
+        const platformRef = db.collection('pointPlatformWallets').doc('main');
+        const [buyerSnap, sellerSnap, platformSnap] = await Promise.all([tx.get(buyerRef), tx.get(sellerRef), tx.get(platformRef)]);
+        const buyer = pointsWalletDefaults(buyerSnap.exists ? buyerSnap.data() : {});
+        const seller = pointsWalletDefaults(sellerSnap.exists ? sellerSnap.data() : {});
+        const platform = pointsWalletDefaults(platformSnap.exists ? platformSnap.data() : {});
+        if (seller.pendingPoints < sellerAmount || platform.pendingPoints < fee) throw new Error('BARBER_POINTS_ESCROW_MISMATCH');
+
+        if (attendanceStatus === 'completed') {
+          tx.set(sellerRef, {
+            ...seller, pendingPoints: seller.pendingPoints - sellerAmount,
+            availablePoints: seller.availablePoints + sellerAmount,
+            withdrawablePoints: seller.withdrawablePoints + sellerAmount,
+            totalEarnedPoints: seller.totalEarnedPoints + sellerAmount,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+          }, { merge: true });
+          tx.set(platformRef, {
+            ...platform, pendingPoints: platform.pendingPoints - fee,
+            availablePoints: platform.availablePoints + fee,
+            totalEarnedPoints: platform.totalEarnedPoints + fee,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+          }, { merge: true });
+          writePointsTxn(tx, db, {
+            userId: sellerUid, type: 'barber_booking_sale_release', direction: 'credit',
+            amountPoints: sellerAmount, status: 'completed', referenceId: bookingId,
+            note: 'تحرير صافي حجز الصالون بعد تأكيد تنفيذ الخدمة'
+          });
+          writePointsTxn(tx, db, {
+            userId: '__platform__', type: 'barber_booking_commission_release', direction: 'credit',
+            amountPoints: fee, status: 'completed', referenceId: bookingId,
+            note: 'تحرير عمولة منصة العوامي بعد اكتمال حجز الصالون'
+          });
+          tx.update(bookingRef, {
+            pointsPaymentState: 'completed', financeStatus: 'points_released',
+            pointsSettledAt: admin.firestore.FieldValue.serverTimestamp()
+          });
+        } else {
+          if (buyer.totalSpentPoints < total) throw new Error('BARBER_POINTS_ESCROW_MISMATCH');
+          tx.set(buyerRef, {
+            ...buyer, availablePoints: buyer.availablePoints + total,
+            withdrawablePoints: buyer.withdrawablePoints + buyerWithdrawableUsed,
+            totalSpentPoints: buyer.totalSpentPoints - total,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+          }, { merge: true });
+          tx.set(sellerRef, {
+            ...seller, pendingPoints: seller.pendingPoints - sellerAmount,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+          }, { merge: true });
+          tx.set(platformRef, {
+            ...platform, pendingPoints: platform.pendingPoints - fee,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+          }, { merge: true });
+          writePointsTxn(tx, db, {
+            userId: buyerUid, type: 'barber_booking_points_refund', direction: 'credit',
+            amountPoints: total, status: 'completed', referenceId: bookingId,
+            note: 'استرداد نقاط حجز الصالون لعدم تنفيذ الخدمة'
+          });
+          writePointsTxn(tx, db, {
+            userId: sellerUid, type: 'barber_booking_sale_reversal', direction: 'debit',
+            amountPoints: sellerAmount, status: 'completed', referenceId: bookingId,
+            note: 'عكس صافي حجز الصالون غير المنفذ'
+          });
+          writePointsTxn(tx, db, {
+            userId: '__platform__', type: 'barber_booking_commission_reversal', direction: 'debit',
+            amountPoints: fee, status: 'completed', referenceId: bookingId,
+            note: 'عكس عمولة حجز صالون غير منفذ'
+          });
+          tx.update(bookingRef, {
+            paymentStatus: 'refunded', pointsPaymentState: 'refunded', financeStatus: 'points_refunded',
+            pointsRefundedAt: admin.firestore.FieldValue.serverTimestamp()
+          });
+        }
+      }
+
       const actorLabel = barberCleanText(req.user.email || req.user.name || req.user.uid, 200);
       const updatedAt = admin.firestore.FieldValue.serverTimestamp();
       tx.update(bookingRef, {
-        attendanceStatus,
-        attendanceUpdatedAt: updatedAt,
-        attendanceUpdatedBy: req.user.uid,
-        attendanceUpdatedByLabel: actorLabel,
-        updatedAt
+        attendanceStatus, attendanceUpdatedAt: updatedAt,
+        attendanceUpdatedBy: req.user.uid, attendanceUpdatedByLabel: actorLabel, updatedAt
       });
       auditShopId = shopId;
       auditBarberId = barberId;
-      auditSummary = `${attendanceStatus === 'completed' ? 'تم تأكيد تنفيذ' : 'تم تسجيل عدم حضور العميل لموعد'} الحلاقة ${booking.customerName || ''} — ${booking.localDate || ''} ${booking.startTime || ''}`;
+      auditSummary = (attendanceStatus === 'completed' ? 'تم تأكيد تنفيذ' : 'تم تسجيل عدم حضور العميل لموعد')
+        + ' الحلاقة ' + (booking.customerName || '') + ' — ' + (booking.localDate || '') + ' ' + (booking.startTime || '');
       updatedAtIso = new Date().toISOString();
     });
-    await barberLogAudit(db, auditShopId, req, `booking-attendance-${attendanceStatus}`, 'booking', bookingId, auditSummary);
+    await barberLogAudit(db, auditShopId, req, 'booking-attendance-' + attendanceStatus, 'booking', bookingId, auditSummary);
     return res.json({ ok: true, bookingId, barberId: auditBarberId, attendanceStatus, updatedAt: updatedAtIso });
   } catch (error) {
     const status = ({
-      BARBER_BOOKING_NOT_FOUND: 404,
-      NOT_BARBER_BOOKING_PARTICIPANT: 403,
-      BARBER_ATTENDANCE_BOOKING_NOT_ACTIVE: 409,
-      BARBER_ATTENDANCE_ALREADY_SET: 409,
-      BARBER_ATTENDANCE_INVALID_TIME: 409,
-      BARBER_ATTENDANCE_TOO_EARLY: 409
+      BARBER_BOOKING_NOT_FOUND: 404, NOT_BARBER_BOOKING_PARTICIPANT: 403,
+      BARBER_ATTENDANCE_BOOKING_NOT_ACTIVE: 409, BARBER_ATTENDANCE_ALREADY_SET: 409,
+      BARBER_ATTENDANCE_INVALID_TIME: 409, BARBER_ATTENDANCE_TOO_EARLY: 409,
+      BARBER_POINTS_ESCROW_STATE_INVALID: 409, INVALID_BARBER_POINTS_BOOKING: 409,
+      BARBER_POINTS_ESCROW_MISMATCH: 409
     })[error?.message] || 500;
     if (status >= 500) console.error('BARBER BOOKING ATTENDANCE ERROR:', error?.message || error);
     const friendly = {
@@ -2326,8 +2466,7 @@ app.post('/api/barber-bookings/cancel', requireFirebaseUser, requireUserPermissi
       const restrictionUserId = String(booking.userId || '');
       const restrictionRef = restrictionUserId ? db.collection('barberBookingRestrictions').doc(restrictionUserId) : null;
       const [shopSnap, restrictionSnap] = await Promise.all([
-        tx.get(shopRef),
-        restrictionRef ? tx.get(restrictionRef) : Promise.resolve(null)
+        tx.get(shopRef), restrictionRef ? tx.get(restrictionRef) : Promise.resolve(null)
       ]);
       let assignedBarber = false;
       if (booking.userId !== req.user.uid && (!shopSnap.exists || shopSnap.data()?.ownerId !== req.user.uid)) {
@@ -2338,22 +2477,91 @@ app.post('/api/barber-bookings/cancel', requireFirebaseUser, requireUserPermissi
       }
       if (booking.userId !== req.user.uid && (!shopSnap.exists || shopSnap.data()?.ownerId !== req.user.uid) && !assignedBarber) throw new Error('NOT_BARBER_BOOKING_PARTICIPANT');
       if (!['confirmed', 'pending_payment'].includes(booking.status) || booking.attendanceStatus) throw new Error('BARBER_BOOKING_NOT_CANCELLABLE');
-      if (booking.paymentStatus === 'paid') throw new Error('BARBER_BOOKING_ALREADY_PAID');
-      auditShopId = String(booking.shopId || '');
-      auditSummary = `إلغاء حجز ${booking.customerName || ''} مع ${booking.barberName || 'الحلاق'} بتاريخ ${booking.localDate || ''} ${booking.startTime || ''}`;
+      const isPointsBooking = booking.paymentMethod === 'points' && booking.paymentProvider === 'points';
+      if (booking.paymentStatus === 'paid' && (!isPointsBooking || booking.pointsPaymentState !== 'pending')) throw new Error('BARBER_BOOKING_ALREADY_PAID');
+
       const lockIds = Array.isArray(booking.lockIds) ? booking.lockIds : [];
       const lockRefs = lockIds.map(id => db.collection('barberBookingLocks').doc(id));
       const locks = await Promise.all(lockRefs.map(ref => tx.get(ref)));
-      for (let i = 0; i < locks.length; i += 1) if (locks[i].exists && locks[i].data()?.bookingId === bookingId) tx.delete(lockRefs[i]);
-      tx.update(bookingRef, { status: 'cancelled', paymentStatus: booking.paymentStatus === 'pending' ? 'cancelled' : booking.paymentStatus, cancelledAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp() });
-      if (restrictionRef && restrictionSnap?.exists && String(restrictionSnap.data()?.lastBookingId || '') === bookingId) {
-        tx.delete(restrictionRef);
+      let buyerWalletRef = null, sellerWalletRef = null, platformWalletRef = null;
+      let buyerWallet = null, sellerWallet = null, platformWallet = null;
+      let totalPoints = 0, sellerNetPoints = 0, platformFeePoints = 0, buyerWithdrawablePointsUsed = 0;
+      const sellerUid = String(booking.shopOwnerId || shopSnap.data()?.ownerId || '');
+      if (isPointsBooking) {
+        if (booking.pointsPaymentState !== 'pending') throw new Error('BARBER_POINTS_ESCROW_STATE_INVALID');
+        totalPoints = toWholePoints(booking.pointsAmount, { min: 1, max: 100000 });
+        sellerNetPoints = toWholePoints(booking.sellerNetPoints, { min: 0, max: 100000 });
+        platformFeePoints = toWholePoints(booking.pointsCommission, { min: 0, max: 100000 });
+        buyerWithdrawablePointsUsed = toWholePoints(booking.buyerWithdrawablePointsUsed ?? 0, { min: 0, max: totalPoints ?? 0 });
+        const buyerUid = String(booking.userId || '');
+        if (totalPoints === null || sellerNetPoints === null || platformFeePoints === null || buyerWithdrawablePointsUsed === null
+          || sellerNetPoints + platformFeePoints !== totalPoints || !buyerUid || !sellerUid || buyerUid === sellerUid) throw new Error('INVALID_BARBER_POINTS_BOOKING');
+        buyerWalletRef = db.collection('pointWallets').doc(buyerUid);
+        sellerWalletRef = db.collection('pointWallets').doc(sellerUid);
+        platformWalletRef = db.collection('pointPlatformWallets').doc('main');
+        const [buyerSnap, sellerSnap, platformSnap] = await Promise.all([
+          tx.get(buyerWalletRef), tx.get(sellerWalletRef), tx.get(platformWalletRef)
+        ]);
+        buyerWallet = pointsWalletDefaults(buyerSnap.exists ? buyerSnap.data() : {});
+        sellerWallet = pointsWalletDefaults(sellerSnap.exists ? sellerSnap.data() : {});
+        platformWallet = pointsWalletDefaults(platformSnap.exists ? platformSnap.data() : {});
+        if (sellerWallet.pendingPoints < sellerNetPoints || platformWallet.pendingPoints < platformFeePoints
+          || buyerWallet.totalSpentPoints < totalPoints) throw new Error('BARBER_POINTS_ESCROW_MISMATCH');
       }
+
+      for (let i = 0; i < locks.length; i += 1) if (locks[i].exists && locks[i].data()?.bookingId === bookingId) tx.delete(lockRefs[i]);
+      if (isPointsBooking) {
+        tx.set(buyerWalletRef, {
+          ...buyerWallet, availablePoints: buyerWallet.availablePoints + totalPoints,
+          withdrawablePoints: buyerWallet.withdrawablePoints + buyerWithdrawablePointsUsed,
+          totalSpentPoints: buyerWallet.totalSpentPoints - totalPoints,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+        tx.set(sellerWalletRef, {
+          ...sellerWallet, pendingPoints: sellerWallet.pendingPoints - sellerNetPoints,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+        tx.set(platformWalletRef, {
+          ...platformWallet, pendingPoints: platformWallet.pendingPoints - platformFeePoints,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+        writePointsTxn(tx, db, {
+          userId: booking.userId, type: 'barber_booking_points_refund', direction: 'credit',
+          amountPoints: totalPoints, status: 'completed', referenceId: bookingId,
+          note: 'استرداد نقاط حجز الصالون الملغي'
+        });
+        writePointsTxn(tx, db, {
+          userId: sellerUid, type: 'barber_booking_sale_reversal', direction: 'debit',
+          amountPoints: sellerNetPoints, status: 'completed', referenceId: bookingId,
+          note: 'إلغاء صافي حجز الصالون المعلّق'
+        });
+        writePointsTxn(tx, db, {
+          userId: '__platform__', type: 'barber_booking_commission_reversal', direction: 'debit',
+          amountPoints: platformFeePoints, status: 'completed', referenceId: bookingId,
+          note: 'إلغاء عمولة حجز الصالون'
+        });
+      }
+      tx.update(bookingRef, {
+        status: 'cancelled',
+        paymentStatus: isPointsBooking ? 'refunded' : (booking.paymentStatus === 'pending' ? 'cancelled' : booking.paymentStatus),
+        ...(isPointsBooking ? { pointsPaymentState: 'refunded', financeStatus: 'points_refunded', pointsRefundedAt: admin.firestore.FieldValue.serverTimestamp() } : {}),
+        cancelledAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      });
+      if (restrictionRef && restrictionSnap?.exists && String(restrictionSnap.data()?.lastBookingId || '') === bookingId) tx.delete(restrictionRef);
+      auditShopId = String(booking.shopId || '');
+      auditSummary = 'إلغاء حجز ' + (booking.customerName || '') + ' مع ' + (booking.barberName || 'الحلاق')
+        + ' بتاريخ ' + (booking.localDate || '') + ' ' + (booking.startTime || '');
     });
     await barberLogAudit(db, auditShopId, req, 'booking-cancelled', 'booking', bookingId, auditSummary);
     return res.json({ ok: true, bookingId });
   } catch (error) {
-    const status = ({ BARBER_BOOKING_NOT_FOUND: 404, NOT_BARBER_BOOKING_PARTICIPANT: 403, BARBER_BOOKING_NOT_CANCELLABLE: 409, BARBER_BOOKING_ALREADY_PAID: 409 })[error?.message] || 500;
+    const status = ({
+      BARBER_BOOKING_NOT_FOUND: 404, NOT_BARBER_BOOKING_PARTICIPANT: 403,
+      BARBER_BOOKING_NOT_CANCELLABLE: 409, BARBER_BOOKING_ALREADY_PAID: 409,
+      BARBER_POINTS_ESCROW_STATE_INVALID: 409, INVALID_BARBER_POINTS_BOOKING: 409,
+      BARBER_POINTS_ESCROW_MISMATCH: 409
+    })[error?.message] || 500;
     if (status >= 500) console.error('BARBER BOOKING CANCEL ERROR:', error?.message || error);
     return res.status(status).json({ error: status >= 500 ? 'تعذر إلغاء الحجز.' : error.message });
   }
@@ -2415,7 +2623,19 @@ app.post('/api/payments/direct/start', requireFirebaseUser, requireUserPermissio
   try {
     const orderId = String(req.body?.orderId || '').trim();
     if (!orderId) return res.status(400).json({ error: 'orderId is required' });
-    const result = await startDirectPayment({ db: admin.firestore(), uid: req.user.uid, orderId });
+    const db = admin.firestore();
+    const existingOrder = await db.collection('orders').doc(orderId).get();
+    if (!existingOrder.exists) return res.status(404).json({ error: 'ORDER_NOT_FOUND' });
+    const legacyOrder = existingOrder.data() || {};
+    const legacyDirectPaymentInProgress = legacyOrder.paymentProvider === 'direct_transfer'
+      && ['awaiting_transfer', 'rejected'].includes(String(legacyOrder.directPaymentStatus || ''));
+    if (!legacyDirectPaymentInProgress) {
+      return res.status(410).json({
+        error: 'POINTS_ONLY',
+        message: 'الطلبات الجديدة تُدفع من محفظة نقاط العوامي. التحويل المباشر متاح فقط لاستكمال عمليات قديمة بدأت قبل تحديث النظام.'
+      });
+    }
+    const result = await startDirectPayment({ db, uid: req.user.uid, orderId });
     return res.json(result);
   } catch (error) {
     console.error('DIRECT PAYMENT START ERROR:', error);
