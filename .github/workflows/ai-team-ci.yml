@@ -81,6 +81,8 @@ jobs:
       - name: Check server syntax
         run: |
           node --check server/server.js
+          node --check server/network-stories.js
+          node --check public/js/network.js
           node --check server/points-wallet.js
           node --check public/js/points-wallet.js
           node --check public/js/admin-points-wallet.js

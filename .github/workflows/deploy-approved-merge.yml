@@ -92,6 +92,8 @@ jobs:
           npm run test:barber
           npm run test:cpp
           node --check server/server.js
+          node --check server/network-stories.js
+          node --check public/js/network.js
           node --check server/ai-team-github.js
           node --check public/js/network-realtime.js
           node --check public/js/messages.js
@@ -131,7 +133,7 @@ jobs:
           set -eu
           trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
-          npx --yes firebase-tools@latest deploy --only firestore:rules,hosting --project elawamy-8d7e9
+          npx --yes firebase-tools@latest deploy --only firestore,hosting --project elawamy-8d7e9
 
       - name: Verify frontend, admin preview, creator page and backend
         if: steps.route.outputs.skip != 'true'

@@ -178,7 +178,7 @@ const path = require('node:path');
   assert.equal(core.networkPresenceLabel({ lastSeen: new Date(now - 20000) }, now), 'متصل الآن');
   assert.equal(core.escapeNetworkText('<script>'), '&lt;script&gt;');
 
-  assert.equal(packageJson.scripts['test:network'], 'node scripts/test-network.cjs');
+  assert.ok(packageJson.scripts['test:network'].startsWith('node scripts/test-network.cjs'), 'network suite must retain its original checks before running story tests');
   assert.match(ci, /npm run test:network/, 'pull request CI must run network tests');
   assert.match(deploy, /npm run test:network/, 'production deploy must run network tests');
   assert.match(deploy, /NETWORK_CODE=.*\/network/, 'production verification must request the network page');

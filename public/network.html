@@ -35,12 +35,102 @@
         <div class="network-hero-actions">
           <button class="btn network-share-button" id="shareNetworkInvite" type="button">دعوة أصحابك للشبكة</button>
           <a class="network-chat-button" href="/messages">💬 محادثات العوامي</a>
-          <a class="network-explore-link" href="#networkMembers">استكشف الأعضاء</a>
+          <a class="network-explore-link" href="#networkStories">الحالات</a>
+          <a class="network-explore-link" href="#networkMembers">الأعضاء</a>
           <button class="network-settings-toggle" id="toggleNetworkSettings" type="button" aria-controls="networkSettingsPanel" aria-expanded="false">⚙️ إعدادات الشبكة</button>
         </div>
         <p class="network-share-feedback" id="networkShareMessage" role="status" aria-live="polite"></p>
       </div>
     </section>
+
+    <section class="network-panel network-stories-panel" id="networkStories">
+      <div class="network-section-heading">
+        <div>
+          <p class="network-kicker">حالات الأعضاء</p>
+          <h2>القصص والحالات</h2>
+          <p class="muted">شارك حالة نصية، واختر مدة ظهورها بالساعات أو الأيام أو الشهور. تختفي تلقائيًا عند انتهاء المدة.</p>
+        </div>
+        <strong id="networkStoriesCount" class="network-stories-count" aria-live="polite">0 حالة نشطة</strong>
+      </div>
+      <div class="network-stories-toolbar">
+        <button id="addNetworkStory" class="network-story-add" type="button" disabled>
+          <span class="network-story-add-icon" aria-hidden="true">+</span>
+          <span id="addNetworkStoryLabel">فعّل ظهور ملفك أولًا</span>
+        </button>
+        <p id="networkStoriesStatus" class="network-story-status" role="status" aria-live="polite">حالات الأعضاء النشطة تظهر هنا.</p>
+      </div>
+      <div id="networkStoriesList" class="network-stories-list" aria-live="polite">
+        <p class="empty">جاري تحميل الحالات...</p>
+      </div>
+    </section>
+
+    <dialog id="networkStoryComposer" class="network-story-dialog" aria-labelledby="networkStoryComposerTitle">
+      <form id="networkStoryForm" class="network-story-composer">
+        <div class="network-story-dialog-heading">
+          <div>
+            <p class="network-kicker">حالة جديدة</p>
+            <h2 id="networkStoryComposerTitle">شارك لحظتك مع شبكة العوامي</h2>
+          </div>
+          <button id="closeNetworkStoryComposer" class="network-story-close" type="button" aria-label="إغلاق">×</button>
+        </div>
+
+        <label for="networkStoryText">اكتب الحالة</label>
+        <textarea id="networkStoryText" maxlength="500" rows="5" required placeholder="اكتب ما تريد مشاركته مع أعضاء الشبكة..."></textarea>
+        <div class="network-story-field-meta"><span>نص فقط، حتى 500 حرف</span><span id="networkStoryTextCount">0 / 500</span></div>
+
+        <div class="network-story-form-grid">
+          <div>
+            <label for="networkStoryDurationUnit">وحدة المدة</label>
+            <select id="networkStoryDurationUnit">
+              <option value="hours">ساعات</option>
+              <option value="days">أيام</option>
+              <option value="months">شهور</option>
+            </select>
+          </div>
+          <div>
+            <label for="networkStoryDurationValue">العدد</label>
+            <input id="networkStoryDurationValue" type="number" min="1" max="24" step="1" value="24" required>
+          </div>
+        </div>
+        <p id="networkStoryDurationHint" class="network-story-duration-hint">من ساعة إلى 24 ساعة.</p>
+        <p id="networkStoryExpiryPreview" class="network-story-expiry-preview">ستنتهي الحالة بعد 24 ساعة من النشر.</p>
+
+        <label for="networkStoryBackground">شكل الحالة</label>
+        <select id="networkStoryBackground">
+          <option value="emerald">أخضر العوامي</option>
+          <option value="ocean">أزرق المحيط</option>
+          <option value="sunset">غروب</option>
+          <option value="violet">بنفسجي</option>
+          <option value="rose">وردي</option>
+          <option value="midnight">ليلي</option>
+        </select>
+
+        <div class="network-story-composer-actions">
+          <button class="btn" id="publishNetworkStory" type="submit">نشر الحالة</button>
+          <button class="btn network-secondary" id="cancelNetworkStory" type="button">إلغاء</button>
+        </div>
+        <p id="networkStoryMessage" class="network-feedback" role="status" aria-live="polite"></p>
+      </form>
+    </dialog>
+
+    <dialog id="networkStoryViewer" class="network-story-viewer-dialog" aria-label="عرض حالة">
+      <div class="network-story-viewer">
+        <div id="networkStoryProgress" class="network-story-progress" aria-hidden="true"></div>
+        <div class="network-story-viewer-header">
+          <div>
+            <strong id="networkStoryViewerAuthor">عضو في شبكة العوامي</strong>
+            <span id="networkStoryViewerExpiry"></span>
+          </div>
+          <button id="closeNetworkStoryViewer" class="network-story-close light" type="button" aria-label="إغلاق">×</button>
+        </div>
+        <div id="networkStoryViewerContent" class="network-story-viewer-content" data-background="emerald"></div>
+        <div class="network-story-viewer-actions">
+          <button id="previousNetworkStory" type="button" aria-label="الحالة السابقة">السابق</button>
+          <button id="deleteNetworkStory" type="button" hidden>حذف حالتي</button>
+          <button id="nextNetworkStory" type="button" aria-label="الحالة التالية">التالي</button>
+        </div>
+      </div>
+    </dialog>
 
     <section class="network-panel network-settings-panel" id="networkSettingsPanel" hidden>
       <div class="network-section-heading">

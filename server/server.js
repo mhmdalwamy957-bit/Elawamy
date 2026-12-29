@@ -93,6 +93,12 @@ import {
   cancelPointsOrder
 } from './points-wallet.js';
 import { getPointsWalletReconciliation } from './points-wallet-reconciliation.js';
+import {
+  normalizeNetworkStory,
+  networkStoryExpiryMs,
+  networkStoryDurationLabel,
+  cleanupExpiredNetworkStories
+} from './network-stories.js';
 let serviceAccount;
 
 try {
@@ -1014,6 +1020,83 @@ async function barberGetResources(db, shopId, serviceId, barberId) {
   };
 }
 
+app.post('/api/network/stories', requireFirebaseUser, requireUserPermission('community'), rateLimit({ name: 'network-story-create', maxRequests: 10, windowMs: 60 * 60 * 1000 }), async (req, res) => {
+  try {
+    const storyInput = normalizeNetworkStory(req.body || {});
+    if (!storyInput) {
+      return res.status(400).json({
+        error: 'INVALID_NETWORK_STORY',
+        message: 'اكتب حالة من حرف واحد إلى 500 حرف، واختر مدة صحيحة.'
+      });
+    }
+
+    const db = admin.firestore();
+    const authorId = String(req.user.uid || '');
+    const profileSnap = await db.collection('networkMembers').doc(authorId).get();
+    if (!profileSnap.exists || profileSnap.data()?.discoverable !== true) {
+      return res.status(403).json({
+        error: 'NETWORK_PROFILE_NOT_PUBLIC',
+        message: 'احفظ ملفك وفعّل ظهورك في شبكة العوامي قبل نشر حالة.'
+      });
+    }
+
+    const nowMs = Date.now();
+    const expiresAtMs = networkStoryExpiryMs(storyInput.durationHours, nowMs);
+    const nowTimestamp = admin.firestore.Timestamp.fromMillis(nowMs);
+    const storyRef = db.collection('networkStories').doc();
+    await db.runTransaction(async tx => {
+      const activeStories = await tx.get(
+        db.collection('networkStories')
+          .where('authorId', '==', authorId)
+          .where('expiresAt', '>', nowTimestamp)
+          .limit(10)
+      );
+      if (activeStories.size >= 10) throw new Error('NETWORK_STORY_LIMIT');
+
+      tx.create(storyRef, {
+        authorId,
+        authorName: String(profileSnap.data()?.displayName || 'عضو في العوامي').slice(0, 60),
+        text: storyInput.text,
+        background: storyInput.background,
+        durationUnit: storyInput.durationUnit,
+        durationValue: storyInput.durationValue,
+        durationHours: storyInput.durationHours,
+        status: 'active',
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        expiresAt: admin.firestore.Timestamp.fromMillis(expiresAtMs)
+      });
+    });
+
+
+    return res.status(201).json({
+      ok: true,
+      story: {
+        id: storyRef.id,
+        authorId,
+        text: storyInput.text,
+        background: storyInput.background,
+        durationUnit: storyInput.durationUnit,
+        durationValue: storyInput.durationValue,
+        durationHours: storyInput.durationHours,
+        durationLabel: networkStoryDurationLabel(storyInput.durationUnit, storyInput.durationValue),
+        expiresAt: new Date(expiresAtMs).toISOString()
+      }
+    });
+  } catch (error) {
+    if (error?.message === 'INVALID_NETWORK_STORY_DURATION') {
+      return res.status(400).json({ error: 'INVALID_NETWORK_STORY', message: 'مدة الحالة غير صحيحة.' });
+    }
+    if (error?.message === 'NETWORK_STORY_LIMIT') {
+      return res.status(409).json({
+        error: 'NETWORK_STORY_LIMIT',
+        message: 'لديك 10 حالات نشطة بالفعل. احذف حالة أو انتظر انتهاء إحداها.'
+      });
+    }
+    console.error('NETWORK STORY CREATE ERROR:', error?.message || error);
+    return res.status(500).json({ error: 'تعذر نشر الحالة الآن. حاول مرة أخرى.' });
+  }
+});
+
 app.get('/api/barbershops', publicRateLimit({ name: 'barber-shops-list', maxRequests: 60 }), async (_req, res) => {
   try {
     const db = admin.firestore();
@@ -1794,10 +1877,14 @@ app.get('/api/cron/barber-booking-cleanup', async (req, res) => {
     const db = admin.firestore();
     const result = await barberCleanupExpiredBookings(db, 250);
     const publicRateLimitRecordsRemoved = await cleanupExpiredPublicRateLimits(db, 400);
-    return res.json({ ok: true, ...result, publicRateLimitRecordsRemoved, checkedAt: new Date().toISOString() });
+    const expiredNetworkStoriesRemoved = await cleanupExpiredNetworkStories(db, 250);
+    return res.json({
+      ok: true, ...result, publicRateLimitRecordsRemoved, expiredNetworkStoriesRemoved,
+      checkedAt: new Date().toISOString()
+    });
   } catch (error) {
-    console.error('BARBER CRON CLEANUP ERROR:', error?.message || error);
-    return res.status(500).json({ error: 'تعذر حذف الحجوزات المنتهية.' });
+    console.error('NETWORK AND BARBER CRON CLEANUP ERROR:', error?.message || error);
+    return res.status(500).json({ error: 'تعذر تنظيف الحالات والحجوزات المنتهية.' });
   }
 });
 
