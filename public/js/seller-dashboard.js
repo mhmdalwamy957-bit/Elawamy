@@ -6,7 +6,6 @@ import {
   getDocs,
   query,
   where,
-  doc,
   getIdToken
 } from './firebase.js';
 
