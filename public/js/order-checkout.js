@@ -346,13 +346,13 @@ export function openOrderCheckout(service) {
           const payResult = await payResponse.json().catch(() => ({}));
           if (!payResponse.ok) {
             message.textContent = payResult.error === 'INSUFFICIENT_POINTS'
-              ? 'تم إنشاء الطلب، لكن رصيد نقاطك غير كافٍ. اشحن النقاط أو افتح الطلبات لاستخدام وسيلة دفع أخرى.'
+              ? 'تم إنشاء الطلب، لكن رصيد نقاطك غير كافٍ. اشحن النقاط ثم افتح الطلبات لإكمال الدفع.'
               : payResult.error === 'INVALID_POINTS_AMOUNT'
                 ? 'سعر الطلب يحتوي على كسور. الدفع بالنقاط متاح فقط للمبالغ الصحيحة بدون كسور.'
                 : (payResult.error || 'تم إنشاء الطلب لكن لم يكتمل الدفع بالنقاط.');
             button.disabled = true;
             button.textContent = 'تم إنشاء الطلب';
-            message.textContent += ' سيتم فتح الطلب الآن لاختيار طريقة دفع أخرى أو إكماله لاحقًا.';
+            message.textContent += ' سيتم فتح الطلب؛ بعد شحن النقاط ادفعه من صفحة الطلبات.';
             setTimeout(() => {
               location.href = `/orders?order=${encodeURIComponent(result.orderId || '')}`;
             }, 1300);
@@ -380,7 +380,9 @@ export function openOrderCheckout(service) {
         message.textContent =
           error.message === 'MISSING_REQUIRED_REQUIREMENT'
             ? 'أكمل المتطلبات المطلوبة.'
-            : 'تعذر إنشاء الطلب. حاول مرة أخرى.';
+            : error.message === 'INVALID_POINTS_AMOUNT'
+              ? 'سعر الخدمة والإضافات يجب أن يكون بالجنيه الصحيح بدون كسور حتى يمكن الدفع بالنقاط.'
+              : 'تعذر إنشاء الطلب. حاول مرة أخرى.';
 
         button.disabled = false;
         button.textContent =
