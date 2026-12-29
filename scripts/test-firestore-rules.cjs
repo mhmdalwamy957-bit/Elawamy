@@ -52,6 +52,18 @@ const fs = require('node:fs');
       await setDoc(doc(db, 'networkMapLocations/alice'), {
         lat10: 300, lng10: 310, mapVisible: true, updatedAt: networkTimestamp
       });
+      await setDoc(doc(db, 'networkStories/story-active'), {
+        authorId: 'alice', authorName: 'Alice Network', text: 'A live story',
+        background: 'emerald', durationUnit: 'hours', durationValue: 24, durationHours: 24,
+        status: 'active', createdAt: networkTimestamp,
+        expiresAt: Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000)
+      });
+      await setDoc(doc(db, 'networkStories/story-expired'), {
+        authorId: 'alice', authorName: 'Alice Network', text: 'An expired story',
+        background: 'ocean', durationUnit: 'hours', durationValue: 1, durationHours: 1,
+        status: 'active', createdAt: networkTimestamp,
+        expiresAt: Timestamp.fromMillis(Date.now() - 60 * 1000)
+      });
       await setDoc(doc(db, 'pointWallets/alice'), { availablePoints: 100, withdrawablePoints: 20 });
       await setDoc(doc(db, 'pointTransactions/tx-alice'), { userId: 'alice', amountPoints: 5, type: 'signup_reward' });
       await setDoc(doc(db, 'pointTopUps/topup-alice'), { userId: 'alice', amountPoints: 100, status: 'pending' });
@@ -160,6 +172,33 @@ const fs = require('node:fs');
     await assertSucceeds(getDoc(doc(bob, 'networkMembers/alice')));
     await assertFails(getDoc(doc(anonymous, 'networkMembers/alice')));
     await assertFails(getDoc(doc(bob, 'networkMembers/private-member')));
+
+    // Network stories are API-created, immutable for clients, and readable only until expiry.
+    await assertSucceeds(getDoc(doc(alice, 'networkStories/story-active')));
+    await assertSucceeds(getDoc(doc(bob, 'networkStories/story-active')));
+    await assertFails(getDoc(doc(anonymous, 'networkStories/story-active')));
+    await assertFails(getDoc(doc(bob, 'networkStories/story-expired')));
+    await assertFails(setDoc(doc(alice, 'networkStories/client-forged'), {
+      authorId: 'alice', text: 'Forged story', expiresAt: Timestamp.fromMillis(Date.now() + 3600000)
+    }));
+    await assertFails(updateDoc(doc(alice, 'networkStories/story-active'), { text: 'Edited from browser' }));
+    await assertFails(deleteDoc(doc(bob, 'networkStories/story-active')));
+    const activeStories = await getDocs(query(
+      collection(bob, 'networkStories'), where('expiresAt', '>', Timestamp.now())
+    ));
+    if (activeStories.size !== 1 || activeStories.docs[0].id !== 'story-active') {
+      throw new Error('Network story feed must return only active stories.');
+    }
+    const ownActiveStories = await getDocs(query(
+      collection(alice, 'networkStories'),
+      where('authorId', '==', 'alice'),
+      where('expiresAt', '>', Timestamp.now())
+    ));
+    if (ownActiveStories.size !== 1 || ownActiveStories.docs[0].id !== 'story-active') {
+      throw new Error('A member must be able to list only their own active stories for privacy cleanup.');
+    }
+    await assertSucceeds(deleteDoc(doc(alice, 'networkStories/story-active')));
+    await assertFails(getDoc(doc(bob, 'networkStories/story-active')));
 
     // World-map locations are separate, approximate, opt-in records.
     await assertSucceeds(getDoc(doc(alice, 'networkMapLocations/alice')));
