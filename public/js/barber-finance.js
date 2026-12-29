@@ -17,8 +17,24 @@ function isCompletedService(item) {
   return item.status === 'confirmed' && item.attendanceStatus === 'completed';
 }
 
+function isPointsBooking(item) {
+  return item.paymentMethod === 'points' && item.paymentProvider === 'points';
+}
+
 function isCollectedBooking(item) {
-  return item.status !== 'cancelled' && item.paymentStatus === 'paid';
+  return item.status !== 'cancelled' && !isPointsBooking(item) && item.paymentStatus === 'paid';
+}
+
+function releasedSellerPoints(item) {
+  return item.status !== 'cancelled' && isPointsBooking(item) && item.pointsPaymentState === 'completed'
+    ? numericAmount(item.sellerNetPoints)
+    : 0;
+}
+
+function pendingSellerPoints(item) {
+  return item.status !== 'cancelled' && isPointsBooking(item) && item.pointsPaymentState === 'pending'
+    ? numericAmount(item.sellerNetPoints)
+    : 0;
 }
 
 export function summarizeBarberFinance(bookings = []) {
@@ -40,6 +56,8 @@ export function summarizeBarberFinance(bookings = []) {
       completedCount: services.length,
       serviceValue: services.reduce((sum, item) => sum + numericAmount(item.price), 0),
       collected: collected.reduce((sum, item) => sum + numericAmount(item.price), 0),
+      releasedPoints: records.reduce((sum, item) => sum + releasedSellerPoints(item), 0),
+      pendingPoints: records.reduce((sum, item) => sum + pendingSellerPoints(item), 0),
       outstanding: outstanding.reduce((sum, item) => sum + numericAmount(item.price), 0)
     };
   };
@@ -59,6 +77,9 @@ export function summarizeBarberFinance(bookings = []) {
     pendingAttendanceCount: pendingAttendance.length,
     serviceValue: completed.reduce((sum, item) => sum + numericAmount(item.price), 0),
     collected: collectedItems.reduce((sum, item) => sum + numericAmount(item.price), 0),
+    releasedPoints: items.reduce((sum, item) => sum + releasedSellerPoints(item), 0),
+    pendingPoints: items.reduce((sum, item) => sum + pendingSellerPoints(item), 0),
+    pendingPointsCount: items.filter(item => pendingSellerPoints(item) > 0).length,
     outstanding: outstandingItems.reduce((sum, item) => sum + numericAmount(item.price), 0),
     outstandingCount: outstandingItems.length,
     barberTotals,
