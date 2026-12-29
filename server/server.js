@@ -1883,8 +1883,8 @@ app.get('/api/cron/barber-booking-cleanup', async (req, res) => {
       checkedAt: new Date().toISOString()
     });
   } catch (error) {
-    console.error('BARBER CRON CLEANUP ERROR:', error?.message || error);
-    return res.status(500).json({ error: 'تعذر حذف الحجوزات المنتهية.' });
+    console.error('NETWORK AND BARBER CRON CLEANUP ERROR:', error?.message || error);
+    return res.status(500).json({ error: 'تعذر تنظيف الحالات والحجوزات المنتهية.' });
   }
 });
 
