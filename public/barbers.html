@@ -74,20 +74,21 @@
         </label>
         <label>طريقة الدفع
           <select id="bookingPaymentMethod" required>
-            <option value="onsite">الدفع في الصالون</option>
+            <option value="points" selected>محفظة النقاط (1 نقطة = 1 جنيه)</option>
             <option value="online" id="onlinePaymentOption" disabled>الدفع أونلاين (غير متاح حاليًا)</option>
           </select>
         </label>
       </div>
       <div id="bookingBarberPreview" class="barber-selected-shop barber-barber-preview" hidden></div>
-      <div id="onlinePaymentHelp" class="barber-help">تقدر تحجز وتدفع في الصالون. الدفع أونلاين يظهر عند تفعيل بوابة الدفع.</div>
+      <div id="onlinePaymentHelp" class="barber-help">يتم خصم قيمة الحجز من محفظة نقاط العوامي فور التأكيد. كل نقطة تساوي جنيهًا مصريًا.</div>
+      <p id="bookingPointsBalance" class="barber-muted" aria-live="polite">سجّل الدخول لعرض رصيد نقاطك.</p>
       <p id="bookingSigninHint" class="barber-muted" hidden>لإتمام الحجز، <a href="/login?redirect=%2Fbarbers">سجّل الدخول أو أنشئ حسابًا</a>.</p>
       <div class="barber-slots-heading"><h3>المواعيد المتاحة</h3><span id="slotsMeta">اختار الخدمة والحلاق واليوم أولًا.</span></div>
       <div id="bookingSlots" class="barber-slots" aria-live="polite"><p class="barber-muted">اختار تفاصيل الحجز لعرض المواعيد.</p></div>
       <input id="bookingStartTime" type="hidden" required>
       <div id="bookingSummary" class="barber-summary" hidden></div>
       <button id="submitBooking" class="barber-button barber-button-primary" type="submit" disabled>أكد الحجز</button>
-      <p class="barber-muted barber-small">المواعيد بتوقيت مصر. الدفع نقدًا داخل الصالون فقط، ويُسدد المبلغ للصالون عند الحضور.</p>
+      <p class="barber-muted barber-small">المواعيد بتوقيت مصر. يتم حجز نقاط العميل عند تأكيد الموعد، وتُحرر مستحقات الصالون بعد تنفيذ الخدمة.</p>
     </form>
   </section>
 
@@ -267,7 +268,7 @@
         <button class="barber-button barber-button-primary" type="submit">حفظ مواعيد العمل</button>
       </form>
     </div>
-    <p class="barber-muted barber-small">مواعيد الصالون هي المواعيد الافتراضية فقط. بعد ربط حساب كل حلاق بكود الربط، يستطيع الحلاق ضبط أيامه وساعاته بنفسه من صفحة «مواعيدي كحلاق». يظل الدفع نقدًا داخل الصالون، والتقييم العام لكل حلاق يظهر للعملاء.</p>
+    <p class="barber-muted barber-small">مواعيد الصالون هي المواعيد الافتراضية فقط. بعد ربط حساب كل حلاق بكود الربط، يستطيع الحلاق ضبط أيامه وساعاته بنفسه من صفحة «مواعيدي كحلاق». جميع الحجوزات الجديدة تُدفع بالنقاط، ويُحرر مستحق الصالون بعد تنفيذ الخدمة.</p>
   </section>
 
   <section id="signInPrompt" class="barber-signin" hidden>
