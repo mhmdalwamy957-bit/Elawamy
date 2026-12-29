@@ -1,6 +1,6 @@
 import {
   auth, db, onAuthStateChanged, collection, query, where, orderBy, limit,
-  addDoc, doc, getDoc, getDocs, setDoc, updateDoc, onSnapshot, serverTimestamp
+  addDoc, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp
 } from './firebase.js';
 import { normalizeNetworkSearch } from './network-core.js';
 import { createMessageCallController } from './messages-calls.js';
@@ -35,6 +35,22 @@ const rejectCallButton = document.getElementById('rejectIncomingCall');
 const endCallButton = document.getElementById('endActiveCall');
 const enableCallAudioButton = document.getElementById('enableCallAudio');
 const params = new URLSearchParams(location.search);
+const API_BASE = 'https://elawamy-file-server.vercel.app';
+const attachmentInput = document.getElementById('messageAttachmentInput');
+const attachButton = document.getElementById('attachMessageButton');
+const recordButton = document.getElementById('recordVoiceMessage');
+const recordingStatus = document.getElementById('voiceRecordingStatus');
+const typingIndicator = document.getElementById('chatTypingIndicator');
+const CHAT_ATTACHMENT_LIMIT = 20 * 1024 * 1024;
+const CHAT_AUDIO_LIMIT = 12 * 1024 * 1024;
+const CHAT_ALLOWED_MIME = new Set([
+  'image/jpeg','image/png','image/webp','image/gif',
+  'video/mp4','video/webm',
+  'audio/webm','audio/ogg','audio/mpeg','audio/mp4','audio/wav',
+  'application/pdf','text/plain'
+]);
+const attachmentUrlCache = new Map();
+const MESSAGE_REACTIONS = ['👍','❤️','😂','😮','😢','🙏','🔥','👏'];
 
 let currentConversationId = params.get('conversation') || '';
 const initialSellerId = params.get('seller') || '';
@@ -56,6 +72,20 @@ let renderVersion = 0;
 let isSending = false;
 const profileCache = new Map();
 let callAudioNeedsGesture = false;
+let typingUnsubscribe = null;
+let activeConversationMetaUnsubscribe = null;
+let typingClearTimer = null;
+let typingWriteTimer = null;
+let typingLastWriteAt = 0;
+let activeMessageDocs = [];
+let activeGroupData = null;
+let messageRenderVersion = 0;
+let activeTypingTarget = null;
+let voiceRecorder = null;
+let voiceRecorderStream = null;
+let voiceRecorderChunks = [];
+let voiceRecordingStartedAt = 0;
+let voiceRecordingLimitTimer = null;
 
 const callController = createMessageCallController({
   onState: updateCallPanel,
@@ -173,6 +203,419 @@ function formatConversationTime(value) {
     && date.getDate() === yesterday.getDate();
   return isYesterday ? 'أمس' : date.toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' });
 }
+
+
+function activeChatTarget() {
+  if (activeChatType === 'group' && currentGroupId) return { type: 'group', id: currentGroupId };
+  if (currentConversationId) return { type: 'direct', id: currentConversationId };
+  return null;
+}
+
+function chatParentRef(target) {
+  return doc(db, target.type === 'group' ? 'chatGroups' : 'conversations', target.id);
+}
+
+function chatMessagesRef(target) {
+  return collection(db, target.type === 'group' ? 'chatGroups' : 'conversations', target.id, 'messages');
+}
+
+async function authenticatedApi(path, body) {
+  const user = auth.currentUser;
+  if (!user) throw new Error('سجّل الدخول أولًا.');
+  const token = await user.getIdToken();
+  const response = await fetch(API_BASE + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify(body)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.ok !== true) {
+    throw new Error(data.message || data.error || 'تعذر تنفيذ الطلب.');
+  }
+  return data;
+}
+
+async function getMessageAttachmentUrls(messages, target) {
+  const now = Date.now();
+  const paths = [...new Set(messages.map(item => item.data?.().attachmentPath || item.attachmentPath).filter(Boolean))];
+  const urls = {};
+  const missing = [];
+  paths.forEach(path => {
+    const cached = attachmentUrlCache.get(path);
+    if (cached && cached.expiresAt > now) urls[path] = cached.url;
+    else missing.push(path);
+  });
+  if (missing.length) {
+    try {
+      const result = await authenticatedApi('/api/messages/attachment-download-urls', {
+        targetType: target.type, targetId: target.id, paths: missing.slice(0, 30)
+      });
+      Object.entries(result.urls || {}).forEach(([path, url]) => {
+        urls[path] = url;
+        attachmentUrlCache.set(path, { url, expiresAt: now + 25 * 60 * 1000 });
+      });
+    } catch (error) {
+      console.warn('MESSAGE ATTACHMENT URL ERROR:', error?.message || error);
+    }
+  }
+  return urls;
+}
+
+function renderMessageAttachment(message, urls) {
+  const path = String(message.attachmentPath || '');
+  const url = urls[path] || '';
+  const name = esc(message.attachmentName || 'ملف مرفق');
+  if (!url) return '<span class="message-file-link">📎 ' + name + ' — الرابط غير متاح</span>';
+  if (message.type === 'image') {
+    return '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"><img class="message-attachment-image" src="' + esc(url) + '" alt="' + name + '" loading="lazy"></a>';
+  }
+  if (message.type === 'video') {
+    return '<video class="message-attachment-video" controls preload="metadata" playsinline src="' + esc(url) + '"></video>';
+  }
+  if (message.type === 'audio') {
+    return '<audio class="message-attachment-audio" controls preload="metadata" src="' + esc(url) + '"></audio>';
+  }
+  return '<a class="message-file-link" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" download="' + name + '">📄 ' + name + '</a>';
+}
+
+function messageReceipt(message, user, target) {
+  if (message.senderId !== user.uid) return '';
+  const createdAt = timestampMs(message.createdAt);
+  let delivered = false;
+  let seen = false;
+  if (target.type === 'direct') {
+    const otherId = otherMemberId(currentConversation || {}, user);
+    delivered = timestampMs(currentConversation?.deliveredTo?.[otherId]) >= createdAt && createdAt > 0;
+    seen = timestampMs(currentConversation?.readBy?.[otherId]) >= createdAt && createdAt > 0;
+  } else {
+    const otherIds = (activeGroupData?.memberIds || []).filter(uid => uid !== user.uid);
+    delivered = otherIds.some(uid => timestampMs(activeGroupData?.deliveredTo?.[uid]) >= createdAt && createdAt > 0);
+    seen = otherIds.some(uid => timestampMs(activeGroupData?.readBy?.[uid]) >= createdAt && createdAt > 0);
+  }
+  return '<span class="message-receipt ' + (seen ? 'seen' : '') + '" title="' +
+    (seen ? 'تمت القراءة' : delivered ? 'تم التسليم' : 'تم الإرسال') + '">' +
+    (delivered ? '✓✓' : '✓') + '</span>';
+}
+
+function renderMessageMarkup(item, user, target, urls) {
+  const message = item.data ? item.data() || {} : item;
+  const mine = message.senderId === user.uid;
+  const sender = mine ? 'أنت' : String(message.senderName || '');
+  const deleted = message.deleted === true;
+  const type = String(message.type || 'text');
+  const body = deleted
+    ? '<p class="message-deleted-text">تم حذف هذه الرسالة</p>'
+    : message.attachmentPath
+      ? renderMessageAttachment(message, urls)
+      : '<p>' + esc(message.text || '') + (message.editedAt ? '<small class="message-edited-label">تم التعديل</small>' : '') + '</p>';
+  const reactionCounts = Object.values(message.reactions || {}).filter(Boolean).reduce((counts, emoji) => {
+    counts[emoji] = (counts[emoji] || 0) + 1;
+    return counts;
+  }, {});
+  const reactions = Object.entries(reactionCounts).map(([emoji, count]) =>
+    '<span class="message-reaction-chip">' + esc(emoji) + ' ' + count + '</span>'
+  ).join('');
+  const actions = MESSAGE_REACTIONS.slice(0, 4).map(emoji =>
+    '<button class="message-action" type="button" data-message-react="' + esc(emoji) + '" data-message-id="' + esc(item.id) + '" aria-label="تفاعل ' + esc(emoji) + '">' + esc(emoji) + '</button>'
+  ).join('');
+  const ownerActions = mine && !deleted && type === 'text'
+    ? '<button class="message-action" type="button" data-message-edit data-message-id="' + esc(item.id) + '">تعديل</button><button class="message-action" type="button" data-message-delete data-message-id="' + esc(item.id) + '">حذف</button>'
+    : '';
+  return '<article class="message-bubble ' + (mine ? 'mine' : 'theirs') + (deleted ? ' deleted' : '') + '" data-message-id="' + esc(item.id) + '">' +
+    (!mine && target.type === 'group' ? '<strong class="group-message-sender">' + esc(sender || 'عضو') + '</strong>' : '') +
+    body +
+    '<div class="message-meta-row"><time>' + esc(formatTime(message.createdAt) || 'جارٍ الإرسال') + '</time>' +
+    (mine ? messageReceipt(message, user, target) : '') + '</div>' +
+    (reactions ? '<div class="message-reactions">' + reactions + '</div>' : '') +
+    (!deleted ? '<div class="message-actions">' + actions + ownerActions + '</div>' : '') +
+    '</article>';
+}
+
+async function renderActiveMessages(user, target) {
+  const version = ++messageRenderVersion;
+  const docs = activeMessageDocs;
+  if (!docs.length) {
+    messagesEl.innerHTML = '<div class="chat-empty-note">أهلًا بيك 👋<br>ابدأ المحادثة برسالة بسيطة.</div>';
+    return;
+  }
+  const urls = await getMessageAttachmentUrls(docs, target);
+  if (version !== messageRenderVersion || activeChatTarget()?.id !== target.id) return;
+  messagesEl.innerHTML = docs.map(item => renderMessageMarkup(item, user, target, urls)).join('');
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+async function markChatRead(target, user, docs) {
+  const lastOtherMessage = [...docs].reverse().find(item => item.data()?.senderId !== user.uid);
+  if (!lastOtherMessage) return;
+  const createdAt = timestampMs(lastOtherMessage.data()?.createdAt);
+  const currentRead = target.type === 'group'
+    ? timestampMs(activeGroupData?.readBy?.[user.uid])
+    : timestampMs(currentConversation?.readBy?.[user.uid]);
+  if (createdAt > 0 && createdAt > currentRead) {
+    await updateDoc(chatParentRef(target), { ['readBy.' + user.uid]: serverTimestamp() }).catch(error => {
+      console.warn('CHAT READ RECEIPT ERROR:', error?.code || error);
+    });
+  }
+}
+
+function clearTypingState() {
+  if (typingClearTimer) window.clearTimeout(typingClearTimer);
+  if (typingWriteTimer) window.clearTimeout(typingWriteTimer);
+  typingClearTimer = null;
+  typingWriteTimer = null;
+  if (typingUnsubscribe) typingUnsubscribe();
+  typingUnsubscribe = null;
+  const previous = activeTypingTarget;
+  activeTypingTarget = null;
+  if (previous && auth.currentUser) {
+    deleteDoc(doc(chatParentRef(previous), 'typing', auth.currentUser.uid)).catch(() => undefined);
+  }
+  if (typingIndicator) {
+    typingIndicator.hidden = true;
+    typingIndicator.textContent = '';
+  }
+}
+
+function setTypingTarget(target, user) {
+  clearTypingState();
+  activeTypingTarget = target;
+  typingLastWriteAt = 0;
+  typingUnsubscribe = onSnapshot(collection(chatParentRef(target), 'typing'), snapshot => {
+    const now = Date.now();
+    const writers = snapshot.docs.map(item => ({ id: item.id, ...item.data() }))
+      .filter(item => item.id !== user.uid && item.typing === true
+        && now - timestampMs(item.updatedAt) < 12000)
+      .slice(0, 3);
+    if (typingIndicator) {
+      typingIndicator.hidden = !writers.length;
+      typingIndicator.textContent = writers.length
+        ? (writers.length === 1 ? String(writers[0].displayName || 'العضو') + ' يكتب الآن…' : 'أعضاء يكتبون الآن…')
+        : '';
+    }
+  }, error => console.info('CHAT TYPING STREAM:', error?.code || 'unavailable'));
+}
+
+function updateTypingFromInput() {
+  const user = auth.currentUser;
+  const target = activeChatTarget();
+  if (!user || !target || !activeTypingTarget || activeTypingTarget.id !== target.id) return;
+  const now = Date.now();
+  if (now - typingLastWriteAt >= 1800) {
+    typingLastWriteAt = now;
+    setDoc(doc(chatParentRef(target), 'typing', user.uid), {
+      typing: true,
+      displayName: String(user.displayName || 'عضو في العوامي').slice(0, 60),
+      updatedAt: serverTimestamp()
+    }).catch(error => console.info('CHAT TYPING UPDATE:', error?.code || 'unavailable'));
+  }
+  if (typingClearTimer) window.clearTimeout(typingClearTimer);
+  typingClearTimer = window.setTimeout(() => {
+    deleteDoc(doc(chatParentRef(target), 'typing', user.uid)).catch(() => undefined);
+  }, 4500);
+}
+
+async function markDirectMessageDelivered(item, user) {
+  if (!item || item.lastSenderId === user.uid) return;
+  const lastSent = timestampMs(item.updatedAt);
+  const delivered = timestampMs(item.deliveredTo?.[user.uid]);
+  if (lastSent > 0 && lastSent > delivered) {
+    await updateDoc(doc(db, 'conversations', item.id), {
+      ['deliveredTo.' + user.uid]: serverTimestamp()
+    }).catch(error => console.info('CHAT DELIVERY RECEIPT:', error?.code || 'unavailable'));
+  }
+}
+
+async function markGroupMessageDelivered(group, user) {
+  if (!group || group.lastSenderId === user.uid) return;
+  const lastSent = timestampMs(group.updatedAt);
+  const delivered = timestampMs(group.deliveredTo?.[user.uid]);
+  if (lastSent > 0 && lastSent > delivered) {
+    await updateDoc(doc(db, 'chatGroups', group.id), {
+      ['deliveredTo.' + user.uid]: serverTimestamp()
+    }).catch(error => console.info('GROUP DELIVERY RECEIPT:', error?.code || 'unavailable'));
+  }
+}
+
+function activeMessageRef(messageId, target = activeChatTarget()) {
+  if (!target || !messageId) return null;
+  return doc(chatMessagesRef(target), messageId);
+}
+
+async function sendChatMessage(payload, previewText) {
+  const user = auth.currentUser;
+  const target = activeChatTarget();
+  if (!user || !target) throw new Error('افتح محادثة أولًا.');
+  const record = {
+    senderId: user.uid,
+    text: String(payload.text || ''),
+    type: payload.type || 'text',
+    createdAt: serverTimestamp(),
+    ...(payload.attachmentPath ? {
+      attachmentPath: payload.attachmentPath,
+      attachmentName: payload.attachmentName,
+      attachmentMime: payload.attachmentMime,
+      attachmentSize: payload.attachmentSize
+    } : {}),
+    ...(payload.durationMs ? { durationMs: payload.durationMs } : {}),
+    ...(target.type === 'group' ? { senderName: String(user.displayName || 'عضو في العوامي').slice(0, 60) } : {})
+  };
+  await addDoc(chatMessagesRef(target), record);
+  const label = String(previewText || payload.text || ({
+    image: '📷 صورة',
+    video: '🎬 فيديو',
+    audio: '🎤 رسالة صوتية',
+    file: '📎 ملف'
+  }[payload.type] || 'رسالة')).slice(0, 240);
+  await updateDoc(chatParentRef(target), {
+    lastMessage: label,
+    lastSenderId: user.uid,
+    updatedAt: serverTimestamp()
+  });
+}
+
+async function sendChatAttachment(file, durationMs = 0) {
+  const contentType = String(file?.type || '').split(';')[0].toLowerCase();
+  const max = contentType.startsWith('audio/') ? CHAT_AUDIO_LIMIT : CHAT_ATTACHMENT_LIMIT;
+  if (!file || !CHAT_ALLOWED_MIME.has(contentType) || file.size < 1 || file.size > max) {
+    throw new Error('الملف غير مدعوم أو حجمه أكبر من المسموح (20 ميجابايت، والصوت 12 ميجابايت).');
+  }
+  const target = activeChatTarget();
+  if (!target) throw new Error('افتح محادثة أولًا.');
+  const signed = await authenticatedApi('/api/messages/attachment-upload-url', {
+    targetType: target.type, targetId: target.id,
+    name: file.name || 'attachment', contentType, size: file.size
+  });
+  const upload = await fetch(signed.signedUrl, {
+    method: 'PUT',
+    headers: { 'Content-Type': contentType, 'x-upsert': 'false' },
+    body: file
+  });
+  if (!upload.ok) throw new Error('فشل رفع الملف. حاول مرة أخرى.');
+  await sendChatMessage({
+    type: signed.type,
+    text: '',
+    attachmentPath: signed.path,
+    attachmentName: signed.name,
+    attachmentMime: signed.contentType,
+    attachmentSize: signed.size,
+    durationMs
+  });
+}
+
+async function handleMessageAction(event) {
+  const button = event.target.closest('[data-message-react],[data-message-edit],[data-message-delete]');
+  if (!button) return;
+  const user = auth.currentUser;
+  const target = activeChatTarget();
+  const messageId = button.dataset.messageId;
+  const ref = activeMessageRef(messageId, target);
+  if (!user || !target || !ref) return;
+
+  if (button.hasAttribute('data-message-react')) {
+    const emoji = button.dataset.messageReact;
+    if (!MESSAGE_REACTIONS.includes(emoji)) return;
+    const existing = activeMessageDocs.find(item => item.id === messageId)?.data()?.reactions?.[user.uid] || '';
+    await updateDoc(ref, { ['reactions.' + user.uid]: existing === emoji ? '' : emoji }).catch(error => {
+      console.warn('MESSAGE REACTION ERROR:', error);
+      statusEl.textContent = 'تعذر تسجيل التفاعل.';
+    });
+    return;
+  }
+  const item = activeMessageDocs.find(entry => entry.id === messageId);
+  const message = item?.data() || {};
+  if (!item || message.senderId !== user.uid || message.type && message.type !== 'text' || message.deleted) return;
+
+  if (button.hasAttribute('data-message-edit')) {
+    const next = window.prompt('عدّل رسالتك:', String(message.text || ''));
+    if (next === null) return;
+    const text = next.trim();
+    if (!text || text.length > 3000) {
+      statusEl.textContent = 'اكتب رسالة من حرف واحد إلى 3000 حرف.';
+      return;
+    }
+    await updateDoc(ref, { text, editedAt: serverTimestamp() }).catch(error => {
+      console.warn('MESSAGE EDIT ERROR:', error);
+      statusEl.textContent = 'تعذر تعديل الرسالة.';
+    });
+  } else if (button.hasAttribute('data-message-delete')) {
+    if (!window.confirm('تحذف الرسالة من المحادثة؟')) return;
+    await updateDoc(ref, { text: '', deleted: true, deletedAt: serverTimestamp() }).catch(error => {
+      console.warn('MESSAGE DELETE ERROR:', error);
+      statusEl.textContent = 'تعذر حذف الرسالة.';
+    });
+  }
+}
+
+async function startOrStopVoiceRecording() {
+  if (voiceRecorder && voiceRecorder.state !== 'inactive') {
+    voiceRecorder.stop();
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    statusEl.textContent = 'تسجيل الصوت غير مدعوم على هذا الجهاز أو المتصفح.';
+    return;
+  }
+  try {
+    voiceRecorderStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    voiceRecorderChunks = [];
+    const mimeTypes = ['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'];
+    const mimeType = mimeTypes.find(type => MediaRecorder.isTypeSupported?.(type));
+    voiceRecorder = new MediaRecorder(voiceRecorderStream, mimeType ? { mimeType } : undefined);
+    voiceRecordingStartedAt = Date.now();
+    voiceRecorder.ondataavailable = event => { if (event.data?.size) voiceRecorderChunks.push(event.data); };
+    voiceRecorder.onerror = () => {
+      if (recordingStatus) recordingStatus.textContent = 'حدث خطأ أثناء التسجيل.';
+    };
+    voiceRecorder.onstop = async () => {
+      const durationMs = Math.max(1, Math.min(5 * 60 * 1000, Date.now() - voiceRecordingStartedAt));
+      const blob = new Blob(voiceRecorderChunks, { type: voiceRecorder.mimeType || 'audio/webm' });
+      voiceRecorderStream?.getTracks().forEach(track => track.stop());
+      voiceRecorderStream = null;
+      voiceRecorder = null;
+      if (recordButton) { recordButton.textContent = '🎙️'; recordButton.classList.remove('recording'); }
+      if (voiceRecordingLimitTimer) window.clearTimeout(voiceRecordingLimitTimer);
+      voiceRecordingLimitTimer = null;
+      if (recordingStatus) recordingStatus.textContent = 'جاري رفع الرسالة الصوتية...';
+      try {
+        const ext = blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : 'webm';
+        const file = new File([blob], 'voice-note-' + Date.now() + '.' + ext, { type: blob.type });
+        await sendChatAttachment(file, durationMs);
+        if (recordingStatus) recordingStatus.textContent = 'تم إرسال الرسالة الصوتية.';
+      } catch (error) {
+        statusEl.textContent = error?.message || 'تعذر إرسال التسجيل الصوتي.';
+        if (recordingStatus) recordingStatus.textContent = '';
+      }
+    };
+    voiceRecorder.start(250);
+    if (recordButton) { recordButton.textContent = '⏹'; recordButton.classList.add('recording'); }
+    if (recordingStatus) recordingStatus.textContent = 'التسجيل جارٍ… اضغط لإيقافه وإرساله (حتى 5 دقائق).';
+    voiceRecordingLimitTimer = window.setTimeout(() => {
+      if (voiceRecorder && voiceRecorder.state !== 'inactive') voiceRecorder.stop();
+    }, 5 * 60 * 1000);
+  } catch (error) {
+    voiceRecorderStream?.getTracks().forEach(track => track.stop());
+    voiceRecorderStream = null;
+    statusEl.textContent = 'لم يتم السماح باستخدام الميكروفون.';
+  }
+}
+
+function watchChatMessages(target, user) {
+  if (messageUnsubscribe) messageUnsubscribe();
+  messageUnsubscribe = null;
+  activeMessageDocs = [];
+  messagesEl.innerHTML = '<div class="messages-loading"><span class="messages-spinner" aria-hidden="true"></span> جاري تحميل الرسائل...</div>';
+  const messageQuery = query(chatMessagesRef(target), orderBy('createdAt', 'asc'), limit(200));
+  messageUnsubscribe = onSnapshot(messageQuery, snapshot => {
+    activeMessageDocs = snapshot.docs;
+    renderActiveMessages(user, target);
+    markChatRead(target, user, snapshot.docs);
+  }, error => {
+    console.error('MESSAGE STREAM ERROR:', error);
+    messagesEl.innerHTML = '<div class="chat-empty-note">تعذر تحميل الرسائل. حاول تحديث الصفحة.</div>';
+  });
+  setTypingTarget(target, user);
+}
+
 
 function convoId(buyerId, sellerId, context = '') {
   const buyer = String(buyerId || '');
@@ -352,7 +795,7 @@ async function renderConversations(user) {
         <span class="conversation-avatar">${esc(memberInitial(item.displayName))}<i class="${presence.online ? 'online' : ''}" aria-label="${presence.online ? 'متصل الآن' : 'غير متصل'}"></i></span>
         <span class="conversation-copy">
           <span class="conversation-row-top"><strong>${esc(item.displayName)}</strong><time>${esc(meta)}</time></span>
-          <span class="conversation-row-bottom"><small>${sentByMe ? 'أنت: ' : ''}${esc(preview)}</small><em>${esc(item.serviceName || (item.buyerId === user.uid ? 'محادثة مع بائع' : 'محادثة مع مشتري'))}</em></span>
+          <span class="conversation-row-bottom"><small>${sentByMe ? 'أنت: ' : ''}${esc(preview)}</small><em>${esc(item.serviceName || (item.buyerId === user.uid ? 'محادثة مع بائع' : 'محادثة مع مشتري'))}</em>${(!sentByMe && timestampMs(item.updatedAt) > timestampMs(item.readBy?.[user.uid])) ? '<i class="conversation-unread">جديد</i>' : ''}</span>
         </span>
       </button>`;
   }).join('');
@@ -381,6 +824,7 @@ function watchConversations(user) {
 
   conversationUnsubscribers.push(onSnapshot(buyerQuery, snapshot => {
     buyerConversations = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+    buyerConversations.forEach(item => markDirectMessageDelivered(item, user));
     renderConversations(user);
   }, error => {
     console.error('BUYER CONVERSATIONS STREAM ERROR:', error);
@@ -389,6 +833,7 @@ function watchConversations(user) {
 
   conversationUnsubscribers.push(onSnapshot(sellerQuery, snapshot => {
     sellerConversations = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+    sellerConversations.forEach(item => markDirectMessageDelivered(item, user));
     renderConversations(user);
   }, error => {
     console.error('SELLER CONVERSATIONS STREAM ERROR:', error);
@@ -484,29 +929,16 @@ async function openConversation(id, user) {
     item.classList.toggle('active', item.dataset.conversationId === id);
   });
 
-  if (messageUnsubscribe) messageUnsubscribe();
-  messagesEl.innerHTML = '<div class="messages-loading"><span class="messages-spinner" aria-hidden="true"></span> جاري تحميل الرسائل...</div>';
-  const messageQuery = query(collection(db, 'conversations', id, 'messages'), orderBy('createdAt', 'asc'));
-  messageUnsubscribe = onSnapshot(messageQuery, snapshot => {
-    const messageDocs = snapshot.docs;
-    if (!messageDocs.length) {
-      messagesEl.innerHTML = '<div class="chat-empty-note">أهلًا بيك 👋<br>ابدأ المحادثة برسالة بسيطة.</div>';
-      return;
-    }
-    messagesEl.innerHTML = messageDocs.map(item => {
-      const message = item.data() || {};
-      const mine = message.senderId === user.uid;
-      return `
-        <article class="message-bubble ${mine ? 'mine' : 'theirs'}">
-          <p>${esc(message.text || '')}</p>
-          <time>${esc(formatTime(message.createdAt) || 'جارٍ الإرسال')}</time>
-        </article>`;
-    }).join('');
-    messagesEl.scrollTop = messagesEl.scrollHeight;
-  }, error => {
-    console.error('MESSAGE STREAM ERROR:', error);
-    messagesEl.innerHTML = '<div class="chat-empty-note">تعذر تحميل الرسائل. حاول تحديث الصفحة.</div>';
-  });
+  clearTypingState();
+  if (activeConversationMetaUnsubscribe) activeConversationMetaUnsubscribe();
+  activeConversationMetaUnsubscribe = onSnapshot(ref, snapshot => {
+    if (!snapshot.exists()) return;
+    currentConversation = { id, ...snapshot.data() };
+    if (activeChatType === 'direct' && currentConversationId === id) renderActiveMessages(user, { type: 'direct', id });
+  }, error => console.info('CHAT META STREAM:', error?.code || 'unavailable'));
+  const target = { type: 'direct', id };
+  await updateDoc(ref, { ['readBy.' + user.uid]: serverTimestamp() }).catch(() => undefined);
+  watchChatMessages(target, user);
 }
 
 
@@ -527,7 +959,9 @@ function renderGroupList(user) {
     '<span class="group-avatar" aria-hidden="true">👥</span>' +
     '<span class="group-copy"><strong>' + esc(group.name || 'مجموعة العوامي') +
     '</strong><small>' + esc(group.lastMessage || ((Array.isArray(group.memberIds) ? group.memberIds.length : 0) + ' أعضاء')) +
-    '</small></span></button>'
+    '</small></span>' +
+    (group.lastSenderId !== user.uid && timestampMs(group.updatedAt) > timestampMs(group.readBy?.[user.uid]) ? '<i class="conversation-unread group-item-unread">جديد</i>' : '') +
+    '</button>'
   ).join('');
   groupListEl.querySelectorAll('[data-group-id]').forEach(button => {
     button.addEventListener('click', () => openGroupChat(button.dataset.groupId, user));
@@ -543,6 +977,11 @@ function watchGroups(user) {
   );
   groupUnsubscribe = onSnapshot(groupsQuery, snapshot => {
     groupDocuments = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+    groupDocuments.forEach(item => markGroupMessageDelivered(item, user));
+    if (activeChatType === 'group' && currentGroupId) {
+      activeGroupData = groupDocuments.find(item => item.id === currentGroupId) || activeGroupData;
+      if (activeGroupData) renderActiveMessages(user, { type: 'group', id: currentGroupId });
+    }
     renderGroupList(user);
   }, error => {
     console.error('GROUP LIST STREAM ERROR:', error);
@@ -593,6 +1032,10 @@ async function openGroupChat(groupId, user) {
   currentGroupId = groupId;
   currentConversationId = '';
   currentConversation = null;
+  clearTypingState();
+  if (activeConversationMetaUnsubscribe) activeConversationMetaUnsubscribe();
+  activeConversationMetaUnsubscribe = null;
+  activeGroupData = group;
   if (messageUnsubscribe) messageUnsubscribe();
   messageUnsubscribe = null;
   if (activeProfileUnsubscribe) activeProfileUnsubscribe();
@@ -615,30 +1058,14 @@ async function openGroupChat(groupId, user) {
   setChatVisibility(true);
   renderGroupList(user);
 
-  messagesEl.innerHTML = '<div class="messages-loading"><span class="messages-spinner" aria-hidden="true"></span> جاري تحميل رسائل المجموعة...</div>';
-  const groupMessagesQuery = query(
-    collection(db, 'chatGroups', groupId, 'messages'),
-    orderBy('createdAt', 'asc')
-  );
-  messageUnsubscribe = onSnapshot(groupMessagesQuery, messageSnapshot => {
-    if (!messageSnapshot.docs.length) {
-      messagesEl.innerHTML = '<div class="chat-empty-note">أهلًا بالمجموعة 👋<br>ابدأوا أول رسالة بينكم.</div>';
-      return;
-    }
-    messagesEl.innerHTML = messageSnapshot.docs.map(item => {
-      const message = item.data() || {};
-      const mine = message.senderId === user.uid;
-      const sender = mine ? 'أنت' : String(message.senderName || 'عضو').slice(0, 60);
-      return '<article class="message-bubble ' + (mine ? 'mine' : 'theirs') + '">' +
-        (mine ? '' : '<strong class="group-message-sender">' + esc(sender) + '</strong>') +
-        '<p>' + esc(message.text || '') + '</p>' +
-        '<time>' + esc(formatTime(message.createdAt) || 'جارٍ الإرسال') + '</time></article>';
-    }).join('');
-    messagesEl.scrollTop = messagesEl.scrollHeight;
-  }, error => {
-    console.error('GROUP MESSAGE STREAM ERROR:', error);
-    messagesEl.innerHTML = '<div class="chat-empty-note">تعذر تحميل رسائل المجموعة.</div>';
-  });
+  const target = { type: 'group', id: groupId };
+  activeConversationMetaUnsubscribe = onSnapshot(ref, latest => {
+    if (!latest.exists()) return;
+    activeGroupData = { id: groupId, ...latest.data() };
+    if (activeChatType === 'group' && currentGroupId === groupId) renderActiveMessages(user, target);
+  }, error => console.info('GROUP META STREAM:', error?.code || 'unavailable'));
+  await updateDoc(ref, { ['readBy.' + user.uid]: serverTimestamp() }).catch(() => undefined);
+  watchChatMessages(target, user);
 }
 
 groupCreateToggle?.addEventListener('click', () => {
@@ -713,44 +1140,21 @@ form?.addEventListener('submit', async event => {
   event.preventDefault();
   const user = auth.currentUser;
   const text = String(input.value || '').trim();
-  const conversationId = currentConversationId;
-  if (!user || (!conversationId && !(activeChatType === 'group' && currentGroupId)) || !text || text.length > 3000 || isSending) return;
-
+  if (!user || !activeChatTarget() || !text || text.length > 3000 || isSending) return;
   isSending = true;
   const sendButton = form.querySelector('button[type="submit"]');
   sendButton.disabled = true;
   statusEl.textContent = 'جاري الإرسال...';
   try {
-    if (activeChatType === 'group' && currentGroupId) {
-      await addDoc(collection(db, 'chatGroups', currentGroupId, 'messages'), {
-        senderId: user.uid,
-        senderName: String(user.displayName || 'عضو في العوامي').slice(0, 60),
-        text,
-        createdAt: serverTimestamp()
-      });
-      await updateDoc(doc(db, 'chatGroups', currentGroupId), {
-        lastMessage: text.slice(0, 240),
-        lastSenderId: user.uid,
-        updatedAt: serverTimestamp()
-      });
-    } else {
-      await addDoc(collection(db, 'conversations', conversationId, 'messages'), {
-        senderId: user.uid,
-        text,
-        createdAt: serverTimestamp()
-      });
-      await setDoc(doc(db, 'conversations', conversationId), {
-        lastMessage: text.slice(0, 240),
-        lastSenderId: user.uid,
-        updatedAt: serverTimestamp()
-      }, { merge: true });
-    }
+    await sendChatMessage({ type: 'text', text }, text);
     input.value = '';
     input.style.height = 'auto';
     statusEl.textContent = '';
+    if (typingClearTimer) window.clearTimeout(typingClearTimer);
+    deleteDoc(doc(chatParentRef(activeChatTarget()), 'typing', user.uid)).catch(() => undefined);
   } catch (error) {
     console.error('SEND MESSAGE ERROR:', error);
-    statusEl.textContent = 'تعذر إرسال الرسالة. تأكد من اتصال الإنترنت وحاول مرة أخرى.';
+    statusEl.textContent = error?.message || 'تعذر إرسال الرسالة. تأكد من اتصال الإنترنت وحاول مرة أخرى.';
   } finally {
     isSending = false;
     sendButton.disabled = false;
@@ -768,7 +1172,35 @@ input?.addEventListener('keydown', event => {
 input?.addEventListener('input', () => {
   input.style.height = 'auto';
   input.style.height = Math.min(input.scrollHeight, 144) + 'px';
+  updateTypingFromInput();
 });
+input?.addEventListener('blur', () => {
+  const target = activeChatTarget();
+  const user = auth.currentUser;
+  if (target && user) deleteDoc(doc(chatParentRef(target), 'typing', user.uid)).catch(() => undefined);
+});
+
+attachButton?.addEventListener('click', () => attachmentInput?.click());
+attachmentInput?.addEventListener('change', async () => {
+  const file = attachmentInput.files?.[0];
+  attachmentInput.value = '';
+  if (!file || !activeChatTarget()) return;
+  if (attachButton) attachButton.disabled = true;
+  if (recordButton) recordButton.disabled = true;
+  statusEl.textContent = 'جاري رفع الملف...';
+  try {
+    await sendChatAttachment(file);
+    statusEl.textContent = 'تم إرسال المرفق.';
+  } catch (error) {
+    statusEl.textContent = error?.message || 'تعذر إرسال المرفق.';
+  } finally {
+    if (attachButton) attachButton.disabled = false;
+    if (recordButton) recordButton.disabled = false;
+  }
+});
+recordButton?.addEventListener('click', startOrStopVoiceRecording);
+
+messagesEl?.addEventListener('click', handleMessageAction);
 
 offerForm?.addEventListener('submit', async event => {
   event.preventDefault();
@@ -869,6 +1301,10 @@ onAuthStateChanged(auth, async user => {
 
 window.addEventListener('beforeunload', () => {
   if (messageUnsubscribe) messageUnsubscribe();
+  clearTypingState();
+  if (activeConversationMetaUnsubscribe) activeConversationMetaUnsubscribe();
+  if (voiceRecorder && voiceRecorder.state !== 'inactive') voiceRecorder.stop();
+  voiceRecorderStream?.getTracks().forEach(track => track.stop());
   if (activeProfileUnsubscribe) activeProfileUnsubscribe();
   conversationUnsubscribers.forEach(unsubscribe => unsubscribe());
   if (groupUnsubscribe) groupUnsubscribe();
