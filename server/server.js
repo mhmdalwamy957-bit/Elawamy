@@ -3236,29 +3236,10 @@ app.post(
   requireFirebaseUser,
   requireUserPermission('withdraw'),
   rateLimit({ name: 'wallet-withdraw', maxRequests: 5, windowMs: 300000 }),
-  async (req, res) => {
-    try {
-      const result = await requestWithdrawal({
-        db: admin.firestore(),
-        uid: req.user.uid,
-        method: req.body?.method,
-        account: req.body?.account,
-        amount: req.body?.amount
-      });
-      return res.status(201).json(result);
-    } catch (error) {
-      console.error('WITHDRAW REQUEST ERROR:', error);
-      const status = {
-        INVALID_WITHDRAWAL_METHOD: 400,
-        INVALID_WITHDRAWAL_ACCOUNT: 400,
-        WITHDRAWAL_BELOW_MINIMUM: 400,
-        INSUFFICIENT_AVAILABLE_BALANCE: 409
-      }[error?.message] || 500;
-      return res.status(status).json({
-        error: status === 500 ? 'Could not request withdrawal' : error.message
-      });
-    }
-  }
+  async (req, res) => res.status(410).json({
+    error: 'POINTS_WALLET_ONLY',
+    message: 'السحب النقدي الجديد متوقف. استخدم طلب سحب النقاط من محفظة العوامي.'
+  })
 );
 
 app.post(
