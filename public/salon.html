@@ -96,7 +96,7 @@
       <input id="bookingStartTime" type="hidden" required>
       <div id="bookingSummary" class="barber-summary" hidden></div>
       <button id="submitBooking" class="barber-button barber-button-primary" type="submit" disabled>أكد الحجز</button>
-      <p class="barber-muted barber-small">المواعيد بتوقيت مصر. الدفع نقدًا داخل الصالون فقط، ويُسدد المبلغ للصالون عند الحضور.</p>
+      <p class="barber-muted barber-small">المواعيد بتوقيت مصر. الحجوزات الجديدة تُدفع من محفظة نقاط العوامي، ويُحرر صافي مستحق الصالون بعد تنفيذ الخدمة.</p>
     </form>
   </section>
 
@@ -121,7 +121,7 @@
         <div><span class="barber-eyebrow">إدارة التشغيل اليومية</span><h2 id="managedBookingsHeading">لوحة المواعيد والتحصيل</h2></div>
         <button id="refreshManagedBookings" class="barber-button barber-button-light" type="button">تحديث المواعيد</button>
       </div>
-      <p class="barber-muted">تابع حجوزات يوم محدد، حالة الحضور، والمبالغ النقدية. تسجيل الحضور متاح بعد نهاية الموعد، وكل تغيير يُسجّل في سجل الصالون.</p>
+      <p class="barber-muted">تابع حجوزات يوم محدد، حالة الحضور، النقاط المحجوزة والمحررة. تسجيل الحضور متاح بعد نهاية الموعد، وكل تغيير يُسجّل في سجل الصالون.</p>
       <div class="barber-operations-filters">
         <label>الصالون<select id="managedBookingShopSelect" required><option value="">اختار صالونك</option></select></label>
         <label>تاريخ الحجوزات<input id="managedBookingDate" type="date" required></label>
@@ -137,7 +137,7 @@
         <div><span class="barber-eyebrow">تقرير مالي</span><h2 id="financeReportHeading">إيرادات الصالون والحلاقين</h2></div>
         <button id="loadFinanceReport" type="button" class="barber-button barber-button-primary">تحديث التقرير</button>
       </div>
-      <p class="barber-muted">التقرير للصالون المحدد في لوحة المواعيد أعلاه. قيمة الخدمات المنفذة تُحسب من المواعيد التي سُجل حضورها «تم تنفيذ الخدمة»، والتحصيل من الحجوزات غير الملغاة التي تم تأكيد دفعها.</p>
+      <p class="barber-muted">التقرير للصالون المحدد في لوحة المواعيد أعلاه. قيمة الخدمات المنفذة تُحسب من المواعيد التي سُجل حضورها «تم تنفيذ الخدمة». تظهر النقاط المحجوزة منفصلة عن صافي النقاط الذي تم تحريره للصالون بعد التنفيذ، وتظل التحويلات النقدية القديمة في بند تاريخي.</p>
       <div class="barber-finance-filters">
         <label>من تاريخ<input id="financeReportStart" type="date" required></label>
         <label>إلى تاريخ<input id="financeReportEnd" type="date" required></label>
@@ -276,7 +276,7 @@
         <button class="barber-button barber-button-primary" type="submit">حفظ مواعيد العمل</button>
       </form>
     </div>
-    <p class="barber-muted barber-small">مواعيد الصالون هي المواعيد الافتراضية فقط. بعد ربط حساب كل حلاق بكود الربط، يستطيع الحلاق ضبط أيامه وساعاته بنفسه من صفحة «مواعيدي كحلاق». يظل الدفع نقدًا داخل الصالون، والتقييم العام لكل حلاق يظهر للعملاء.</p>
+    <p class="barber-muted barber-small">مواعيد الصالون هي المواعيد الافتراضية فقط. بعد ربط حساب كل حلاق بكود الربط، يستطيع الحلاق ضبط أيامه وساعاته بنفسه من صفحة «مواعيدي كحلاق». تُدفع الحجوزات الجديدة بالنقاط، ويُحرر مستحق الصالون بعد تنفيذ الخدمة، والتقييم العام لكل حلاق يظهر للعملاء.</p>
   </section>
 
   <section id="signInPrompt" class="barber-signin" hidden>
