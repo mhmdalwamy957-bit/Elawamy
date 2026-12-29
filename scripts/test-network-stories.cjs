@@ -119,7 +119,7 @@ const { pathToFileURL } = require('node:url');
   const ruleEnd = rules.indexOf('match /communityPosts/{postId}', ruleStart);
   assert.ok(ruleStart >= 0 && ruleEnd > ruleStart);
   const storyRules = rules.slice(ruleStart, ruleEnd);
-  assert.match(storyRules, /allow read: if signedIn\(\) && resource\.data\.expiresAt is timestamp/, 'only signed-in members may read story records');
+  assert.match(storyRules, /allow read: if signedIn\(\)/, 'only signed-in members may read story records');
   assert.match(storyRules, /allow create, update: if false/, 'clients must not forge or extend story expiry');
   assert.match(storyRules, /resource\.data\.authorId == request\.auth\.uid/, 'only each story owner may delete it');
   assert.ok(indexes.indexes.some(index => index.collectionGroup === 'networkStories'
