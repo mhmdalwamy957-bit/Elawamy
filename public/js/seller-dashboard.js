@@ -7,10 +7,11 @@ import {
   query,
   where,
   doc,
-  getDoc
+  getIdToken
 } from './firebase.js';
 
 const page = document.getElementById('sellerDashboard');
+const API_BASE = 'https://elawamy-file-server.vercel.app';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;',
@@ -139,13 +140,13 @@ function renderStats({
       </div>
 
       <div class="dashboard-stat">
-        <span>الرصيد المتاح</span>
-        <strong>${money(wallet.availableBalance)} <small>ج.م</small></strong>
+        <span>رصيد النقاط المتاح</span>
+        <strong>${money(wallet.availablePoints)} <small>نقطة</small></strong>
       </div>
 
       <div class="dashboard-stat">
-        <span>أرباح معلقة</span>
-        <strong>${money(wallet.pendingBalance)} <small>ج.م</small></strong>
+        <span>أرباح نقاط معلقة</span>
+        <strong>${money(wallet.pendingPoints)} <small>نقطة</small></strong>
       </div>
 
       <div class="dashboard-stat">
@@ -333,10 +334,15 @@ async function loadDashboard(user) {
 
     let wallet = {};
     try {
-      const walletSnap = await getDoc(doc(db, 'wallets', user.uid));
-      wallet = walletSnap.exists() ? walletSnap.data() : {};
+      const token = await getIdToken(user, true);
+      const response = await fetch(`${API_BASE}/api/points/wallet`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const pointsOverview = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(pointsOverview.error || 'تعذر تحميل محفظة النقاط');
+      wallet = pointsOverview.wallet || {};
     } catch (error) {
-      console.warn('WALLET SUMMARY ERROR:', error);
+      console.warn('POINTS WALLET SUMMARY ERROR:', error);
     }
 
     let disputesCount = 0;
