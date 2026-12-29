@@ -1042,31 +1042,30 @@ app.post('/api/network/stories', requireFirebaseUser, requireUserPermission('com
     const nowMs = Date.now();
     const expiresAtMs = networkStoryExpiryMs(storyInput.durationHours, nowMs);
     const nowTimestamp = admin.firestore.Timestamp.fromMillis(nowMs);
-    const activeStories = await db.collection('networkStories')
-      .where('authorId', '==', authorId)
-      .where('expiresAt', '>', nowTimestamp)
-      .limit(10)
-      .get();
-    if (activeStories.size >= 10) {
-      return res.status(409).json({
-        error: 'NETWORK_STORY_LIMIT',
-        message: 'لديك 10 حالات نشطة بالفعل. احذف حالة أو انتظر انتهاء إحداها.'
-      });
-    }
-
     const storyRef = db.collection('networkStories').doc();
-    await storyRef.create({
-      authorId,
-      authorName: String(profileSnap.data()?.displayName || 'عضو في العوامي').slice(0, 60),
-      text: storyInput.text,
-      background: storyInput.background,
-      durationUnit: storyInput.durationUnit,
-      durationValue: storyInput.durationValue,
-      durationHours: storyInput.durationHours,
-      status: 'active',
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      expiresAt: admin.firestore.Timestamp.fromMillis(expiresAtMs)
+    await db.runTransaction(async tx => {
+      const activeStories = await tx.get(
+        db.collection('networkStories')
+          .where('authorId', '==', authorId)
+          .where('expiresAt', '>', nowTimestamp)
+          .limit(10)
+      );
+      if (activeStories.size >= 10) throw new Error('NETWORK_STORY_LIMIT');
+
+      tx.create(storyRef, {
+        authorId,
+        authorName: String(profileSnap.data()?.displayName || 'عضو في العوامي').slice(0, 60),
+        text: storyInput.text,
+        background: storyInput.background,
+        durationUnit: storyInput.durationUnit,
+        durationValue: storyInput.durationValue,
+        durationHours: storyInput.durationHours,
+        status: 'active',
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        expiresAt: admin.firestore.Timestamp.fromMillis(expiresAtMs)
+      });
     });
+
 
     return res.status(201).json({
       ok: true,
@@ -1085,6 +1084,12 @@ app.post('/api/network/stories', requireFirebaseUser, requireUserPermission('com
   } catch (error) {
     if (error?.message === 'INVALID_NETWORK_STORY_DURATION') {
       return res.status(400).json({ error: 'INVALID_NETWORK_STORY', message: 'مدة الحالة غير صحيحة.' });
+    }
+    if (error?.message === 'NETWORK_STORY_LIMIT') {
+      return res.status(409).json({
+        error: 'NETWORK_STORY_LIMIT',
+        message: 'لديك 10 حالات نشطة بالفعل. احذف حالة أو انتظر انتهاء إحداها.'
+      });
     }
     console.error('NETWORK STORY CREATE ERROR:', error?.message || error);
     return res.status(500).json({ error: 'تعذر نشر الحالة الآن. حاول مرة أخرى.' });
