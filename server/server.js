@@ -7531,7 +7531,15 @@ app.post('/api/messages/attachment-download-urls', requireFirebaseUser, requireU
     if (!allowed) return res.status(403).json({ error: 'لا يمكنك تحميل ملفات هذه المحادثة.' });
 
     const urls = {};
+    const messagesCollection = targetType === 'direct'
+      ? db.collection('conversations').doc(targetId).collection('messages')
+      : db.collection('chatGroups').doc(targetId).collection('messages');
     for (const path of paths) {
+      const referenced = await messagesCollection
+        .where('attachmentPath', '==', path)
+        .limit(1)
+        .get();
+      if (referenced.empty) continue;
       const info = await storageObjectInfo(path);
       const size = Number(info?.size);
       const contentType = String(info?.contentType || '').split(';')[0].trim().toLowerCase();
