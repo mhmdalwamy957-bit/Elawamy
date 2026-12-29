@@ -2330,6 +2330,7 @@ app.post('/api/barber-bookings/attendance', requireFirebaseUser, requireUserPerm
       if (!Number.isFinite(endEpoch)) throw new Error('BARBER_ATTENDANCE_INVALID_TIME');
       if (endEpoch > Date.now()) throw new Error('BARBER_ATTENDANCE_TOO_EARLY');
 
+      const pointsSettlementFields = {};
       const isPointsBooking = booking.paymentMethod === 'points' && booking.paymentProvider === 'points';
       if (isPointsBooking) {
         if (booking.pointsPaymentState !== 'pending' || booking.paymentStatus !== 'paid') throw new Error('BARBER_POINTS_ESCROW_STATE_INVALID');
@@ -2374,7 +2375,7 @@ app.post('/api/barber-bookings/attendance', requireFirebaseUser, requireUserPerm
             amountPoints: fee, status: 'completed', referenceId: bookingId,
             note: 'تحرير عمولة منصة العوامي بعد اكتمال حجز الصالون'
           });
-          tx.update(bookingRef, {
+          Object.assign(pointsSettlementFields, {
             pointsPaymentState: 'completed', financeStatus: 'points_released',
             pointsSettledAt: admin.firestore.FieldValue.serverTimestamp()
           });
@@ -2409,7 +2410,7 @@ app.post('/api/barber-bookings/attendance', requireFirebaseUser, requireUserPerm
             amountPoints: fee, status: 'completed', referenceId: bookingId,
             note: 'عكس عمولة حجز صالون غير منفذ'
           });
-          tx.update(bookingRef, {
+          Object.assign(pointsSettlementFields, {
             paymentStatus: 'refunded', pointsPaymentState: 'refunded', financeStatus: 'points_refunded',
             pointsRefundedAt: admin.firestore.FieldValue.serverTimestamp()
           });
@@ -2419,6 +2420,7 @@ app.post('/api/barber-bookings/attendance', requireFirebaseUser, requireUserPerm
       const actorLabel = barberCleanText(req.user.email || req.user.name || req.user.uid, 200);
       const updatedAt = admin.firestore.FieldValue.serverTimestamp();
       tx.update(bookingRef, {
+        ...pointsSettlementFields,
         attendanceStatus, attendanceUpdatedAt: updatedAt,
         attendanceUpdatedBy: req.user.uid, attendanceUpdatedByLabel: actorLabel, updatedAt
       });
