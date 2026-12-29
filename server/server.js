@@ -1042,7 +1042,6 @@ app.post('/api/network/stories', requireFirebaseUser, requireUserPermission('com
 
     const nowMs = Date.now();
     const expiresAtMs = networkStoryExpiryMs(storyInput.durationHours, nowMs);
-    const nowTimestamp = admin.firestore.Timestamp.fromMillis(nowMs);
     const storyRef = db.collection('networkStories').doc();
     await db.runTransaction(async tx => {
       // Query only by authorId so no new composite Firestore index is needed.
