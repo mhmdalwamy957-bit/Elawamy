@@ -6,6 +6,7 @@ const net = require('node:net');
 
 const API_BASE = process.env.BARBER_TEST_API_BASE || 'http://127.0.0.1:3000';
 const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099';
+const FIRESTORE_HOST = process.env.FIRESTORE_EMULATOR_HOST || '';
 
 if (!/^http:\/\/(127\.0\.0\.1|localhost):3000$/.test(API_BASE)) {
   console.error('Safety stop: this test only permits a local API on port 3000.');
@@ -13,6 +14,11 @@ if (!/^http:\/\/(127\.0\.0\.1|localhost):3000$/.test(API_BASE)) {
 }
 if (!/^(127\.0\.0\.1|localhost):9099$/.test(AUTH_HOST)) {
   console.error('Safety stop: this test only permits a local Auth Emulator on port 9099.');
+  process.exit(2);
+}
+
+if (!/^(127\.0\.0\.1|localhost):8080$/.test(FIRESTORE_HOST)) {
+  console.error('Safety stop: FIRESTORE_EMULATOR_HOST must explicitly target local 127.0.0.1:8080 or localhost:8080.');
   process.exit(2);
 }
 
@@ -47,6 +53,34 @@ async function promoteLocalTestUserToAdmin(uid) {
     await firebaseAdminAuth.getAuth(adminApp).setCustomUserClaims(uid, { admin: true });
   } finally {
     await adminApp.delete();
+  }
+}
+
+async function seedLocalPointsWallet(uid, availablePoints = 10000) {
+  if (!/^(127\\.0\\.0\\.1|localhost):9099$/.test(AUTH_HOST)
+    || !/^(127\\.0\\.0\\.1|localhost):8080$/.test(FIRESTORE_HOST)) {
+    throw new Error('Safety stop: points-wallet fixtures may only be written to local Firebase Emulators.');
+  }
+  const firebaseAdminApp = await import('firebase-admin/app');
+  const firebaseAdminFirestore = await import('firebase-admin/firestore');
+  const projectId = process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID || 'elawamy-8d7e9';
+  const appName = `barber-local-points-${process.pid}-${uid.slice(0, 8)}`;
+  const app = firebaseAdminApp.initializeApp({ projectId }, appName);
+  try {
+    const db = firebaseAdminFirestore.getFirestore(app);
+    await db.collection('pointWallets').doc(uid).set({
+      availablePoints,
+      withdrawablePoints: 0,
+      pendingPoints: 0,
+      lockedPoints: 0,
+      totalPurchasedPoints: availablePoints,
+      totalEarnedPoints: 0,
+      totalSpentPoints: 0,
+      currency: 'EGP',
+      pointValue: 1
+    });
+  } finally {
+    await app.delete();
   }
 }
 
@@ -114,9 +148,10 @@ async function main() {
   const token = signup.data.idToken;
 
   const config = await api('/api/barber-bookings/payment-config', { token });
-  assert(config.status === 200 && config.data.onlineAvailable === false,
-    'Safety stop: online payment is not confirmed disabled. Restart the local server with PAYMENTS_PROVIDER=unconfigured; no shop was created.');
-  console.log('PASS: local test server confirms online payment is disabled.');
+  assert(config.status === 200 && config.data.onlineAvailable === true
+    && config.data.provider === 'points' && config.data.paymentMethods?.includes('points'),
+    'Safety stop: the local server is not configured for points-only salon payments. No shop was created.');
+  console.log('PASS: local test server confirms points-only salon payments.');
 
   const shopResult = await api('/api/barbershops', {
     token, method: 'POST',
@@ -172,6 +207,7 @@ async function main() {
   });
   assert(barberSignup.status === 200 && barberSignup.data.idToken, `Auth Emulator could not create barber account (${barberSignup.status}).`);
   const barberToken = barberSignup.data.idToken;
+  await seedLocalPointsWallet(barberSignup.data.localId, 10000);
   const linked = await api('/api/barbers/claim', { token: barberToken, method: 'POST', body: { code: barberClaimCode } });
   assert(linked.status === 200 && linked.data.profile?.barberId, `Barber claim code did not link the account (${linked.status}): ${linked.data.error || ''}`);
   const savedSchedule = await api('/api/barber-schedule/me', { token: barberToken, method: 'POST', body: { openTime: '10:00', closeTime: '20:00', closedDays: [] } });
@@ -207,7 +243,7 @@ async function main() {
     'A date-specific barber holiday must suppress all available slots.');
   const holidayBooking = await api('/api/barber-bookings', {
     token: adminToken, method: 'POST',
-    body: { shopId, serviceId, barberId, date: closedDate, startTime, paymentMethod: 'onsite', customerName: 'عميل اختبار إجازة', customerPhone: '' }
+    body: { shopId, serviceId, barberId, date: closedDate, startTime, paymentMethod: 'points', customerName: 'عميل اختبار إجازة', customerPhone: '' }
   });
   assert(holidayBooking.status === 409 && holidayBooking.data.error === 'BARBER_DATE_CLOSED',
     `The API must reject a direct booking on an individual holiday (got ${holidayBooking.status}:${holidayBooking.data.error || 'ok'}).`);
@@ -228,7 +264,7 @@ async function main() {
     'A barber-only weekly closure must be identified as BARBER_WEEKLY_DAY_OFF while the shop is open.');
   const weeklyOffBooking = await api('/api/barber-bookings', {
     token: adminToken, method: 'POST',
-    body: { shopId, serviceId, barberId, date: weeklyBarberOffDate, startTime, paymentMethod: 'onsite', customerName: 'عميل اختبار الإجازة الأسبوعية', customerPhone: '' }
+    body: { shopId, serviceId, barberId, date: weeklyBarberOffDate, startTime, paymentMethod: 'points', customerName: 'عميل اختبار الإجازة الأسبوعية', customerPhone: '' }
   });
   assert(weeklyOffBooking.status === 409 && weeklyOffBooking.data.error === 'BARBER_WEEKLY_DAY_OFF',
     'A direct booking on the barber weekly day off must be rejected with its own reason.');
@@ -252,7 +288,7 @@ async function main() {
     'A whole-salon holiday must suppress availability and identify the closure reason.');
   const shopHolidayBooking = await api('/api/barber-bookings', {
     token: adminToken, method: 'POST',
-    body: { shopId, serviceId, barberId, date: shopHoliday, startTime, paymentMethod: 'onsite', customerName: 'عميل اختبار إجازة الصالون', customerPhone: '' }
+    body: { shopId, serviceId, barberId, date: shopHoliday, startTime, paymentMethod: 'points', customerName: 'عميل اختبار إجازة الصالون', customerPhone: '' }
   });
   assert(shopHolidayBooking.status === 409 && shopHolidayBooking.data.error === 'BARBER_SHOP_DATE_CLOSED',
     `The API must reject a direct booking on a whole-salon holiday (got ${shopHolidayBooking.status}:${shopHolidayBooking.data.error || 'ok'}).`);
@@ -266,7 +302,7 @@ async function main() {
 
   const bookingBody = {
     shopId, serviceId, barberId, date, startTime,
-    paymentMethod: 'onsite', customerName: 'عميل اختبار محلي', customerPhone: ''
+    paymentMethod: 'points', customerName: 'عميل اختبار محلي', customerPhone: ''
   };
   const results = await Promise.all([
     api('/api/barber-bookings', { token: adminToken, method: 'POST', body: bookingBody }),
