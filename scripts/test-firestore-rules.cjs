@@ -301,7 +301,7 @@ const fs = require('node:fs');
     }));
 
     await assertSucceeds(getDoc(doc(anonymous, 'services/public-approved')));
-    console.log('Firestore Emulator tests passed: private user isolation, points wallet protections, active/expired network stories, opt-in network map privacy, participant-only group chats, and caller/callee-only WebRTC signaling.');
+    console.log('Firestore Emulator tests passed: private user isolation, points wallet protections, active/expired network stories and owner-only deletion, opt-in network map privacy, participant-only group chats, and caller/callee-only WebRTC signaling.');
   } finally {
     await env.cleanup();
   }
