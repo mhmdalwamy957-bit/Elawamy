@@ -57,8 +57,8 @@ async function promoteLocalTestUserToAdmin(uid) {
 }
 
 async function seedLocalPointsWallet(uid, availablePoints = 10000) {
-  if (!/^(127\\.0\\.0\\.1|localhost):9099$/.test(AUTH_HOST)
-    || !/^(127\\.0\\.0\\.1|localhost):8080$/.test(FIRESTORE_HOST)) {
+  if (!/^(127\.0\.0\.1|localhost):9099$/.test(AUTH_HOST)
+    || !/^(127\.0\.0\.1|localhost):8080$/.test(FIRESTORE_HOST)) {
     throw new Error('Safety stop: points-wallet fixtures may only be written to local Firebase Emulators.');
   }
   const firebaseAdminApp = await import('firebase-admin/app');
