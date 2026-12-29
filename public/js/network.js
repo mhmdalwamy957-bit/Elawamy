@@ -782,7 +782,7 @@ setInterval(() => {
   if (currentUser && latestMemberDocuments.length) renderMembers(latestMemberDocuments);
   if (currentUser) renderStories();
   if (storyViewer?.open) refreshStoryViewer();
-}, 60000);
+}, 15000);
 
 hideButton.addEventListener('click', async () => {
   if (!currentUser || !profileSaved) return;
