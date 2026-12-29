@@ -14,7 +14,7 @@
     "test:offline-drafts": "node scripts/test-service-draft.cjs",
     "test:growth-metrics": "node scripts/test-ai-team-growth.cjs",
     "test:points-wallet": "node scripts/test-points-wallet.cjs && node scripts/test-points-wallet-reconciliation.cjs",
-    "test:network": "node scripts/test-network.cjs && node scripts/test-network-stories.cjs"
+    "test:network": "node scripts/test-network.cjs && node scripts/test-network-stories.cjs && node scripts/test-network-messaging.cjs"
   },
   "engines": {
     "node": ">=18"
