@@ -13,7 +13,7 @@ function checkSyntax(relative) {
   assert.equal(result.status, 0, `Syntax error in ${relative}:\n${result.stderr || result.stdout}`);
 }
 
-for (const file of ['server/server.js', 'server/xpay.js', 'server/barber-schedule-rules.js', 'server/public-rate-limit-rules.js', 'public/js/barbers.js', 'public/js/barber-booking.js', 'public/js/barber-schedule.js', 'public/js/barber-whatsapp.js', 'public/js/barber-finance.js', 'public/js/admin.js', 'scripts/test-barber-booking-local.cjs', 'scripts/test-barber-whatsapp.cjs', 'scripts/test-barber-closed-dates.cjs', 'scripts/test-public-rate-limit.cjs']) checkSyntax(file);
+for (const file of ['server/server.js', 'server/barber-schedule-rules.js', 'server/public-rate-limit-rules.js', 'public/js/barbers.js', 'public/js/barber-booking.js', 'public/js/barber-schedule.js', 'public/js/barber-whatsapp.js', 'public/js/barber-finance.js', 'public/js/admin.js', 'scripts/test-barber-booking-local.cjs', 'scripts/test-barber-whatsapp.cjs', 'scripts/test-barber-closed-dates.cjs', 'scripts/test-public-rate-limit.cjs']) checkSyntax(file);
 const firebaseConfig = JSON.parse(read('firebase.json'));
 const indexes = JSON.parse(read('firestore.indexes.json'));
 assert.equal(firebaseConfig.hosting?.public, 'public', 'Hosting public directory changed unexpectedly');
@@ -22,7 +22,6 @@ assert.ok(Array.isArray(indexes.indexes), 'Firestore indexes file is invalid');
 const html = read('public/barbers.html');
 const client = read('public/js/barbers.js');
 const server = read('server/server.js');
-const xpay = read('server/xpay.js');
 const rules = read('firestore.rules');
 const home = read('public/index.html');
 const admin = read('public/js/admin.js');
@@ -121,7 +120,6 @@ assert.match(server, /app\.get\('\/api\/cron\/barber-booking-cleanup', async/, '
 assert.match(server, /!expectedSecret \|\| authorization !== `Bearer \${expectedSecret}`/, 'Cron cleanup must require CRON_SECRET');
 assert.match(read('server/.env.example'), /^CRON_SECRET=/m, 'CRON_SECRET is documented for production setup');
 assert.match(server, /tx\.set\(lockRefs\[i\]/, 'Slot locks must be written transactionally');
-assert.match(server, /barberConfirmXPayPayment/);
 assert.match(server, /'barberBooking'/, 'The server must recognize the booking permission');
 assert.match(admin, /\['barberBooking', 'حجز صالونات الحلاقة'\]/, 'Admins must be able to disable booking for a user');
 assert.match(server, /closedDays, closedDates: \[\], status: 'pending'/, 'New barber shops must require admin approval and initialize one-off closure dates.');
@@ -136,8 +134,8 @@ assert.match(admin, /api\/admin\/barbershops\/pending/, 'Admin UI must load pend
 assert.match(admin, /data-review-barber-shop/, 'Admin UI must offer shop review actions');
 assert.match(client, /قيد مراجعة الإدارة/, 'Shop owners must be told new shops require approval');
 assert.match(localTest, /BARBER_SHOP_NOT_PENDING|status.*pending/i, 'Local test must cover the pending approval flow');
-assert.match(server, /createXPayRefund\(\{ paymentIntentId, orderId: String\(result\.bookingId\)/, 'Late online payments must not silently confirm expired reservations');
-assert.match(xpay, /context: 'barber_booking'/);
+assert.match(server, /requestedPaymentMethod !== 'onsite'/, 'Online salon booking attempts must be rejected');
+assert.match(server, /paymentMethod: 'onsite', paymentProvider: null/, 'New salon bookings must remain onsite-cash only');
 assert.match(rules, /match \/barberBookings\/{bookingId}\s*\{\s*allow read, create, update, delete: if false;/);
 assert.match(rules, /match \/barberBookingLocks\/{lockId}\s*\{\s*allow read, create, update, delete: if false;/);
 assert.match(rules, /match \/barberAccounts\/{userId}\s*\{\s*allow read, create, update, delete: if false;/);
@@ -152,4 +150,4 @@ assert.match(server, /LOCAL_DEV_ORIGINS/);
 assert.match(server, /const localEmulators =/);
 assert.doesNotMatch(client, /\b(addDoc|setDoc|updateDoc|deleteDoc)\b/, 'Browser must not write booking data directly to Firestore');
 
-console.log('Barber booking checks passed: syntax, page IDs, API routes, transactional locks, rules isolation, WhatsApp reminders, and XPay context.');
+console.log('Barber booking checks passed: syntax, page IDs, API routes, transactional locks, rules isolation, WhatsApp reminders, and onsite-only payments.');
