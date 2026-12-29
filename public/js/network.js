@@ -790,6 +790,7 @@ hideButton.addEventListener('click', async () => {
     if (mapConsentInput) mapConsentInput.checked = false;
     if (hideMapButton) hideMapButton.hidden = true;
     hideButton.hidden = true;
+    renderStories();
     statusLabel.textContent = 'ملفك مخفي عن الأعضاء';
     profileMessage.textContent = 'تم إيقاف ظهور ملفك وحذف ' + deletedStories + ' حالة نشطة. تقدر ترجع تفعّله في أي وقت.';
   } catch (error) {
@@ -842,6 +843,7 @@ profileForm.addEventListener('submit', async event => {
     }
 
     profileSaved = true;
+    renderStories();
     hideButton.hidden = !discoverableInput.checked;
     profileMessage.textContent = discoverableInput.checked
       ? '✅ تم حفظ ملفك وأصبحت ظاهرًا لأعضاء شبكة العوامي.'
@@ -866,6 +868,7 @@ async function loadOwnProfile(user) {
     discoverableInput.checked = false;
     hideButton.hidden = true;
     statusLabel.textContent = 'أنت لم تنضم إلى الشبكة بعد';
+    renderStories();
     await loadOwnMapSettings(user);
     return;
   }
@@ -875,6 +878,7 @@ async function loadOwnProfile(user) {
   bioInput.value = String(profile.bio || '');
   discoverableInput.checked = profile.discoverable === true;
   profileSaved = true;
+  renderStories();
   hideButton.hidden = !discoverableInput.checked;
   statusLabel.textContent = discoverableInput.checked
     ? 'ملفك ظاهر للأعضاء المسجلين'
