@@ -102,8 +102,8 @@ function storyBackground(value) {
 function storyRemainingLabel(expiresAt, now = Date.now()) {
   const remaining = Math.max(0, storyTimestampMs(expiresAt) - now);
   if (!remaining) return 'انتهت';
+  if (remaining < 60 * 60 * 1000) return 'أقل من ساعة';
   const hours = Math.ceil(remaining / 3600000);
-  if (hours < 1) return 'أقل من ساعة';
   if (hours < 24) return 'باقي ' + hours + (hours === 1 ? ' ساعة' : ' ساعات');
   const days = Math.ceil(hours / 24);
   if (days < 30) return 'باقي ' + days + (days === 1 ? ' يوم' : ' أيام');
