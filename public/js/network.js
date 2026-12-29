@@ -1,6 +1,6 @@
 import {
   auth, db, onAuthStateChanged, collection, doc, getDoc, setDoc, updateDoc, deleteDoc,
-  query, where, limit, onSnapshot, serverTimestamp
+  query, where, limit, onSnapshot, serverTimestamp, getDocs, Timestamp
 } from './firebase.js';
 import {
   filterNetworkMembers,
@@ -9,7 +9,32 @@ import {
   escapeNetworkText
 } from './network-core.js';
 
+const API_BASE = 'https://elawamy-file-server.vercel.app';
 const profileForm = document.getElementById('networkProfileForm');
+const storiesContainer = document.getElementById('networkStoriesList');
+const storiesCount = document.getElementById('networkStoriesCount');
+const storiesStatus = document.getElementById('networkStoriesStatus');
+const addStoryButton = document.getElementById('addNetworkStory');
+const addStoryLabel = document.getElementById('addNetworkStoryLabel');
+const storyComposer = document.getElementById('networkStoryComposer');
+const storyForm = document.getElementById('networkStoryForm');
+const storyTextInput = document.getElementById('networkStoryText');
+const storyTextCount = document.getElementById('networkStoryTextCount');
+const storyDurationUnit = document.getElementById('networkStoryDurationUnit');
+const storyDurationValue = document.getElementById('networkStoryDurationValue');
+const storyDurationHint = document.getElementById('networkStoryDurationHint');
+const storyExpiryPreview = document.getElementById('networkStoryExpiryPreview');
+const storyBackgroundInput = document.getElementById('networkStoryBackground');
+const storyMessage = document.getElementById('networkStoryMessage');
+const publishStoryButton = document.getElementById('publishNetworkStory');
+const storyViewer = document.getElementById('networkStoryViewer');
+const storyProgress = document.getElementById('networkStoryProgress');
+const storyViewerAuthor = document.getElementById('networkStoryViewerAuthor');
+const storyViewerExpiry = document.getElementById('networkStoryViewerExpiry');
+const storyViewerContent = document.getElementById('networkStoryViewerContent');
+const storyPreviousButton = document.getElementById('previousNetworkStory');
+const storyNextButton = document.getElementById('nextNetworkStory');
+const storyDeleteButton = document.getElementById('deleteNetworkStory');
 const displayNameInput = document.getElementById('networkDisplayName');
 const bioInput = document.getElementById('networkBio');
 const discoverableInput = document.getElementById('networkDiscoverable');
@@ -51,6 +76,347 @@ let activeMemberFilter = 'all';
 let mapInstance = null;
 let mapMarkersLayer = null;
 let mapLocationsUnsubscribe = null;
+let storiesUnsubscribe = null;
+let latestStoryDocuments = [];
+let viewingStoryGroup = [];
+let viewingStoryIndex = 0;
+const STORY_BACKGROUNDS = ['emerald', 'ocean', 'sunset', 'violet', 'rose', 'midnight'];
+const STORY_DURATION_SETTINGS = {
+  hours: { min: 1, max: 24, defaultValue: 24, hoursPerUnit: 1, hint: 'من ساعة واحدة إلى 24 ساعة.' },
+  days: { min: 1, max: 30, defaultValue: 1, hoursPerUnit: 24, hint: 'من يوم واحد إلى 30 يومًا.' },
+  months: { min: 1, max: 12, defaultValue: 1, hoursPerUnit: 720, hint: 'من شهر واحد إلى 12 شهرًا. الشهر الواحد محسوب 30 يومًا.' }
+};
+
+
+function storyTimestampMs(value) {
+  if (value?.toMillis) return value.toMillis();
+  if (value instanceof Date) return value.getTime();
+  if (Number.isFinite(Number(value?.seconds))) return Number(value.seconds) * 1000;
+  return 0;
+}
+
+function storyBackground(value) {
+  return STORY_BACKGROUNDS.includes(String(value || '')) ? String(value) : 'emerald';
+}
+
+function storyRemainingLabel(expiresAt, now = Date.now()) {
+  const remaining = Math.max(0, storyTimestampMs(expiresAt) - now);
+  if (!remaining) return 'انتهت';
+  const hours = Math.ceil(remaining / 3600000);
+  if (hours < 1) return 'أقل من ساعة';
+  if (hours < 24) return 'باقي ' + hours + (hours === 1 ? ' ساعة' : ' ساعات');
+  const days = Math.ceil(hours / 24);
+  if (days < 30) return 'باقي ' + days + (days === 1 ? ' يوم' : ' أيام');
+  const months = Math.ceil(days / 30);
+  return 'باقي ' + months + (months === 1 ? ' شهر' : ' أشهر');
+}
+
+function storyDurationText(unit, value) {
+  const words = {
+    hours: value === 1 ? 'ساعة' : value === 2 ? 'ساعتين' : 'ساعة',
+    days: value === 1 ? 'يوم' : value === 2 ? 'يومين' : 'يوم',
+    months: value === 1 ? 'شهر' : value === 2 ? 'شهرين' : 'شهر'
+  };
+  const plural = {
+    hours: 'ساعة', days: 'يوم', months: 'شهر'
+  };
+  const number = Number(value);
+  if (number >= 3) return number + ' ' + (unit === 'hours' ? 'ساعة' : unit === 'days' ? 'يوم' : 'شهر');
+  return number + ' ' + (words[unit] || plural[unit] || '');
+}
+
+function updateStoryDurationControls(resetValue = false) {
+  if (!storyDurationUnit || !storyDurationValue) return;
+  const settings = STORY_DURATION_SETTINGS[storyDurationUnit.value] || STORY_DURATION_SETTINGS.hours;
+  storyDurationValue.min = String(settings.min);
+  storyDurationValue.max = String(settings.max);
+  if (resetValue || Number(storyDurationValue.value) < settings.min || Number(storyDurationValue.value) > settings.max) {
+    storyDurationValue.value = String(settings.defaultValue);
+  }
+  if (storyDurationHint) storyDurationHint.textContent = settings.hint;
+  updateStoryExpiryPreview();
+}
+
+function updateStoryExpiryPreview() {
+  if (!storyDurationUnit || !storyDurationValue || !storyExpiryPreview) return;
+  const settings = STORY_DURATION_SETTINGS[storyDurationUnit.value] || STORY_DURATION_SETTINGS.hours;
+  const value = Number(storyDurationValue.value);
+  if (!Number.isSafeInteger(value) || value < settings.min || value > settings.max) {
+    storyExpiryPreview.textContent = 'أدخل عددًا صحيحًا ضمن النطاق المحدد.';
+    return;
+  }
+  const hours = value * settings.hoursPerUnit;
+  const days = hours / 24;
+  storyExpiryPreview.textContent = 'ستنتهي الحالة بعد ' + (
+    storyDurationUnit.value === 'hours'
+      ? storyDurationText('hours', value)
+      : storyDurationUnit.value === 'days'
+        ? storyDurationText('days', value)
+        : storyDurationText('months', value)
+  ) + ' من وقت النشر' + (storyDurationUnit.value === 'months' ? ' (بإجمالي ' + days + ' يومًا).' : '.');
+}
+
+function groupedActiveStories() {
+  const now = Date.now();
+  const groups = new Map();
+  latestStoryDocuments.forEach(item => {
+    const data = item.data();
+    if (storyTimestampMs(data.expiresAt) <= now || data.status !== 'active') return;
+    const authorId = String(data.authorId || '');
+    if (!authorId) return;
+    if (!groups.has(authorId)) groups.set(authorId, []);
+    groups.get(authorId).push({ id: item.id, ...data });
+  });
+  return [...groups.entries()].map(([authorId, stories]) => ({
+    authorId,
+    stories: stories.sort((a, b) => storyTimestampMs(a.createdAt) - storyTimestampMs(b.createdAt)),
+    latest: stories.reduce((best, item) => storyTimestampMs(item.createdAt) >= storyTimestampMs(best.createdAt) ? item : best)
+  })).sort((a, b) => {
+    if (a.authorId === currentUser?.uid) return -1;
+    if (b.authorId === currentUser?.uid) return 1;
+    return storyTimestampMs(b.latest.createdAt) - storyTimestampMs(a.latest.createdAt);
+  });
+}
+
+function renderStories() {
+  if (!storiesContainer) return;
+  const groups = groupedActiveStories();
+  const total = groups.reduce((sum, group) => sum + group.stories.length, 0);
+  if (storiesCount) storiesCount.textContent = total + ' حالة نشطة';
+  const canPublish = Boolean(currentUser && profileSaved && discoverableInput?.checked);
+  if (addStoryButton) addStoryButton.disabled = !canPublish;
+  if (addStoryLabel) addStoryLabel.textContent = canPublish ? 'أضف حالة جديدة' : 'فعّل ظهور ملفك أولًا';
+  if (storiesStatus) storiesStatus.textContent = canPublish
+    ? 'لديك حتى 10 حالات نشطة. اختر مدة كل حالة بنفسك.'
+    : 'نشر الحالات متاح بعد حفظ ملفك وتفعيل ظهورك في الشبكة.';
+  if (!groups.length) {
+    storiesContainer.innerHTML = '<div class="network-stories-empty">لا توجد حالات نشطة الآن. كن أول من يشارك حالة مع شبكة العوامي.</div>';
+    return;
+  }
+  const now = Date.now();
+  storiesContainer.innerHTML = groups.map(group => {
+    const latest = group.latest;
+    const name = latest.authorName || (group.authorId === currentUser?.uid ? 'قصتك' : 'عضو في العوامي');
+    const initial = String(name).trim().slice(0, 1) || 'ع';
+    const theme = storyBackground(latest.background);
+    const preview = String(latest.text || '').slice(0, 68);
+    const ownLabel = group.authorId === currentUser?.uid ? 'قصتك' : name;
+    return \`
+      <button class="network-story-card" type="button" data-story-author="\${escapeNetworkText(group.authorId)}">
+        <span class="network-story-ring" data-background="\${theme}">
+          <span class="network-story-avatar">\${escapeNetworkText(initial)}</span>
+          <span class="network-story-count">\${group.stories.length}</span>
+        </span>
+        <strong>\${escapeNetworkText(ownLabel)}</strong>
+        <span class="network-story-card-preview">\${escapeNetworkText(preview)}</span>
+        <small>\${escapeNetworkText(storyRemainingLabel(latest.expiresAt, now))}</small>
+      </button>\`;
+  }).join('');
+}
+
+function watchNetworkStories() {
+  if (storiesUnsubscribe) storiesUnsubscribe();
+  const activeStoriesQuery = query(
+    collection(db, 'networkStories'),
+    where('expiresAt', '>', Timestamp.now()),
+    limit(300)
+  );
+  storiesUnsubscribe = onSnapshot(activeStoriesQuery, snapshot => {
+    latestStoryDocuments = snapshot.docs;
+    renderStories();
+    if (viewingStoryGroup.length) refreshStoryViewer();
+  }, error => {
+    console.error('NETWORK STORIES READ ERROR:', error);
+    if (storiesStatus) storiesStatus.textContent = 'تعذر تحميل الحالات الآن. حاول تحديث الصفحة.';
+    storiesContainer.innerHTML = '<div class="network-stories-empty">تعذر تحميل الحالات. حاول مرة أخرى.</div>';
+  });
+}
+
+async function deleteOwnActiveStories(uid = currentUser?.uid) {
+  if (!uid) return 0;
+  const activeOwnStoriesQuery = query(
+    collection(db, 'networkStories'),
+    where('authorId', '==', uid),
+    where('expiresAt', '>', Timestamp.now()),
+    limit(10)
+  );
+  const snapshot = await getDocs(activeOwnStoriesQuery);
+  await Promise.all(snapshot.docs.map(item => deleteDoc(item.ref)));
+  return snapshot.size;
+}
+
+function renderStoryViewer() {
+  const story = viewingStoryGroup[viewingStoryIndex];
+  if (!story || storyTimestampMs(story.expiresAt) <= Date.now()) {
+    if (storyViewer?.open) storyViewer.close();
+    viewingStoryGroup = [];
+    return;
+  }
+  const name = story.authorName || 'عضو في العوامي';
+  if (storyViewerAuthor) storyViewerAuthor.textContent = name;
+  if (storyViewerExpiry) storyViewerExpiry.textContent = storyRemainingLabel(story.expiresAt);
+  if (storyViewerContent) {
+    storyViewerContent.dataset.background = storyBackground(story.background);
+    storyViewerContent.textContent = String(story.text || '');
+  }
+  if (storyProgress) {
+    storyProgress.innerHTML = viewingStoryGroup.map((item, index) => \`
+      <span class="network-story-progress-track"><span class="network-story-progress-fill \${index <= viewingStoryIndex ? 'done' : ''}"></span></span>
+    \`).join('');
+  }
+  if (storyPreviousButton) storyPreviousButton.disabled = viewingStoryIndex <= 0;
+  if (storyNextButton) storyNextButton.disabled = viewingStoryIndex >= viewingStoryGroup.length - 1;
+  if (storyDeleteButton) storyDeleteButton.hidden = story.authorId !== currentUser?.uid;
+}
+
+function refreshStoryViewer() {
+  if (!viewingStoryGroup.length) return;
+  const ids = viewingStoryGroup.map(story => story.id);
+  const refreshed = latestStoryDocuments
+    .filter(item => ids.includes(item.id) && storyTimestampMs(item.data()?.expiresAt) > Date.now())
+    .map(item => ({ id: item.id, ...item.data() }));
+  if (!refreshed.length) {
+    if (storyViewer?.open) storyViewer.close();
+    viewingStoryGroup = [];
+    return;
+  }
+  viewingStoryGroup = refreshed.sort((a, b) => storyTimestampMs(a.createdAt) - storyTimestampMs(b.createdAt));
+  viewingStoryIndex = Math.min(viewingStoryIndex, viewingStoryGroup.length - 1);
+  renderStoryViewer();
+}
+
+function openStoryGroup(authorId) {
+  const group = groupedActiveStories().find(item => item.authorId === authorId);
+  if (!group || !storyViewer) return;
+  viewingStoryGroup = group.stories;
+  viewingStoryIndex = 0;
+  renderStoryViewer();
+  if (!storyViewer.open) storyViewer.showModal();
+}
+
+addStoryButton?.addEventListener('click', () => {
+  if (!currentUser) return;
+  if (!profileSaved || !discoverableInput?.checked) {
+    if (profileMessage) profileMessage.textContent = 'احفظ ملفك وفعّل ظهورك في الشبكة أولًا لنشر الحالات.';
+    settingsPanel?.removeAttribute('hidden');
+    settingsToggle?.setAttribute('aria-expanded', 'true');
+    settingsToggle?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  if (storyMessage) storyMessage.textContent = '';
+  if (storyForm) storyForm.reset();
+  if (storyDurationUnit) storyDurationUnit.value = 'hours';
+  if (storyDurationValue) storyDurationValue.value = '24';
+  if (storyTextCount) storyTextCount.textContent = '0 / 500';
+  updateStoryDurationControls();
+  storyComposer?.showModal();
+  storyTextInput?.focus();
+});
+
+document.getElementById('closeNetworkStoryComposer')?.addEventListener('click', () => storyComposer?.close());
+document.getElementById('cancelNetworkStory')?.addEventListener('click', () => storyComposer?.close());
+storyDurationUnit?.addEventListener('change', () => updateStoryDurationControls(true));
+storyDurationValue?.addEventListener('input', updateStoryExpiryPreview);
+storyTextInput?.addEventListener('input', () => {
+  if (storyTextCount) storyTextCount.textContent = storyTextInput.value.length + ' / 500';
+});
+
+storiesContainer?.addEventListener('click', event => {
+  const card = event.target.closest('[data-story-author]');
+  if (card?.dataset.storyAuthor) openStoryGroup(card.dataset.storyAuthor);
+});
+storyPreviousButton?.addEventListener('click', () => {
+  if (viewingStoryIndex > 0) {
+    viewingStoryIndex -= 1;
+    renderStoryViewer();
+  }
+});
+storyNextButton?.addEventListener('click', () => {
+  if (viewingStoryIndex < viewingStoryGroup.length - 1) {
+    viewingStoryIndex += 1;
+    renderStoryViewer();
+  }
+});
+document.getElementById('closeNetworkStoryViewer')?.addEventListener('click', () => storyViewer?.close());
+storyViewer?.addEventListener('close', () => {
+  viewingStoryGroup = [];
+  viewingStoryIndex = 0;
+});
+storyDeleteButton?.addEventListener('click', async () => {
+  const story = viewingStoryGroup[viewingStoryIndex];
+  if (!story || story.authorId !== currentUser?.uid) return;
+  storyDeleteButton.disabled = true;
+  try {
+    await deleteDoc(doc(db, 'networkStories', story.id));
+    const next = viewingStoryGroup.filter(item => item.id !== story.id);
+    viewingStoryGroup = next;
+    viewingStoryIndex = Math.min(viewingStoryIndex, Math.max(0, next.length - 1));
+    if (!next.length) storyViewer?.close();
+    else renderStoryViewer();
+  } catch (error) {
+    console.error('NETWORK STORY DELETE ERROR:', error);
+    if (storiesStatus) storiesStatus.textContent = 'تعذر حذف الحالة الآن. حاول مرة أخرى.';
+  } finally {
+    storyDeleteButton.disabled = false;
+  }
+});
+
+storyForm?.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!currentUser || !profileSaved || !discoverableInput?.checked) {
+    if (storyMessage) storyMessage.textContent = 'فعّل ظهور ملفك في الشبكة أولًا.';
+    return;
+  }
+  const text = String(storyTextInput?.value || '').trim();
+  const durationUnit = storyDurationUnit?.value || 'hours';
+  const durationValue = Number(storyDurationValue?.value);
+  const settings = STORY_DURATION_SETTINGS[durationUnit];
+  if (!text || text.length > 500) {
+    if (storyMessage) storyMessage.textContent = 'اكتب حالة من حرف واحد إلى 500 حرف.';
+    return;
+  }
+  if (!settings || !Number.isSafeInteger(durationValue) || durationValue < settings.min || durationValue > settings.max) {
+    if (storyMessage) storyMessage.textContent = 'اختر مدة صحيحة ضمن النطاق الموضح.';
+    return;
+  }
+  publishStoryButton.disabled = true;
+  storyMessage.textContent = 'جاري نشر الحالة...';
+  try {
+    const token = await currentUser.getIdToken(true);
+    const response = await fetch(\`\${API_BASE}/api/network/stories\`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: \`Bearer \${token}\`
+      },
+      body: JSON.stringify({
+        text,
+        durationUnit,
+        durationValue,
+        background: storyBackgroundInput?.value || 'emerald'
+      })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const messages = {
+        INVALID_NETWORK_STORY: 'محتوى الحالة أو مدتها غير صحيح.',
+        NETWORK_PROFILE_NOT_PUBLIC: 'احفظ ملفك وفعّل ظهورك في شبكة العوامي قبل نشر حالة.',
+        NETWORK_STORY_LIMIT: 'لديك 10 حالات نشطة. احذف حالة أو انتظر انتهاء إحداها.'
+      };
+      throw new Error(messages[result.error] || result.message || 'تعذر نشر الحالة.');
+    }
+    storyComposer?.close();
+    storyTextInput.value = '';
+    storyMessage.textContent = '';
+    if (storiesStatus) storiesStatus.textContent = 'تم نشر حالتك. ستختفي تلقائيًا عند انتهاء المدة التي اخترتها.';
+  } catch (error) {
+    console.error('NETWORK STORY PUBLISH ERROR:', error);
+    if (storyMessage) storyMessage.textContent = error?.message || 'تعذر نشر الحالة. حاول مرة أخرى.';
+  } finally {
+    publishStoryButton.disabled = false;
+  }
+});
+
 function mapLocationRef(uid = currentUser?.uid) {
   return doc(db, 'networkMapLocations', uid);
 }
@@ -405,12 +771,15 @@ hideMapButton?.addEventListener('click', async () => {
 // Refresh local presence labels as the server timestamps age.
 setInterval(() => {
   if (currentUser && latestMemberDocuments.length) renderMembers(latestMemberDocuments);
-}, 15000);
+  if (currentUser) renderStories();
+  if (storyViewer?.open) refreshStoryViewer();
+}, 60000);
 
 hideButton.addEventListener('click', async () => {
   if (!currentUser || !profileSaved) return;
   hideButton.disabled = true;
   try {
+    const deletedStories = await deleteOwnActiveStories();
     await deleteDoc(mapLocationRef());
     await updateDoc(profileRef(), {
       discoverable: false,
@@ -422,7 +791,7 @@ hideButton.addEventListener('click', async () => {
     if (hideMapButton) hideMapButton.hidden = true;
     hideButton.hidden = true;
     statusLabel.textContent = 'ملفك مخفي عن الأعضاء';
-    profileMessage.textContent = 'تم إيقاف ظهور ملفك للأعضاء. تقدر ترجع تفعّله في أي وقت.';
+    profileMessage.textContent = 'تم إيقاف ظهور ملفك وحذف ' + deletedStories + ' حالة نشطة. تقدر ترجع تفعّله في أي وقت.';
   } catch (error) {
     console.error('NETWORK HIDE PROFILE ERROR:', error);
     profileMessage.textContent = 'تعذر إيقاف الظهور. حاول مرة أخرى.';
@@ -449,7 +818,9 @@ profileForm.addEventListener('submit', async event => {
   saveButton.disabled = true;
   profileMessage.textContent = 'جاري حفظ إعداداتك...';
   try {
+    let removedStories = 0;
     if (!discoverableInput.checked) {
+      removedStories = await deleteOwnActiveStories();
       await deleteDoc(mapLocationRef());
       if (mapConsentInput) mapConsentInput.checked = false;
       if (hideMapButton) hideMapButton.hidden = true;
@@ -474,7 +845,7 @@ profileForm.addEventListener('submit', async event => {
     hideButton.hidden = !discoverableInput.checked;
     profileMessage.textContent = discoverableInput.checked
       ? '✅ تم حفظ ملفك وأصبحت ظاهرًا لأعضاء شبكة العوامي.'
-      : '✅ تم حفظ ملفك بشكل خاص. لن يظهر اسمك للأعضاء.';
+      : '✅ تم حفظ ملفك بشكل خاص. تم حذف ' + removedStories + ' حالة نشطة ولن يظهر اسمك للأعضاء.';
     statusLabel.textContent = discoverableInput.checked
       ? 'ملفك ظاهر للأعضاء المسجلين'
       : 'ملفك محفوظ بشكل خاص';
@@ -517,6 +888,8 @@ onAuthStateChanged(auth, async user => {
     profileSaved = false;
     if (membersUnsubscribe) membersUnsubscribe();
     if (mapLocationsUnsubscribe) mapLocationsUnsubscribe();
+    if (storiesUnsubscribe) storiesUnsubscribe();
+    latestStoryDocuments = [];
     location.replace('/login?redirect=' + encodeURIComponent('/network'));
     return;
   }
@@ -525,6 +898,7 @@ onAuthStateChanged(auth, async user => {
   statusLabel.textContent = 'تم تسجيل الدخول إلى شبكة العوامي';
   watchMembers();
   watchMapLocations();
+  watchNetworkStories();
 
   try {
     await loadOwnProfile(user);
