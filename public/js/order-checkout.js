@@ -157,11 +157,10 @@ export function openOrderCheckout(service) {
         <section class="checkout-section">
           <h3>طريقة الدفع</h3>
           <select id="checkoutPaymentMethod">
-            <option value="standard">طرق الدفع المتاحة حاليًا</option>
-            <option value="points">الدفع من رصيد النقاط (1 نقطة = 1 جنيه)</option>
+            <option value="points" selected>الدفع من رصيد النقاط (1 نقطة = 1 جنيه)</option>
           </select>
           <p id="checkoutPointsHint" class="muted">جاري معرفة رصيد النقاط...</p>
-          <p class="muted">عمولة المنصة 10% كاملة بلا كسور؛ يجب أن يكون إجمالي الطلب من مضاعفات 10 عند الدفع بالنقاط.</p>
+          <p class="muted">عمولة منصة العوامي 10%، وتُحسب بالنقاط الصحيحة. لا تحتاج أن يكون إجمالي الطلب من مضاعفات 10.</p>
         </section>
 
         <p
@@ -337,7 +336,7 @@ export function openOrderCheckout(service) {
           );
         }
 
-        const paymentMethod = modal.querySelector('#checkoutPaymentMethod')?.value || 'standard';
+        const paymentMethod = 'points';
         if (paymentMethod === 'points') {
           const payResponse = await fetch(`${API_BASE}/api/points/orders/pay`, {
             method: 'POST',
