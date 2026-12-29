@@ -96,7 +96,8 @@ import { getPointsWalletReconciliation } from './points-wallet-reconciliation.js
 import {
   normalizeNetworkStory,
   networkStoryExpiryMs,
-  networkStoryDurationLabel
+  networkStoryDurationLabel,
+  cleanupExpiredNetworkStories
 } from './network-stories.js';
 let serviceAccount;
 
@@ -1876,7 +1877,11 @@ app.get('/api/cron/barber-booking-cleanup', async (req, res) => {
     const db = admin.firestore();
     const result = await barberCleanupExpiredBookings(db, 250);
     const publicRateLimitRecordsRemoved = await cleanupExpiredPublicRateLimits(db, 400);
-    return res.json({ ok: true, ...result, publicRateLimitRecordsRemoved, checkedAt: new Date().toISOString() });
+    const expiredNetworkStoriesRemoved = await cleanupExpiredNetworkStories(db, 250);
+    return res.json({
+      ok: true, ...result, publicRateLimitRecordsRemoved, expiredNetworkStoriesRemoved,
+      checkedAt: new Date().toISOString()
+    });
   } catch (error) {
     console.error('BARBER CRON CLEANUP ERROR:', error?.message || error);
     return res.status(500).json({ error: 'تعذر حذف الحجوزات المنتهية.' });
