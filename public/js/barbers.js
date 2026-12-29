@@ -350,11 +350,18 @@ function renderManagedBookingStats(bookings) {
   const completed = bookings.filter(item => item.attendanceStatus === 'completed').length;
   const noShow = bookings.filter(item => item.attendanceStatus === 'no_show').length;
   const cancelled = bookings.filter(item => item.status === 'cancelled').length;
-  const paid = bookings.filter(item => item.paymentStatus === 'paid' && item.status !== 'cancelled').reduce((sum, item) => sum + Number(item.price || 0), 0);
-  const unpaid = bookings.filter(item => item.paymentStatus !== 'paid' && item.status === 'confirmed').reduce((sum, item) => sum + Number(item.price || 0), 0);
+  const releasedPoints = bookings.filter(item => item.paymentProvider === 'points' && item.pointsPaymentState === 'completed' && item.status !== 'cancelled')
+    .reduce((sum, item) => sum + Number(item.sellerNetPoints || 0), 0);
+  const pendingPoints = bookings.filter(item => item.paymentProvider === 'points' && item.pointsPaymentState === 'pending' && item.status !== 'cancelled')
+    .reduce((sum, item) => sum + Number(item.sellerNetPoints || 0), 0);
+  const legacyCashPaid = bookings.filter(item => item.paymentMethod === 'onsite' && item.paymentStatus === 'paid' && item.status !== 'cancelled')
+    .reduce((sum, item) => sum + Number(item.price || 0), 0);
   $('managedBookingStats').innerHTML = [
     ['إجمالي اليوم', bookings.length, 'حجز'], ['بانتظار التنفيذ', confirmed, 'موعد'], ['تم التنفيذ', completed, 'موعد'],
-    ['تم تحصيله', `${money(paid)} ج.م`, 'نقدًا / مدفوع'], ['مبالغ غير محصلة', `${money(unpaid)} ج.م`, 'متوقع'], ['إلغاء / غياب', `${cancelled} / ${noShow}`, 'حالة']
+    ['نقاط محررة للصالون', `${money(releasedPoints)} نقطة`, 'صافي بعد عمولة العوامي'],
+    ['نقاط محجوزة', `${money(pendingPoints)} نقطة`, 'حتى تنفيذ الخدمة'],
+    ['تحصيل نقدي تاريخي', `${money(legacyCashPaid)} ج.م`, 'حجوزات نقدية قديمة فقط'],
+    ['إلغاء / غياب', `${cancelled} / ${noShow}`, 'حالة']
   ].map(([label, value, detail]) => `<article class="barber-operations-stat"><span>${esc(label)}</span><strong>${esc(value)}</strong><small>${esc(detail)}</small></article>`).join('');
 }
 function renderManagedBookings() {
@@ -370,13 +377,20 @@ function renderManagedBookings() {
   $('exportManagedBookings').disabled = filteredManagedBookings.length === 0;
   $('managedBookingList').innerHTML = filteredManagedBookings.length ? filteredManagedBookings.map(item => {
     const attendanceLabel = bookingStatusLabel(item);
-    const paymentLabel = item.paymentStatus === 'paid' ? 'تم التحصيل' : 'غير محصل';
+    const paymentLabel = item.paymentMethod === 'points' && item.pointsPaymentState === 'pending'
+      ? 'النقاط محجوزة حتى تنفيذ الخدمة'
+      : item.paymentMethod === 'points' && item.pointsPaymentState === 'completed'
+        ? 'تم تحرير صافي النقاط للصالون'
+        : item.paymentMethod === 'points' && item.pointsPaymentState === 'refunded'
+          ? 'تم استرداد النقاط للعميل'
+          : item.paymentStatus === 'paid' ? 'تم تحصيل حجز نقدي قديم' : 'غير محصل';
     const attendanceActions = item.status === 'confirmed' && !item.attendanceStatus && isBookingEndedForUi(item)
       ? `<button type="button" class="barber-button barber-button-primary" data-managed-booking-action="completed" data-booking-id="${esc(item.id)}">تم تنفيذ الخدمة</button><button type="button" class="barber-button barber-button-light" data-managed-booking-action="no_show" data-booking-id="${esc(item.id)}">العميل لم يحضر</button>` : '';
     const payAction = item.status === 'confirmed' && item.paymentStatus !== 'paid' && item.paymentMethod === 'onsite'
-      ? `<button type="button" class="barber-button barber-button-light" data-managed-booking-action="paid" data-booking-id="${esc(item.id)}">تسجيل التحصيل النقدي</button>` : '';
-    const cancelAction = item.status === 'confirmed' && item.paymentStatus !== 'paid' && !item.attendanceStatus
-      ? `<button type="button" class="barber-button barber-button-danger" data-managed-booking-action="cancel" data-booking-id="${esc(item.id)}">إلغاء الحجز</button>` : '';
+      ? `<button type="button" class="barber-button barber-button-light" data-managed-booking-action="paid" data-booking-id="${esc(item.id)}">تسجيل تحصيل حجز نقدي قديم</button>` : '';
+    const pointsEscrow = item.paymentMethod === 'points' && item.paymentProvider === 'points' && item.pointsPaymentState === 'pending';
+    const cancelAction = item.status === 'confirmed' && (item.paymentStatus !== 'paid' || pointsEscrow) && !item.attendanceStatus
+      ? `<button type="button" class="barber-button barber-button-danger" data-managed-booking-action="cancel" data-booking-id="${esc(item.id)}">إلغاء الحجز واسترداد النقاط</button>` : '';
     const shopName = ownedShops.find(shop => shop.id === $('managedBookingShopSelect')?.value)?.name || $('managedBookingShopSelect')?.selectedOptions?.[0]?.textContent || 'صالون الحلاقة';
     const reminderUrl = item.status === 'confirmed' && !item.attendanceStatus && !isBookingEndedForUi(item)
       ? createBarberWhatsAppReminderUrl(item, shopName) : '';
@@ -384,7 +398,7 @@ function renderManagedBookings() {
     return `<article class="barber-booking-card barber-managed-booking-card">
       <div class="barber-managed-booking-head"><span class="barber-status ${item.status === 'cancelled' || item.attendanceStatus === 'no_show' ? 'barber-status-muted' : ''}">${esc(attendanceLabel)}</span><strong>${esc(item.startTime)} – ${esc(item.endTime)}</strong></div>
       <h3>${esc(item.customerName || 'عميل')} <span>· ${esc(item.serviceName || 'خدمة حلاقة')}</span></h3>
-      <p><strong>الحلاق:</strong> ${esc(item.barberName || '—')} · <strong>السعر:</strong> ${money(item.price)} ج.م</p>
+      <p><strong>الحلاق:</strong> ${esc(item.barberName || '—')} · <strong>السعر:</strong> ${money(item.price)} ${item.paymentMethod === 'points' ? 'نقطة' : 'ج.م'}</p>
       <p>${item.customerPhone ? `<strong>الهاتف:</strong> <a href="tel:${esc(item.customerPhone)}" dir="ltr">${esc(item.customerPhone)}</a>` : 'لا يوجد رقم هاتف مسجل'} · <strong>الدفع:</strong> ${esc(paymentLabel)}</p>
       ${item.createdAt ? `<p class="barber-booking-created">وقت تسجيل الحجز: ${esc(formatAuditDate(item.createdAt))}</p>` : ''}
       ${item.attendanceUpdatedAt ? `<p class="barber-booking-created">آخر تحديث للحضور: ${esc(formatAuditDate(item.attendanceUpdatedAt))}${item.attendanceUpdatedByLabel ? ` بواسطة ${esc(item.attendanceUpdatedByLabel)}` : ''}</p>` : ''}
@@ -419,8 +433,8 @@ async function loadManagedBookings() {
 }
 function exportManagedBookingsCsv() {
   if (!filteredManagedBookings.length) return;
-  const headers = ['رقم الحجز','التاريخ','من','إلى','العميل','الهاتف','الخدمة','الحلاق','المبلغ','حالة الحجز','الحضور','الدفع'];
-  const rows = filteredManagedBookings.map(item => [item.id, item.localDate, item.startTime, item.endTime, item.customerName, item.customerPhone, item.serviceName, item.barberName, item.price, item.status, item.attendanceStatus || '', item.paymentStatus]);
+  const headers = ['رقم الحجز','التاريخ','من','إلى','العميل','الهاتف','الخدمة','الحلاق','المبلغ','الوحدة','طريقة الدفع','حالة النقاط','حالة الحجز','الحضور','الدفع'];
+  const rows = filteredManagedBookings.map(item => [item.id, item.localDate, item.startTime, item.endTime, item.customerName, item.customerPhone, item.serviceName, item.barberName, item.price, item.paymentMethod === 'points' ? 'نقطة' : 'جنيه', item.paymentMethod || '', item.pointsPaymentState || '', item.status, item.attendanceStatus || '', item.paymentStatus]);
   const quote = value => {
     let textValue = String(value ?? '');
     if (/^[=+\-@\t\r]/.test(textValue)) textValue = `'${textValue}`;
