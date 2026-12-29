@@ -81,6 +81,7 @@
       </div>
 
       <div id="conversationHeader" class="conversation-header" hidden></div>
+      <div id="chatTypingIndicator" class="chat-typing-indicator" role="status" aria-live="polite" hidden></div>
 
       <section id="callPanel" class="call-panel" hidden aria-live="polite">
         <div class="call-panel-heading">
@@ -108,10 +109,14 @@
 
       <form id="messageForm" class="message-composer" hidden>
         <label class="sr-only" for="messageText">اكتب رسالتك</label>
+        <input id="messageAttachmentInput" type="file" hidden accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,audio/webm,audio/ogg,audio/mpeg,audio/mp4,audio/wav,application/pdf,text/plain">
+        <button id="attachMessageButton" class="message-tool-button" type="button" aria-label="إرفاق صورة أو فيديو أو ملف" title="إرفاق ملف">📎</button>
+        <button id="recordVoiceMessage" class="message-tool-button" type="button" aria-label="تسجيل رسالة صوتية" title="تسجيل رسالة صوتية">🎙️</button>
         <textarea id="messageText" maxlength="3000" rows="1" placeholder="اكتب رسالة..." autocomplete="off"></textarea>
         <button class="message-send-button" type="submit" aria-label="إرسال الرسالة" title="إرسال الرسالة">
           <span aria-hidden="true">➤</span>
         </button>
+        <span id="voiceRecordingStatus" class="voice-recording-status" role="status" aria-live="polite"></span>
         <p id="messageStatus" class="message-status" role="status" aria-live="polite"></p>
       </form>
 

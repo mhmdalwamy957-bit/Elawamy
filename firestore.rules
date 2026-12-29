@@ -905,10 +905,7 @@ service cloud.firestore {
       allow create: if signedIn()
         && featureEnabled('chat')
         && request.resource.data.keys().hasOnly([
-          'buyerId',
-          'sellerId',
-          'createdAt',
-          'updatedAt'
+          'buyerId', 'sellerId', 'createdAt', 'updatedAt'
         ])
         && request.resource.data.buyerId is string
         && request.resource.data.sellerId is string
@@ -926,39 +923,133 @@ service cloud.firestore {
           && (resource.data.buyerId == request.auth.uid || resource.data.sellerId == request.auth.uid)
           && request.resource.data.buyerId == resource.data.buyerId
           && request.resource.data.sellerId == resource.data.sellerId
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'lastMessage','lastSenderId','updatedAt','serviceId','serviceName'
-          ])
-          && request.resource.data.updatedAt is timestamp);
+          && (
+            (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'lastMessage','lastSenderId','updatedAt','serviceId','serviceName'
+              ])
+              && request.resource.data.updatedAt is timestamp
+            )
+            || (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy'])
+              && request.resource.data.readBy is map
+              && request.resource.data.readBy.keys().hasOnly([resource.data.buyerId, resource.data.sellerId])
+              && request.resource.data.readBy.diff(resource.data.get('readBy', {})).affectedKeys().hasOnly([request.auth.uid])
+              && request.resource.data.readBy.get(request.auth.uid, null) == request.time
+            )
+            || (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deliveredTo'])
+              && request.resource.data.deliveredTo is map
+              && request.resource.data.deliveredTo.keys().hasOnly([resource.data.buyerId, resource.data.sellerId])
+              && request.resource.data.deliveredTo.diff(resource.data.get('deliveredTo', {})).affectedKeys().hasOnly([request.auth.uid])
+              && request.resource.data.deliveredTo.get(request.auth.uid, null) == request.time
+            )
+          ));
 
       allow delete: if isAdmin();
     }
 
     match /conversations/{conversationId}/messages/{messageId} {
-      allow read: if isAdmin()
-        || (signedIn() && (
-          get(/databases/$(database)/documents/conversations/$(conversationId)).data.buyerId == request.auth.uid
-          || get(/databases/$(database)/documents/conversations/$(conversationId)).data.sellerId == request.auth.uid
-        ));
+      function isConversationMember() {
+        let conversation = get(/databases/$(database)/documents/conversations/$(conversationId)).data;
+        return request.auth.uid == conversation.buyerId || request.auth.uid == conversation.sellerId;
+      }
+
+      function validDirectAttachment() {
+        let kind = request.resource.data.get('type', 'text');
+        let mime = request.resource.data.get('attachmentMime', '');
+        return request.resource.data.attachmentPath is string
+          && request.resource.data.attachmentPath.matches('^chat-attachments/direct/' + conversationId + '/' + request.auth.uid + '/[0-9a-fA-F-]{36}-[A-Za-z0-9._-]{1,160}$')
+          && request.resource.data.attachmentName is string
+          && request.resource.data.attachmentName.size() >= 1
+          && request.resource.data.attachmentName.size() <= 160
+          && request.resource.data.attachmentSize is number
+          && request.resource.data.attachmentSize >= 1
+          && request.resource.data.attachmentSize <= 20971520
+          && (
+            (kind == 'image' && mime in ['image/jpeg','image/png','image/webp','image/gif'])
+            || (kind == 'video' && mime in ['video/mp4','video/webm'])
+            || (kind == 'audio' && mime in ['audio/webm','audio/ogg','audio/mpeg','audio/mp4','audio/wav']
+              && request.resource.data.attachmentSize <= 12582912)
+            || (kind == 'file' && mime in ['application/pdf','text/plain']
+              && request.resource.data.attachmentSize <= 15728640)
+          );
+      }
+
+      allow read: if isAdmin() || (signedIn() && isConversationMember());
 
       allow create: if signedIn()
         && featureEnabled('chat')
         && request.resource.data.keys().hasOnly([
-          'senderId',
-          'text',
-          'createdAt'
+          'senderId','text','type','attachmentPath','attachmentName',
+          'attachmentMime','attachmentSize','durationMs','createdAt'
         ])
         && request.resource.data.senderId == request.auth.uid
         && request.resource.data.text is string
-        && request.resource.data.text.size() >= 1
         && request.resource.data.text.size() <= 3000
-        && request.resource.data.createdAt is timestamp
+        && request.resource.data.get('type', 'text') in ['text','image','video','audio','file']
         && (
-          get(/databases/$(database)/documents/conversations/$(conversationId)).data.buyerId == request.auth.uid
-          || get(/databases/$(database)/documents/conversations/$(conversationId)).data.sellerId == request.auth.uid
+          (request.resource.data.get('type', 'text') == 'text' && request.resource.data.text.size() >= 1)
+          || (request.resource.data.get('type', 'text') in ['image','video','audio','file'] && validDirectAttachment())
+        )
+        && (!request.resource.data.keys().hasAny(['durationMs'])
+          || (request.resource.data.durationMs is number && request.resource.data.durationMs >= 1 && request.resource.data.durationMs <= 300000))
+        && request.resource.data.createdAt is timestamp
+        && isConversationMember();
+
+      allow update: if signedIn() && featureEnabled('chat') && isConversationMember()
+        && (
+          (
+            resource.data.senderId == request.auth.uid
+            && resource.data.get('type', 'text') == 'text'
+            && resource.data.get('deleted', false) != true
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','editedAt'])
+            && request.resource.data.text is string
+            && request.resource.data.text.size() >= 1
+            && request.resource.data.text.size() <= 3000
+            && request.resource.data.editedAt == request.time
+          )
+          || (
+            resource.data.senderId == request.auth.uid
+            && resource.data.get('type', 'text') == 'text'
+            && resource.data.get('deleted', false) != true
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','deleted','deletedAt'])
+            && request.resource.data.text == ''
+            && request.resource.data.deleted == true
+            && request.resource.data.deletedAt == request.time
+          )
+          || (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+            && request.resource.data.reactions is map
+            && request.resource.data.reactions.keys().hasOnly([
+              get(/databases/$(database)/documents/conversations/$(conversationId)).data.buyerId,
+              get(/databases/$(database)/documents/conversations/$(conversationId)).data.sellerId
+            ])
+            && request.resource.data.reactions.diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([request.auth.uid])
+            && request.resource.data.reactions.get(request.auth.uid, '') in ['','👍','❤️','😂','😮','😢','🙏','🔥','👏']
+          )
         );
 
-      allow update, delete: if false;
+      allow delete: if false;
+    }
+
+    match /conversations/{conversationId}/typing/{userId} {
+      function isConversationMember() {
+        let conversation = get(/databases/$(database)/documents/conversations/$(conversationId)).data;
+        return request.auth.uid == conversation.buyerId || request.auth.uid == conversation.sellerId;
+      }
+      allow read: if isAdmin() || (signedIn() && isConversationMember());
+      allow create, update: if signedIn()
+        && featureEnabled('chat')
+        && userId == request.auth.uid
+        && isConversationMember()
+        && request.resource.data.keys().hasOnly(['typing','displayName','updatedAt'])
+        && request.resource.data.keys().hasAll(['typing','displayName','updatedAt'])
+        && request.resource.data.typing is bool
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 60
+        && request.resource.data.updatedAt is timestamp;
+      allow delete: if signedIn() && featureEnabled('chat') && userId == request.auth.uid && isConversationMember();
     }
 
     match /customOffers/{offerId} {
@@ -1118,42 +1209,142 @@ service cloud.firestore {
         && request.resource.data.updatedAt is timestamp;
 
       allow update: if signedIn()
+        && featureEnabled('chat')
         && resource.data.memberIds is list
         && request.auth.uid in resource.data.memberIds
         && request.resource.data.memberIds == resource.data.memberIds
         && request.resource.data.createdBy == resource.data.createdBy
         && request.resource.data.name == resource.data.name
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'lastMessage', 'lastSenderId', 'updatedAt'
-        ])
-        && request.resource.data.lastSenderId == request.auth.uid
-        && request.resource.data.lastMessage is string
-        && request.resource.data.lastMessage.size() <= 240
-        && request.resource.data.updatedAt is timestamp;
+        && (
+          (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'lastMessage', 'lastSenderId', 'updatedAt'
+            ])
+            && request.resource.data.lastSenderId == request.auth.uid
+            && request.resource.data.lastMessage is string
+            && request.resource.data.lastMessage.size() <= 240
+            && request.resource.data.updatedAt is timestamp
+          )
+          || (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy'])
+            && request.resource.data.readBy is map
+            && request.resource.data.readBy.keys().hasOnly(resource.data.memberIds)
+            && request.resource.data.readBy.diff(resource.data.get('readBy', {})).affectedKeys().hasOnly([request.auth.uid])
+            && request.resource.data.readBy.get(request.auth.uid, null) == request.time
+          )
+          || (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deliveredTo'])
+            && request.resource.data.deliveredTo is map
+            && request.resource.data.deliveredTo.keys().hasOnly(resource.data.memberIds)
+            && request.resource.data.deliveredTo.diff(resource.data.get('deliveredTo', {})).affectedKeys().hasOnly([request.auth.uid])
+            && request.resource.data.deliveredTo.get(request.auth.uid, null) == request.time
+          )
+        );
 
       allow delete: if isAdmin();
 
       match /messages/{messageId} {
-        allow read: if isAdmin()
-          || (signedIn()
-            && get(/databases/$(database)/documents/chatGroups/$(groupId)).data.memberIds is list
-            && request.auth.uid in get(/databases/$(database)/documents/chatGroups/$(groupId)).data.memberIds);
+        function isGroupMember() {
+          let group = get(/databases/$(database)/documents/chatGroups/$(groupId)).data;
+          return group.memberIds is list && request.auth.uid in group.memberIds;
+        }
+
+        function validGroupAttachment() {
+          let kind = request.resource.data.get('type', 'text');
+          let mime = request.resource.data.get('attachmentMime', '');
+          return request.resource.data.attachmentPath is string
+            && request.resource.data.attachmentPath.matches('^chat-attachments/group/' + groupId + '/' + request.auth.uid + '/[0-9a-fA-F-]{36}-[A-Za-z0-9._-]{1,160}$')
+            && request.resource.data.attachmentName is string
+            && request.resource.data.attachmentName.size() >= 1
+            && request.resource.data.attachmentName.size() <= 160
+            && request.resource.data.attachmentSize is number
+            && request.resource.data.attachmentSize >= 1
+            && request.resource.data.attachmentSize <= 20971520
+            && (
+              (kind == 'image' && mime in ['image/jpeg','image/png','image/webp','image/gif'])
+              || (kind == 'video' && mime in ['video/mp4','video/webm'])
+              || (kind == 'audio' && mime in ['audio/webm','audio/ogg','audio/mpeg','audio/mp4','audio/wav']
+                && request.resource.data.attachmentSize <= 12582912)
+              || (kind == 'file' && mime in ['application/pdf','text/plain']
+                && request.resource.data.attachmentSize <= 15728620)
+            );
+        }
+
+        allow read: if isAdmin() || (signedIn() && isGroupMember());
 
         allow create: if signedIn()
+          && featureEnabled('chat')
           && request.resource.data.keys().hasOnly([
-            'senderId', 'senderName', 'text', 'createdAt'
+            'senderId','senderName','text','type','attachmentPath','attachmentName',
+            'attachmentMime','attachmentSize','durationMs','createdAt'
           ])
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.senderName is string
           && request.resource.data.senderName.size() <= 60
           && request.resource.data.text is string
-          && request.resource.data.text.size() >= 1
           && request.resource.data.text.size() <= 3000
+          && request.resource.data.get('type', 'text') in ['text','image','video','audio','file']
+          && (
+            (request.resource.data.get('type', 'text') == 'text' && request.resource.data.text.size() >= 1)
+            || (request.resource.data.get('type', 'text') in ['image','video','audio','file'] && validGroupAttachment())
+          )
+          && (!request.resource.data.keys().hasAny(['durationMs'])
+            || (request.resource.data.durationMs is number && request.resource.data.durationMs >= 1 && request.resource.data.durationMs <= 300000))
           && request.resource.data.createdAt is timestamp
-          && get(/databases/$(database)/documents/chatGroups/$(groupId)).data.memberIds is list
-          && request.auth.uid in get(/databases/$(database)/documents/chatGroups/$(groupId)).data.memberIds;
+          && isGroupMember();
 
-        allow update, delete: if false;
+        allow update: if signedIn() && featureEnabled('chat') && isGroupMember()
+          && (
+            (
+              resource.data.senderId == request.auth.uid
+              && resource.data.get('type', 'text') == 'text'
+              && resource.data.get('deleted', false) != true
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','editedAt'])
+              && request.resource.data.text is string
+              && request.resource.data.text.size() >= 1
+              && request.resource.data.text.size() <= 3000
+              && request.resource.data.editedAt == request.time
+            )
+            || (
+              resource.data.senderId == request.auth.uid
+              && resource.data.get('type', 'text') == 'text'
+              && resource.data.get('deleted', false) != true
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','deleted','deletedAt'])
+              && request.resource.data.text == ''
+              && request.resource.data.deleted == true
+              && request.resource.data.deletedAt == request.time
+            )
+            || (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+              && request.resource.data.reactions is map
+              && request.resource.data.reactions.keys().hasOnly(
+                get(/databases/$(database)/documents/chatGroups/$(groupId)).data.memberIds
+              )
+              && request.resource.data.reactions.diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([request.auth.uid])
+              && request.resource.data.reactions.get(request.auth.uid, '') in ['','👍','❤️','😂','😮','😢','🙏','🔥','👏']
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      match /typing/{userId} {
+        function isGroupMember() {
+          let group = get(/databases/$(database)/documents/chatGroups/$(groupId)).data;
+          return group.memberIds is list && request.auth.uid in group.memberIds;
+        }
+        allow read: if isAdmin() || (signedIn() && isGroupMember());
+        allow create, update: if signedIn()
+          && featureEnabled('chat')
+          && userId == request.auth.uid
+          && isGroupMember()
+          && request.resource.data.keys().hasOnly(['typing','displayName','updatedAt'])
+          && request.resource.data.keys().hasAll(['typing','displayName','updatedAt'])
+          && request.resource.data.typing is bool
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() <= 60
+          && request.resource.data.updatedAt is timestamp;
+        allow delete: if signedIn() && featureEnabled('chat') && userId == request.auth.uid && isGroupMember();
       }
     }
 

@@ -1,3 +1,4 @@
+import { normalizeChatAttachment, isChatAttachmentPath } from './network-messaging.js';
 import crypto from 'crypto';
 import { buildElaWamyAdminAuditEntry } from './admin-audit.js';
 import { getElaWamyAiTeamHealth } from './ai-team-health.js';
@@ -7461,6 +7462,95 @@ app.post('/api/ai/team/publish-result', async (req, res) => {
     }
     console.error('ELAWAMY AI TEAM PUBLISH RESULT ERROR:', error?.message || error);
     return res.status(500).json({ error: 'AI_TEAM_PUBLISH_RESULT_SAVE_FAILED' });
+  }
+});
+
+
+app.post('/api/messages/attachment-upload-url', requireFirebaseUser, requireUserPermission('chat'), rateLimit({ name: 'chat-attachment-upload', maxRequests: 15, windowMs: 60_000 }), async (req, res) => {
+  try {
+    const targetType = String(req.body?.targetType || '');
+    const targetId = String(req.body?.targetId || '').trim();
+    const attachment = normalizeChatAttachment(req.body || {});
+    if (!['direct', 'group'].includes(targetType) || !/^[A-Za-z0-9:_-]{1,180}$/.test(targetId) || !attachment) {
+      return res.status(400).json({ error: 'بيانات الملف غير صالحة أو حجمه أكبر من المسموح.' });
+    }
+
+    const db = admin.firestore();
+    const parent = targetType === 'direct'
+      ? await db.collection('conversations').doc(targetId).get()
+      : await db.collection('chatGroups').doc(targetId).get();
+    if (!parent.exists) return res.status(404).json({ error: 'المحادثة غير موجودة.' });
+    const data = parent.data() || {};
+    const allowed = targetType === 'direct'
+      ? data.buyerId === req.user.uid || data.sellerId === req.user.uid
+      : Array.isArray(data.memberIds) && data.memberIds.includes(req.user.uid);
+    if (!allowed) return res.status(403).json({ error: 'لا يمكنك رفع ملف إلى هذه المحادثة.' });
+
+    const path = `chat-attachments/${targetType}/${targetId}/${req.user.uid}/${crypto.randomUUID()}-${attachment.name}`;
+    const { data: signed, error } = await supabase.storage.from(BUCKET).createSignedUploadUrl(path);
+    if (error || !signed?.signedUrl) {
+      console.error('CHAT ATTACHMENT SIGNED UPLOAD ERROR:', error?.message || 'missing signed URL');
+      return res.status(500).json({ error: 'تعذر تجهيز رفع الملف.' });
+    }
+    return res.json({
+      ok: true,
+      path,
+      signedUrl: signed.signedUrl,
+      token: signed.token || null,
+      type: attachment.type,
+      name: attachment.name,
+      contentType: attachment.contentType,
+      size: attachment.size
+    });
+  } catch (error) {
+    console.error('CHAT ATTACHMENT UPLOAD URL ERROR:', error?.message || error);
+    return res.status(500).json({ error: 'تعذر تجهيز رفع الملف.' });
+  }
+});
+
+app.post('/api/messages/attachment-download-urls', requireFirebaseUser, requireUserPermission('chat'), rateLimit({ name: 'chat-attachment-download', maxRequests: 60, windowMs: 60_000 }), async (req, res) => {
+  try {
+    const targetType = String(req.body?.targetType || '');
+    const targetId = String(req.body?.targetId || '').trim();
+    const paths = Array.isArray(req.body?.paths) ? [...new Set(req.body.paths)] : [];
+    if (!['direct', 'group'].includes(targetType) || !/^[A-Za-z0-9:_-]{1,180}$/.test(targetId)
+      || !paths.length || paths.length > 30
+      || paths.some(path => !isChatAttachmentPath(path, targetType, targetId))) {
+      return res.status(400).json({ error: 'طلب روابط الملفات غير صالح.' });
+    }
+
+    const db = admin.firestore();
+    const parent = targetType === 'direct'
+      ? await db.collection('conversations').doc(targetId).get()
+      : await db.collection('chatGroups').doc(targetId).get();
+    if (!parent.exists) return res.status(404).json({ error: 'المحادثة غير موجودة.' });
+    const data = parent.data() || {};
+    const allowed = targetType === 'direct'
+      ? data.buyerId === req.user.uid || data.sellerId === req.user.uid
+      : Array.isArray(data.memberIds) && data.memberIds.includes(req.user.uid);
+    if (!allowed) return res.status(403).json({ error: 'لا يمكنك تحميل ملفات هذه المحادثة.' });
+
+    const urls = {};
+    const messagesCollection = targetType === 'direct'
+      ? db.collection('conversations').doc(targetId).collection('messages')
+      : db.collection('chatGroups').doc(targetId).collection('messages');
+    for (const path of paths) {
+      const referenced = await messagesCollection
+        .where('attachmentPath', '==', path)
+        .limit(1)
+        .get();
+      if (referenced.empty) continue;
+      const info = await storageObjectInfo(path);
+      const size = Number(info?.size);
+      const contentType = String(info?.contentType || '').split(';')[0].trim().toLowerCase();
+      if (!info || !normalizeChatAttachment({ name: path.split('/').pop(), contentType, size })) continue;
+      const { data: signed, error } = await supabase.storage.from(BUCKET).createSignedUrl(path, 30 * 60);
+      if (!error && signed?.signedUrl) urls[path] = signed.signedUrl;
+    }
+    return res.json({ ok: true, urls, expiresInSeconds: 30 * 60 });
+  } catch (error) {
+    console.error('CHAT ATTACHMENT DOWNLOAD URL ERROR:', error?.message || error);
+    return res.status(500).json({ error: 'تعذر تجهيز روابط الملفات.' });
   }
 });
 
