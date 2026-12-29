@@ -189,12 +189,14 @@ const fs = require('node:fs');
     if (activeStories.size !== 1 || activeStories.docs[0].id !== 'story-active') {
       throw new Error('Network story feed must return only active stories.');
     }
-    const ownActiveStories = await getDocs(query(
+    const ownStoryDocuments = await getDocs(query(
       collection(alice, 'networkStories'),
-      where('authorId', '==', 'alice'),
-      where('expiresAt', '>', Timestamp.now())
+      where('authorId', '==', 'alice')
     ));
-    if (ownActiveStories.size !== 1 || ownActiveStories.docs[0].id !== 'story-active') {
+    const ownActiveStories = ownStoryDocuments.docs.filter(item =>
+      item.data().expiresAt.toMillis() > Date.now()
+    );
+    if (ownActiveStories.length !== 1 || ownActiveStories[0].id !== 'story-active') {
       throw new Error('A member must be able to list only their own active stories for privacy cleanup.');
     }
     await assertSucceeds(deleteDoc(doc(alice, 'networkStories/story-active')));
