@@ -135,7 +135,7 @@ const { pathToFileURL } = require('node:url');
   assert.match(firestoreTests, /networkStories\/story-expired/, 'Firestore rules tests must seed an expired story');
   assert.match(firestoreTests, /Network story feed must return only active stories/, 'Firestore rules tests must query active stories');
   assert.match(server, /cleanupExpiredNetworkStories/, 'scheduled cleanup must purge expired story records');
-  assert.equal(packageJson.scripts['test:network'], 'node scripts/test-network.cjs && node scripts/test-network-stories.cjs');
+  assert.equal(packageJson.scripts['test:network'], 'node scripts/test-network.cjs && node scripts/test-network-stories.cjs && node scripts/test-network-messaging.cjs');
   assert.match(ci, /npm run test:network/, 'CI must run network story tests');
   assert.match(deploy, /npm run test:network/, 'production deploy must run network story tests');
 
