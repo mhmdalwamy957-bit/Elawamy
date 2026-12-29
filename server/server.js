@@ -1045,13 +1045,18 @@ app.post('/api/network/stories', requireFirebaseUser, requireUserPermission('com
     const nowTimestamp = admin.firestore.Timestamp.fromMillis(nowMs);
     const storyRef = db.collection('networkStories').doc();
     await db.runTransaction(async tx => {
-      const activeStories = await tx.get(
+      // Query only by authorId so no new composite Firestore index is needed.
+      // Expired documents are filtered here and removed by the scheduled cleanup.
+      const ownerStories = await tx.get(
         db.collection('networkStories')
           .where('authorId', '==', authorId)
-          .where('expiresAt', '>', nowTimestamp)
-          .limit(10)
+          .limit(1000)
       );
-      if (activeStories.size >= 10) throw new Error('NETWORK_STORY_LIMIT');
+      const activeStoryCount = ownerStories.docs.filter(snapshot => {
+        const expiry = snapshot.data()?.expiresAt;
+        return expiry?.toMillis?.() > nowMs;
+      }).length;
+      if (activeStoryCount >= 10) throw new Error('NETWORK_STORY_LIMIT');
 
       tx.create(storyRef, {
         authorId,
