@@ -294,7 +294,7 @@ function renderManagedServices(services = []) {
     <form class="barber-service-editor" data-managed-service-id="${esc(service.id)}">
       <div class="barber-service-editor-heading"><strong>${esc(service.name)}</strong><span class="barber-chip">${service.active ? 'مفعلة' : 'موقوفة'}</span></div>
       <label>اسم الخدمة<input name="name" required maxlength="100" value="${esc(service.name)}"></label>
-      <div class="barber-form-grid"><label>المدة<select name="durationMinutes">${[15,30,45,60,75,90,120,150,180].map(n => `<option value="${n}" ${Number(service.durationMinutes) === n ? 'selected' : ''}>${n} دقيقة</option>`).join('')}</select></label><label>السعر بالجنيه<input name="price" type="number" min="1" max="100000" step="0.01" required value="${esc(service.price)}"></label></div>
+      <div class="barber-form-grid"><label>المدة<select name="durationMinutes">${[15,30,45,60,75,90,120,150,180].map(n => `<option value="${n}" ${Number(service.durationMinutes) === n ? 'selected' : ''}>${n} دقيقة</option>`).join('')}</select></label><label>السعر بالنقاط (1 نقطة = 1 جنيه)<input name="price" type="number" min="1" max="100000" step="1" required value="${esc(Math.round(Number(service.price) || 0))}"></label></div>
       <label class="barber-inline-check"><input type="checkbox" name="active" ${service.active ? 'checked' : ''}> الخدمة متاحة للحجز</label>
       <p class="barber-muted barber-small">آخر تحديث: ${esc(formatAuditDate(service.updatedAt))}${service.lastUpdatedBy ? ` · بواسطة ${esc(service.lastUpdatedBy)}` : ''}</p>
       <button type="submit" class="barber-button barber-button-primary">حفظ الخدمة</button>
@@ -664,7 +664,7 @@ async function openBooking(shopId) {
   try {
     const details = await api(`/api/barbershops/${encodeURIComponent(shopId)}`);
     selectedDetails = details;
-    fillOptions($('bookingService'), details.services || [], 'اختار الخدمة', item => `${item.name} — ${money(item.price)} ج.م / ${item.durationMinutes} دقيقة`);
+    fillOptions($('bookingService'), details.services || [], 'اختار الخدمة', item => `${item.name} — ${money(item.price)} نقطة / ${item.durationMinutes} دقيقة`);
     fillOptions($('bookingBarber'), details.barbers || [], 'اختار الحلاق', item => `${item.name} — ${barberRatingLabel(item)}`);
     renderSelectedBarberPreview();
     if (!(details.services || []).length) {
