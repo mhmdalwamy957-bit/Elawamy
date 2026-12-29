@@ -135,6 +135,13 @@ assert.match(admin, /data-review-barber-shop/, 'Admin UI must offer shop review 
 assert.match(client, /قيد مراجعة الإدارة/, 'Shop owners must be told new shops require approval');
 assert.match(localTest, /BARBER_SHOP_NOT_PENDING|status.*pending/i, 'Local test must cover the pending approval flow');
 assert.match(server, /requestedPaymentMethod !== 'points'/, 'New salon bookings must require the points wallet');
+assert.equal((server.match(/durationMinutes % 15 !== 0 \\|\\| !Number\\.isSafeInteger\\(price\\)/g) || []).length, 2,
+  'New and updated salon services must enforce whole-point prices on the server.');
+assert.match(html, /السعر بالنقاط \\(1 نقطة = 1 جنيه\\)[\\s\\S]*?step="1"/,
+  'Salon service creation UI must use whole point prices.');
+assert.match(client, /السعر بالنقاط \\(1 نقطة = 1 جنيه\\)[\\s\\S]*?step="1"/,
+  'Salon service editing UI must use whole point prices.');
+
 assert.match(server, /paymentMethod: 'points', paymentProvider: 'points'/, 'New salon bookings must be paid from the points wallet');
 assert.match(server, /pointsPaymentState: 'pending'/, 'Salon seller proceeds must stay in escrow until attendance is recorded');
 assert.match(server, /barber_booking_points_refund/, 'Salon cancellation or no-show must reverse points through the ledger');
