@@ -305,34 +305,36 @@ async function main() {
     paymentMethod: 'points', customerName: 'عميل اختبار محلي', customerPhone: ''
   };
   const results = await Promise.all([
-    api('/api/barber-bookings', { token: adminToken, method: 'POST', body: bookingBody }),
-    api('/api/barber-bookings', { token: adminToken, method: 'POST', body: bookingBody })
+    api('/api/barber-bookings', { token: barberToken, method: 'POST', body: bookingBody }),
+    api('/api/barber-bookings', { token: barberToken, method: 'POST', body: bookingBody })
   ]);
   const successes = results.filter(result => result.status === 201 && result.data.booking?.id);
   const conflicts = results.filter(result => result.status === 409 && result.data.error === 'BARBER_SLOT_UNAVAILABLE');
   assert(successes.length === 1 && conflicts.length === 1,
     `Duplicate-booking protection did not produce exactly one 201 and one 409. Actual: ${results.map(result => `${result.status}:${result.data.error || 'ok'}`).join(', ')}`);
-  console.log('PASS: two simultaneous requests for the same slot produced one confirmed booking and one 409 BARBER_SLOT_UNAVAILABLE.');
+  console.log('PASS: simultaneous point-paid requests produced one booking and one 409 BARBER_SLOT_UNAVAILABLE.');
 
-  const mine = await api('/api/barber-bookings/mine', { token: adminToken });
+  const mine = await api('/api/barber-bookings/mine', { token: barberToken });
   assert(mine.status === 200 && Array.isArray(mine.data.bookings), `Could not read test bookings (${mine.status}).`);
   const matches = mine.data.bookings.filter(booking => booking.shopId === shopId && booking.localDate === date && booking.startTime === startTime);
-  assert(matches.length === 1 && matches[0].status === 'confirmed' && matches[0].paymentStatus === 'unpaid',
-    `Expected exactly one onsite confirmed/unpaid booking, found ${matches.length}.`);
+  assert(matches.length === 1 && matches[0].status === 'confirmed' && matches[0].paymentStatus === 'paid'
+    && matches[0].paymentMethod === 'points' && matches[0].pointsPaymentState === 'pending'
+    && matches[0].pointsAmount === 100 && matches[0].sellerNetPoints === 90 && matches[0].pointsCommission === 10,
+    `Expected exactly one 100-point confirmed booking with a 90/10 pending split, found ${matches.length}.`);
 
-  console.log('PASS: one onsite booking persisted as confirmed/unpaid.');
+  console.log('PASS: booking deducted 100 points and escrowed 90 seller points plus 10 platform points.');
   const newDate = dateInCairo(4);
   const forbiddenReschedule = await api(`/api/barber-bookings/${encodeURIComponent(matches[0].id)}/reschedule`, {
-    token: barberToken, method: 'POST', body: { date: newDate, startTime: '10:30' }
+    token: adminToken, method: 'POST', body: { date: newDate, startTime: '10:30' }
   });
   assert(forbiddenReschedule.status === 403 && forbiddenReschedule.data.error === 'BARBER_RESCHEDULE_FORBIDDEN',
-    'A linked barber must not reschedule a customer-owned booking through the customer route.');
+    'A shop owner must not reschedule another customer booking through the customer route.');
   const rescheduled = await api(`/api/barber-bookings/${encodeURIComponent(matches[0].id)}/reschedule`, {
-    token: adminToken, method: 'POST', body: { date: newDate, startTime: '10:30' }
+    token: barberToken, method: 'POST', body: { date: newDate, startTime: '10:30' }
   });
   assert(rescheduled.status === 200 && rescheduled.data.booking?.localDate === newDate && rescheduled.data.booking?.startTime === '10:30',
     `Customer reschedule failed (${rescheduled.status}): ${rescheduled.data.error || JSON.stringify(rescheduled.data)}`);
-  const afterReschedule = await api('/api/barber-bookings/mine', { token: adminToken });
+  const afterReschedule = await api('/api/barber-bookings/mine', { token: barberToken });
   const movedBooking = afterReschedule.data.bookings.find(booking => booking.id === matches[0].id);
   assert(movedBooking?.localDate === newDate && movedBooking.startTime === '10:30' && movedBooking.rescheduleCount === 1,
     'Rescheduling must persist the new appointment date/time and increment its audit counter.');
@@ -347,17 +349,21 @@ async function main() {
   const barberScheduleAfterBooking = await api('/api/barber-schedule/me', { token: barberToken });
   assert(barberScheduleAfterBooking.status === 200 && barberScheduleAfterBooking.data.profile.upcomingAppointments.some(item => item.customerName === 'عميل اختبار محلي' && item.localDate === newDate && item.startTime === '10:30'),
     'The linked barber should see the rescheduled customer appointment.');
-  console.log('PASS: customers can reschedule an upcoming unpaid booking transactionally, old locks are released, and the barber sees the new time.');
-  const barberCancelledBooking = await api('/api/barber-bookings/cancel', { token: barberToken, method: 'POST', body: { bookingId: matches[0].id } });
-  assert(barberCancelledBooking.status === 200 && barberCancelledBooking.data.ok === true,
-    `The assigned barber should be able to cancel an unpaid upcoming booking (${barberCancelledBooking.status}): ${barberCancelledBooking.data.error || ''}`);
-  console.log('PASS: the assigned barber can cancel their own unpaid booking, which releases its time slot.');
-  const retryAfterCancel = await api('/api/barber-bookings', { token: adminToken, method: 'POST', body: bookingBody });
+  console.log('PASS: point-paid customers can reschedule transactionally without another charge; old locks release and the barber sees the new time.');
+  const cancelledBooking = await api('/api/barber-bookings/cancel', { token: adminToken, method: 'POST', body: { bookingId: matches[0].id } });
+  assert(cancelledBooking.status === 200 && cancelledBooking.data.ok === true,
+    `The salon owner should be able to cancel the upcoming point-paid booking (${cancelledBooking.status}): ${cancelledBooking.data.error || ''}`);
+  const refundedWallet = await api('/api/points/wallet', { token: barberToken });
+  assert(refundedWallet.status === 200 && refundedWallet.data.wallet?.availablePoints === 10000,
+    `Cancelling a point-paid salon booking must restore the full 100 points. Current balance: ${refundedWallet.data.wallet?.availablePoints}`);
+  console.log('PASS: salon cancellation refunded all points and reversed seller/platform escrow.');
+
+  const retryAfterCancel = await api('/api/barber-bookings', { token: barberToken, method: 'POST', body: bookingBody });
   assert(retryAfterCancel.status === 201 && retryAfterCancel.data.booking?.id,
-    `Cancelling the latest unpaid booking must release the seven-day restriction (${retryAfterCancel.status}:${retryAfterCancel.data.error || ''}).`);
-  const cleanupRetry = await api('/api/barber-bookings/cancel', { token: barberToken, method: 'POST', body: { bookingId: retryAfterCancel.data.booking.id } });
-  assert(cleanupRetry.status === 200, 'Could not cancel the retry booking created by the cooldown regression test.');
-  console.log('PASS: cancelling the most recent booking releases the one-booking-per-week restriction safely.');
+    `Cancelling a points booking must release the seven-day restriction (${retryAfterCancel.status}:${retryAfterCancel.data.error || ''}).`);
+  const cleanupRetry = await api('/api/barber-bookings/cancel', { token: adminToken, method: 'POST', body: { bookingId: retryAfterCancel.data.booking.id } });
+  assert(cleanupRetry.status === 200, 'Could not cancel the retry points booking created by the cooldown regression test.');
+  console.log('PASS: retry points booking can be cancelled and refunded while releasing the cooldown.');
   console.log('LOCAL BARBER BOOKING TESTS PASSED. Test records exist only in the configured local emulators.');
 }
 
