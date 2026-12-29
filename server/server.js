@@ -1789,7 +1789,7 @@ app.get('/api/cron/barber-booking-cleanup', async (req, res) => {
 });
 
 app.get('/api/barber-bookings/payment-config', requireFirebaseUser, async (req, res) => {
-  return res.json({ ok: true, onlineAvailable: false, provider: 'cash', paymentMethods: ['onsite'] });
+  return res.json({ ok: true, onlineAvailable: true, provider: 'points', paymentMethods: ['points'] });
 });
 
 app.get('/api/barbershops/:shopId/availability', publicRateLimit({ name: 'barber-availability', maxRequests: 90 }), async (req, res) => {
@@ -2569,8 +2569,8 @@ app.post('/api/barber-bookings/cancel', requireFirebaseUser, requireUserPermissi
 
 app.post('/api/barber-bookings/checkout', requireFirebaseUser, requireUserPermission('payments'), rateLimit({ name: 'barber-booking-checkout', maxRequests: 8 }), async (req, res) => {
   return res.status(410).json({
-    error: 'SALON_CASH_ONLY',
-    message: 'حجوزات الصالونات تُدفع نقدًا داخل الصالون فقط.'
+    error: 'POINTS_PAYMENT_AT_BOOKING',
+    message: 'يتم خصم النقاط وتثبيت الموعد في عملية واحدة عند إنشاء الحجز.'
   });
 });
 
