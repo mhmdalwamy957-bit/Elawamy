@@ -243,15 +243,16 @@ function watchNetworkStories() {
 
 async function deleteOwnActiveStories(uid = currentUser?.uid) {
   if (!uid) return 0;
+  // Query by author alone; filter active records locally to avoid a new composite index.
   const activeOwnStoriesQuery = query(
     collection(db, 'networkStories'),
     where('authorId', '==', uid),
-    where('expiresAt', '>', Timestamp.now()),
-    limit(10)
+    limit(1000)
   );
   const snapshot = await getDocs(activeOwnStoriesQuery);
-  await Promise.all(snapshot.docs.map(item => deleteDoc(item.ref)));
-  return snapshot.size;
+  const activeOwnStories = snapshot.docs.filter(item => storyTimestampMs(item.data()?.expiresAt) > Date.now());
+  await Promise.all(activeOwnStories.map(item => deleteDoc(item.ref)));
+  return activeOwnStories.length;
 }
 
 function renderStoryViewer() {

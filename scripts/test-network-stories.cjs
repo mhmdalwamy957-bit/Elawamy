@@ -103,7 +103,8 @@ const { pathToFileURL } = require('node:url');
   assert.match(client, /deleteOwnActiveStories/, 'hiding a member profile must remove their active stories');
   assert.ok(client.includes('/api/network/stories'), 'story creation must use the trusted API');
   assert.match(client, /limit\(300\)/, 'story feed must be bounded');
-  assert.match(client, /limit\(10\)/, 'active own stories and per-member story count must be bounded');
+  assert.match(client, /limit\(1000\)/, 'owner story cleanup query must be bounded without a composite index');
+  assert.match(server, /activeStoryCount >= 10/, 'each member must still be capped at ten active stories');
   assert.ok(client.includes("storyViewer?.addEventListener('close'"), 'story viewer must clear its local state when closed');
   assert.match(client, /refreshStoryViewer/, 'expired stories must be removed from an open viewer');
   assert.match(css, /\.network-story-viewer-content/, 'story content must have a dedicated viewer style');
@@ -122,10 +123,14 @@ const { pathToFileURL } = require('node:url');
   assert.match(storyRules, /allow read: if signedIn\(\)/, 'only signed-in members may read story records');
   assert.match(storyRules, /allow create, update: if false/, 'clients must not forge or extend story expiry');
   assert.match(storyRules, /resource\.data\.authorId == request\.auth\.uid/, 'only each story owner may delete it');
-  assert.ok(indexes.indexes.some(index => index.collectionGroup === 'networkStories'
+  assert.ok(!indexes.indexes.some(index => index.collectionGroup === 'networkStories'
     && index.fields?.some(field => field.fieldPath === 'authorId')
     && index.fields?.some(field => field.fieldPath === 'expiresAt')),
-  'owner active-story cleanup index must exist');
+  'story creation and owner cleanup must not require a composite Firestore index.');
+  assert.match(server, /where\('authorId', '==', authorId\)[\s\S]*?limit\(1000\)/,
+    'story publish cap must use a single-field owner query.');
+  assert.match(client, /where\('authorId', '==', uid\)[\s\S]*?limit\(1000\)/,
+    'profile privacy cleanup must use a single-field owner query.');
   assert.match(firestoreTests, /networkStories\/story-active/, 'Firestore rules tests must seed an active story');
   assert.match(firestoreTests, /networkStories\/story-expired/, 'Firestore rules tests must seed an expired story');
   assert.match(firestoreTests, /Network story feed must return only active stories/, 'Firestore rules tests must query active stories');
