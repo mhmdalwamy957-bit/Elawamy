@@ -129,6 +129,13 @@ const missingEvidenceReview = reviewElaWamyProactiveProposalLocally(missingEvide
 assert.equal(missingEvidenceReview.status, 'CHANGES_REQUIRED');
 assert.ok(missingEvidenceReview.findings.some(item => item.code === 'EVIDENCE_PATH_NOT_VERIFIED'));
 
+const secretInEvidenceReview = reviewElaWamyProactiveProposalLocally({
+  ...proposal,
+  evidence: [{ path: 'public/js/app.js', detail: 'API key sk-or-v1-abcdefghijklmnop1234567890 appears here.' }]
+}, { reviewedPaths });
+assert.ok(secretInEvidenceReview.findings.some(item => item.code === 'SECRET_LIKE_TEXT'),
+  'secret-like strings in evidence descriptions must be rejected too');
+
 const featureOnlyProposal = parseElaWamyProactiveProposal(JSON.stringify({
   recommendationAvailable: true,
   proposalType: 'new_feature',
