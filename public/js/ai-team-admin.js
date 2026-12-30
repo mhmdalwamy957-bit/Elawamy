@@ -330,6 +330,8 @@ async function copyTextToClipboard(text, buttonEl) {
   return true;
 }
 let canRunTeam = false;
+let canRunProposals = false;
+if (proposalNowButton) proposalNowButton.disabled = true;
 let notificationBaselineReady = false;
 let tasksLoaded = false;
 let tasksLoadInProgress = false;
@@ -1358,7 +1360,7 @@ proposalNowButton?.addEventListener('click', async () => {
   } catch (error) {
     proposalNowStatus.textContent = error.message || 'تعذر تشغيل اقتراح جديد الآن.';
   } finally {
-    proposalNowButton.disabled = false;
+    proposalNowButton.disabled = !canRunProposals;
   }
 });
 settingsSaveButton?.addEventListener('click', async () => {
@@ -1543,13 +1545,16 @@ onAuthStateChanged(auth, async user => {
       const freeQuota = github.openRouterQuota?.freeModelDailyRequests;
       const hasFreeQuota = !github.openRouterQuota?.available || !freeQuota || Number(freeQuota.remaining) > 0;
       canRunTeam = providers.dualReviewReady === true && hasFreeQuota;
+      canRunProposals = providers.proactiveProposalReady === true;
+      if (proposalNowButton) proposalNowButton.disabled = !canRunProposals;
       const freeQuotaLabel = github.openRouterQuota?.available && freeQuota
         ? ' · حصة OpenRouter المجانية اليوم: ' + Number(freeQuota.remaining) + ' متبقية من ' + Number(freeQuota.limit)
         : '';
       providerStatus.textContent = 'Gemini: ' + (providers.geminiConfigured ? 'جاهز' : 'غير مضبوط') +
         ' · OpenRouter: ' + (providers.openRouterConfigured ? 'جاهز' : 'غير مضبوط') +
         ' · النموذج: ' + (providers.openRouterModel || 'openrouter/free') +
-        ' · المراجعة المتبادلة: ' + (canRunTeam ? 'جاهزة' : 'متوقفة حتى ضبط المفتاحين والنموذج المجاني') +
+        ' · المراجعة المتبادلة للمهام البرمجية: ' + (canRunTeam ? 'جاهزة' : 'متوقفة حتى ضبط المفتاحين والنموذج المجاني') +
+        ' · اقتراحات الفريق المجانية: ' + (canRunProposals ? 'جاهزة' : 'تحتاج Gemini وتأكيد الخطة المجانية') +
         freeQuotaLabel;
       taskInput.disabled = !canRunTeam;
       runButton.disabled = !canRunTeam;
@@ -1564,9 +1569,11 @@ onAuthStateChanged(auth, async user => {
     } catch (githubError) {
       githubStatus.textContent = githubError.message || 'تعذر الاتصال بمستودع GitHub. راجع GITHUB_TOKEN وصلاحيات المستودع.';
       canRunTeam = false;
+      canRunProposals = false;
+      if (proposalNowButton) proposalNowButton.disabled = true;
       taskInput.disabled = true;
       runButton.disabled = true;
-      if (providerStatus) providerStatus.textContent = 'تعذر قراءة حالة مزودي الذكاء الاصطناعي؛ لا يمكن تشغيل مراجعة أحادية.';
+      if (providerStatus) providerStatus.textContent = 'تعذر قراءة حالة مزودي الذكاء الاصطناعي؛ لا يمكن التحقق من جاهزية الاقتراحات المجانية.';
     }
 
     refreshButton.disabled = false;

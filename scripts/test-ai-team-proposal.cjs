@@ -7,7 +7,8 @@ const {
   verifyElaWamyProposalRequest,
   parseElaWamyProactiveProposal,
   buildElaWamyProactiveProposalTask,
-  buildElaWamyProactiveProposalReport
+  buildElaWamyProactiveProposalReport,
+  reviewElaWamyProactiveProposalLocally
 } = await import('../server/ai-team-proposal.js');
 
 const {
@@ -33,6 +34,12 @@ assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('OPENROUTER_FRE
 });
 assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('DUAL_AI_PROVIDERS_NOT_CONFIGURED')), {
   errorCode: 'AI_PROVIDER_CONFIGURATION_MISSING', retryable: false, providerStatus: null, providerMessage: ''
+});
+assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('GEMINI_FREE_TIER_NOT_CONFIRMED')), {
+  errorCode: 'AI_PROVIDER_CONFIGURATION_MISSING', retryable: false, providerStatus: null, providerMessage: ''
+});
+assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('GEMINI_FREE_TIER_REQUIRES_PUBLIC_REPOSITORY')), {
+  errorCode: 'AI_PROVIDER_DATA_POLICY_UNSAFE', retryable: false, providerStatus: null, providerMessage: ''
 });
 assert.deepEqual(classifyElaWamyProactiveProposalError(Object.assign(new Error('network failure'), { name: 'TimeoutError' })), {
   errorCode: 'AI_PROVIDER_NETWORK_OR_TIMEOUT', retryable: true, providerStatus: null, providerMessage: 'network failure'
@@ -99,6 +106,35 @@ assert.equal(proposal.priorityScore.novelty, 3);
 assert.match(proposal.whySelected, /نفس موضع/);
 assert.equal(proposal.assumptions.length, 1);
 assert.equal(proposal.tradeoffs.length, 1);
+
+const localPass = reviewElaWamyProactiveProposalLocally(proposal, { reviewedPaths });
+assert.equal(localPass.reviewer, 'local-deterministic-safety-v1');
+assert.equal(localPass.status, 'PASS');
+assert.equal(localPass.findings.length, 0);
+assert.equal(localPass.checks.protectedPathsExcluded, true);
+
+const locallyRejectedProposal = {
+  ...proposal,
+  steps: [...proposal.steps, 'تعديل firestore.rules لإتاحة قراءة عامة للبيانات.']
+};
+const localReject = reviewElaWamyProactiveProposalLocally(locallyRejectedProposal, { reviewedPaths });
+assert.equal(localReject.status, 'CHANGES_REQUIRED');
+assert.ok(localReject.findings.some(item => item.code === 'PROTECTED_CHANGE_IN_PLAN'));
+
+const missingEvidenceProposal = {
+  ...proposal,
+  evidence: [{ path: '.env', detail: 'هذا المسار غير مسموح ولا يثبت سياقًا قابلًا للمراجعة.' }]
+};
+const missingEvidenceReview = reviewElaWamyProactiveProposalLocally(missingEvidenceProposal, { reviewedPaths });
+assert.equal(missingEvidenceReview.status, 'CHANGES_REQUIRED');
+assert.ok(missingEvidenceReview.findings.some(item => item.code === 'EVIDENCE_PATH_NOT_VERIFIED'));
+
+const secretInEvidenceReview = reviewElaWamyProactiveProposalLocally({
+  ...proposal,
+  evidence: [{ path: 'public/js/app.js', detail: 'API key sk-or-v1-abcdefghijklmnop1234567890 appears here.' }]
+}, { reviewedPaths });
+assert.ok(secretInEvidenceReview.findings.some(item => item.code === 'SECRET_LIKE_TEXT'),
+  'secret-like strings in evidence descriptions must be rejected too');
 
 const featureOnlyProposal = parseElaWamyProactiveProposal(JSON.stringify({
   recommendationAvailable: true,
@@ -212,5 +248,31 @@ assert.throws(() => parseElaWamyProactiveProposal(JSON.stringify({
   steps: ['one', 'two'], acceptanceCriteria: ['one', 'two'], testPlan: ['test']
 }), ['firestore.rules']), /AI_TEAM_PROPOSAL_RISK_TOO_HIGH/);
 
-console.log('AI Team proactive proposal checks passed: HMAC integrity, replay freshness, allowlisted files, risk guard, and explicit approval boundary.');
+const serverSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../server/server.js'), 'utf8');
+const proposalRouteStart = serverSource.indexOf("'/api/ai/team/proposals/generate'");
+const proposalRouteEnd = serverSource.indexOf("'/api/ai/team/tasks'", proposalRouteStart);
+assert.ok(proposalRouteStart >= 0 && proposalRouteEnd > proposalRouteStart, 'scheduled proposal route boundaries are present');
+const proposalRouteSource = serverSource.slice(proposalRouteStart, proposalRouteEnd);
+const adminUiSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/js/ai-team-admin.js'), 'utf8');
+const statusRouteStart = serverSource.indexOf("'/api/ai/team/github/status'");
+const statusRouteEnd = serverSource.indexOf("'/api/ai/team/settings'", statusRouteStart);
+const statusRouteSource = serverSource.slice(statusRouteStart, statusRouteEnd);
+assert.match(proposalRouteSource, /ELAWAMY_GEMINI_FREE_TIER_CONFIRMED !== 'true'/);
+assert.match(proposalRouteSource, /repository\.visibility !== 'public'/);
+assert.doesNotMatch(proposalRouteSource, /recentProposalContext/,
+  'internal Firestore proposal summaries must remain server-side and not be sent to Gemini');
+assert.match(proposalRouteSource, /requestElaWamyGeminiTextPrimary/);
+assert.match(proposalRouteSource, /reviewElaWamyProactiveProposalLocally/);
+const adjudicationNoProposalIndex = proposalRouteSource.indexOf("if (!proposal.recommendationAvailable)");
+const finalLocalReviewIndex = proposalRouteSource.indexOf("const proposalLocalReview = reviewElaWamyProactiveProposalLocally(proposal");
+assert.ok(adjudicationNoProposalIndex >= 0 && finalLocalReviewIndex > adjudicationNoProposalIndex,
+  'a legitimate no-proposal result must be handled before the local reviewer reads proposal details');
+assert.doesNotMatch(proposalRouteSource, /OPENROUTER_API_KEY|requestElaWamyOpenRouterReview|openRouterQuota/,
+  'scheduled proposals must not require or call a paid/external secondary provider');
+assert.match(statusRouteSource, /proactiveProposalReady: Boolean\(process\.env\.GEMINI_API_KEY && process\.env\.ELAWAMY_GEMINI_FREE_TIER_CONFIRMED === 'true'\)/);
+assert.match(adminUiSource, /canRunProposals = providers\.proactiveProposalReady === true/);
+assert.match(adminUiSource, /proposalNowButton\.disabled = !canRunProposals/);
+assert.match(adminUiSource, /اقتراحات الفريق المجانية/);
+
+console.log('AI Team proactive proposal checks passed: HMAC integrity, replay freshness, local deterministic safety review, free-tier-only generation, and explicit approval boundary.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -40,7 +40,8 @@ import {
   classifyElaWamyProactiveProposalError,
   parseElaWamyProactiveProposal,
   buildElaWamyProactiveProposalTask,
-  buildElaWamyProactiveProposalReport
+  buildElaWamyProactiveProposalReport,
+  reviewElaWamyProactiveProposalLocally
 } from './ai-team-proposal.js';
 import { buildElaWamyAutoRevisionPlan } from './ai-team-review-revision.js';
 import { isElaWamyTaskDecisionAlreadyApplied } from './ai-team-task-state.js';
@@ -5490,7 +5491,9 @@ app.get(
         geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
         openRouterConfigured: Boolean(process.env.OPENROUTER_API_KEY),
         openRouterModel,
-        dualReviewReady: Boolean(process.env.GEMINI_API_KEY && process.env.OPENROUTER_API_KEY && openRouterModelAllowed)
+        dualReviewReady: Boolean(process.env.GEMINI_API_KEY && process.env.OPENROUTER_API_KEY && openRouterModelAllowed),
+        geminiFreeTierConfirmed: process.env.ELAWAMY_GEMINI_FREE_TIER_CONFIRMED === 'true',
+        proactiveProposalReady: Boolean(process.env.GEMINI_API_KEY && process.env.ELAWAMY_GEMINI_FREE_TIER_CONFIRMED === 'true')
       };
       const fcmVapidKey = String(process.env.FCM_VAPID_KEY || '').trim();
       return res.json({ ok: true, ...status, aiProviders, openRouterQuota, fcmVapidKey });
@@ -5867,17 +5870,6 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     const recentProposalDocs = recentTasks.docs
       .filter(doc => doc.data()?.source === 'scheduled_proposal')
       .slice(0, 25);
-    const recentProposalContext = recentProposalDocs.map(doc => {
-      const data = doc.data() || {};
-      return {
-        title: String(data.proposal?.title || data.task || '').slice(0, 160),
-        type: String(data.proposal?.proposalType || 'unknown'),
-        opportunity: String(data.proposal?.opportunity || data.proposal?.problem || '').slice(0, 360),
-        status: String(data.status || ''),
-        createdAt: data.createdAt?.toDate?.()?.toISOString?.() || null
-      };
-    }).filter(item => item.title).map(item => JSON.stringify(item)).join('\n');
-
     // Reserve one of the selected 5/10 daily idea slots. Unresolved proposals do not
     // block the remaining daily ideas; every proposal remains approval-only.
     const dailyRunsSnap = await db.collection('aiTeamProposalRuns')
@@ -5902,13 +5894,9 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     }
 
     const apiKey = process.env.GEMINI_API_KEY;
-    const openRouterKey = process.env.OPENROUTER_API_KEY;
-    if (!apiKey || !openRouterKey) throw new Error('DUAL_AI_PROVIDERS_NOT_CONFIGURED');
-    const openRouterModel = String(process.env.OPENROUTER_REVIEW_MODEL || 'meta/muse-ember-1.1:free').trim();
-    if (openRouterModel !== 'openrouter/free' && !openRouterModel.endsWith(':free')) throw new Error('INVALID_FREE_OPENROUTER_MODEL');
-    const openRouterQuota = await getElaWamyOpenRouterFreeQuota();
-    if (openRouterQuota.available && openRouterQuota.freeModelDailyRequests.remaining < 1) {
-      throw new Error('OPENROUTER_FREE_DAILY_QUOTA_EXHAUSTED');
+    if (!apiKey) throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
+    if (process.env.ELAWAMY_GEMINI_FREE_TIER_CONFIRMED !== 'true') {
+      throw new Error('GEMINI_FREE_TIER_NOT_CONFIRMED');
     }
     const model = String(process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
     if (!/^[a-zA-Z0-9._-]{3,100}$/.test(model)) throw new Error('INVALID_GEMINI_MODEL');
@@ -5917,6 +5905,9 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     const repository = await getElaWamyGitHubRepositorySnapshot({
       task: scanTask, includeContents: true, maxFiles: 26, maxTotalChars: 115_000
     });
+    if (repository.visibility !== 'public') {
+      throw new Error('GEMINI_FREE_TIER_REQUIRES_PUBLIC_REPOSITORY');
+    }
     const groupBriefs = ELAWAMY_AI_TEAM_GROUPS.map((group, index) => [
       (index + 1) + '. ' + group.name,
       ...group.roles.map(([id, name, focus]) => ' - ' + name + ': ' + focus)
@@ -5941,51 +5932,51 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       'الفرع الأساسي: ' + repository.baseBranch,
       'Commit: ' + repository.headSha,
       'الملفات التي قُرئت: ' + repository.reviewedFiles + ' من أصل ' + repository.totalFiles,
-      'المقترحات الحديثة التي يجب تجنب تكرارها (العنوان والسياق والحالة):\n' + (recentProposalContext || 'لا توجد مقترحات سابقة مسجلة.'),
+      'لا ترسل أي ملخصات لمقترحات Firestore السابقة إلى مزود الذكاء الاصطناعي؛ سيفحص الخادم التكرار محليًا بعد التوليد.',
       'المسارات المقروءة: ' + repository.reviewedPaths.join(', '),
       'محتوى الملفات:\n' + repository.contextText
     ].join('\n\n');
 
-    const initialProposal = await requestElaWamyGeminiText({
+    const initialProposalRaw = await requestElaWamyGeminiTextPrimary({
       apiKey, model, systemInstruction: ELAWAMY_AI_DEVELOPMENT_SYSTEM,
       prompt, maxOutputTokens: 5000, maxTextChars: 28_000, thinkingLevel: 'high'
     });
-    const independentReview = await requestElaWamyOpenRouterReview({
-      prompt: [
-        'أنت مراجع مستقل خصومي لاقتراح فريق العوامي. لا توافق تلقائيًا على اقتراح Gemini ولا تشترط وجود bug أو عطل لقبول تطوير مفيد.',
-        'أعد فحص الأدلة ومسارات التنفيذ في السياق. تحقّق من وجود الوظيفة الحالية أو احتمال تكرارها في ملفات أخرى، وحدد ما إذا كانت الحاجة والميزة المقترحة مدعومتين فعلًا.',
-        'راجع بصورة خصومية قائمة الأفكار البديلة والدرجة الموزونة. هل توجد فكرة أعلى قيمة أو أكثر جدة؟ هل الدرجات الأربع مدعومة بالأدلة أم متفائلة؟ هل الفكرة المختارة تكرر اقتراحًا حديثًا بصياغة مختلفة؟ افحص القيمة مقابل تكلفة التنفيذ والصيانة والأداء وتجربة الهاتف وإمكانية التراجع والمخاطر والاختبارات.',
-        'ابحث عن افتراضات مخفية أو ادعاءات غير مثبتة أو أثر جانبي على رحلة المستخدم أو بياناته. لا تخترع معلومات أو ملفات أو نتائج اختبارات.',
-        'افحص أن الملفات والأدلة موجودة ضمن قائمة reviewedPaths، وأن الخطة لا تمس قواعد Firestore أو الأسرار أو الدفع أو النشر أو بيانات الإنتاج.',
-        'إذا كان الاقتراح مكررًا أو ضعيف القيمة أو غير محدد أو لم يكن الدليل كافيًا، أعد recommendationAvailable=false. لا ترفضه لمجرد أن الموقع لا يحتوي على خطأ.',
-        'يجب أن يتضمن whySelected وبديلين على الأقل وassumptions وtradeoffs. لا تعرض سلسلة التفكير الداخلية؛ أعد أسباب القرار والأدلة فقط.',
-        'أعد JSON صالحًا فقط بنفس البنية المطلوبة. لا تضف Markdown ولا معلومات غير مثبتة.',
-        'المقترحات الحديثة التي يجب فحص عدم تكرارها:\n' + (recentProposalContext || 'لا توجد مقترحات سابقة مسجلة.'),
-        'المسارات المقروءة: ' + repository.reviewedPaths.join(', '),
-        'محتوى المستودع الذي تمت قراءته:\n' + repository.contextText,
-        'اقتراح Gemini الأولي:\n' + initialProposal
-      ].join('\n\n'),
-      maxTokens: 4200,
-      reasoningEffort: 'high'
-    });
-    if (!independentReview) throw new Error('OPENROUTER_PROPOSAL_REVIEW_UNAVAILABLE');
-    const independentProposal = parseElaWamyProactiveProposal(independentReview, repository.reviewedPaths);
-    if (!independentProposal.recommendationAvailable) {
+    const initialProposal = parseElaWamyProactiveProposal(initialProposalRaw, repository.reviewedPaths);
+    if (!initialProposal.recommendationAvailable) {
       await runRef.set({
-        status: 'no_proposal', reason: independentProposal.reason, sourceCommit: repository.headSha,
-        proposalReviewStage: 'openrouter_adversarial',
+        status: 'no_proposal', reason: initialProposal.reason, sourceCommit: repository.headSha,
+        proposalReviewStage: 'gemini_free_tier_generation',
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
       }, { merge: true });
-      return res.json({ ok: true, created: false, reason: independentProposal.reason });
+      return res.json({ ok: true, created: false, reason: initialProposal.reason });
     }
 
-    const adjudicatedProposalRaw = await requestElaWamyGeminiText({
+    const initialLocalReview = reviewElaWamyProactiveProposalLocally(initialProposal, {
+      reviewedPaths: repository.reviewedPaths
+    });
+    if (initialLocalReview.status !== 'PASS') {
+      await runRef.set({
+        status: 'no_proposal',
+        reason: 'local_safety_review_rejected',
+        proposalReviewStage: 'local_deterministic_precheck',
+        proposalReview: initialLocalReview,
+        sourceCommit: repository.headSha,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      return res.json({
+        ok: true, created: false, reason: 'local_safety_review_rejected',
+        review: initialLocalReview
+      });
+    }
+
+    const adjudicatedProposalRaw = await requestElaWamyGeminiTextPrimary({
       apiKey,
       model,
       systemInstruction: [
-        'أنت المحكّم النهائي لاقتراح فريق العوامي بعد تحليل Gemini ومراجعة OpenRouter المستقلة.',
-        'لا تتبنّ أي نتيجة لمجرد أن نموذجًا آخر ذكرها. تحقّق من كل دليل ومسار داخل محتوى المستودع المرفق.',
+        'أنت المحكّم النهائي لاقتراح فريق العوامي بعد مراجعة أولية من Gemini وفحص محلي حتمي للسياسات والبنية.',
+        'مهم: الفحص المحلي ليس مراجع ذكاء اصطناعي مستقلًا ولا يثبت صحة المعنى؛ لا تصفه بذلك. أعد فحص الاقتراح والأدلة والمسارات المقروءة بنفسك.',
         'افحص التكرار عبر الصفحات والوظائف والمسارات والمقترحات السابقة، واقبل الاقتراح فقط إذا كانت له قيمة إضافية حقيقية. اختبر نقديًا قائمة الأفكار البديلة ودرجات قيمة المستخدم والجدة وقابلية التنفيذ وقوة الدليل، وخفّض أي درجة مبالغ فيها. قارن البدائل والمخاطر والافتراضات والمقايضات.',
+        'لا تقترح تعديل firestore.rules أو الأسرار أو الدفع أو المالية أو إعدادات النشر أو GitHub Actions أو بيانات الإنتاج أو ملفات lock.',
         'إذا لم يثبت الاحتياج أو لم تكن الأدلة كافية أو كان الاقتراح مكررًا، أعد recommendationAvailable=false.',
         'إذا أبقيت الاقتراح، حسّن صياغته وخطة اختباره ومعايير قبوله دون توسيع نطاق الملفات. لا تضف مسارات غير مقروءة.',
         'لا تعرض سلسلة التفكير الداخلية. أعد JSON النهائي وأسباب القرار المختصرة فقط.'
@@ -5993,11 +5984,11 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       prompt: [
         'المهمة: اختيار أفضل اقتراح واحد مفيد للمستخدم، مع رفض التكرار والافتراضات غير المدعومة.',
         'المستودع: ' + repository.repository + ' · Commit: ' + repository.headSha,
-        'المقترحات الحديثة التي يجب تجنبها:\n' + (recentProposalContext || 'لا توجد مقترحات سابقة مسجلة.'),
+        'لا ترسل أي ملخصات لمقترحات Firestore السابقة إلى مزود الذكاء الاصطناعي؛ سيفحص الخادم التكرار محليًا بعد التوليد.',
         'المسارات التي قرأها الفريق فقط: ' + repository.reviewedPaths.join(', '),
         'محتوى الملفات المقروءة:\n' + repository.contextText,
-        'اقتراح Gemini الأولي:\n' + initialProposal,
-        'المراجعة الخصومية المستقلة من OpenRouter:\n' + independentReview,
+        'اقتراح Gemini الأولي:\n' + initialProposalRaw,
+        'نتيجة الفحص المحلي الحتمي (فحص سياسات وبنية فقط، وليس مراجعة ذكاء اصطناعي مستقلة):\n' + JSON.stringify(initialLocalReview),
         'أعد نفس JSON المطلوب مع whySelected وalternativesConsidered وassumptions وtradeoffs، أو recommendationAvailable=false عند عدم كفاية الدليل.'
       ].join('\n\n'),
       maxOutputTokens: 5000,
@@ -6012,6 +6003,24 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
       }, { merge: true });
       return res.json({ ok: true, created: false, reason: proposal.reason });
+    }
+    const proposalLocalReview = reviewElaWamyProactiveProposalLocally(proposal, {
+      reviewedPaths: repository.reviewedPaths
+    });
+    if (proposalLocalReview.status !== 'PASS') {
+      await runRef.set({
+        status: 'no_proposal',
+        reason: 'local_safety_review_rejected',
+        proposalReviewStage: 'local_deterministic_final_check',
+        proposalReview: proposalLocalReview,
+        sourceCommit: repository.headSha,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      return res.json({
+        ok: true, created: false,
+        reason: 'local_safety_review_rejected',
+        review: proposalLocalReview
+      });
     }
 
     const normalizeProposalTitle = value => String(value || '')
@@ -6036,13 +6045,20 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     }
 
     const task = buildElaWamyProactiveProposalTask(proposal);
-    const report = buildElaWamyProactiveProposalReport(proposal, repository);
+    const report = [
+      buildElaWamyProactiveProposalReport(proposal, repository),
+      '',
+      '## آلية المراجعة المجانية',
+      'تم استخدام Gemini على الخطة المجانية المؤكدة، مع فحص محلي حتمي للمسارات والأدلة والحدود المحمية واكتمال الخطة.',
+      'الفحص المحلي ليس مراجع ذكاء اصطناعي مستقلًا ولا يثبت صحة التحليل الدلالي؛ لذلك تبقى مراجعة الأدمن والموافقة البشرية مطلوبة.'
+    ].join('\n');
     const roleSummary = ELAWAMY_AI_TEAM_ROLES.map(role => ({
       id: role.id, name: role.name, group: role.group, groupName: role.groupName
     }));
     await taskRef.create({
       task, report,
-      reviewer: 'Gemini HIGH analysis + OpenRouter HIGH adversarial review + Gemini HIGH adjudication',
+      reviewer: 'Gemini free-tier analysis + local deterministic safety checks + Gemini free-tier adjudication',
+      proposalReview: proposalLocalReview,
       roles: roleSummary,
       groups: ELAWAMY_AI_TEAM_GROUPS.map(group => ({ id: group.id, name: group.name, roles: group.roles.map(role => role[1]) })),
       repository: {

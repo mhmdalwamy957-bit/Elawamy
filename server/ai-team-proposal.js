@@ -36,7 +36,10 @@ export function classifyElaWamyProactiveProposalError(error) {
   if (/OPENROUTER_FREE_DAILY_QUOTA_EXHAUSTED/.test(message)) {
     return { errorCode: 'OPENROUTER_FREE_QUOTA_EXHAUSTED', retryable: false, providerStatus: null, providerMessage: '' };
   }
-  if (/DUAL_AI_PROVIDERS_NOT_CONFIGURED|AI_NOT_CONFIGURED|OPENROUTER_NOT_CONFIGURED/.test(message)) {
+  if (/GEMINI_FREE_TIER_REQUIRES_PUBLIC_REPOSITORY/.test(message)) {
+    return { errorCode: 'AI_PROVIDER_DATA_POLICY_UNSAFE', retryable: false, providerStatus: null, providerMessage: '' };
+  }
+  if (/DUAL_AI_PROVIDERS_NOT_CONFIGURED|GEMINI_FREE_TIER_NOT_CONFIRMED|GEMINI_API_KEY_NOT_CONFIGURED|AI_NOT_CONFIGURED|OPENROUTER_NOT_CONFIGURED/.test(message)) {
     return { errorCode: 'AI_PROVIDER_CONFIGURATION_MISSING', retryable: false, providerStatus: null, providerMessage: '' };
   }
   if (/INVALID_FREE_OPENROUTER_MODEL|INVALID_GEMINI_MODEL|INVALID_OPENROUTER_MODEL/.test(message)) {
@@ -208,6 +211,109 @@ export function parseElaWamyProactiveProposal(raw, reviewedPaths = []) {
     steps,
     acceptanceCriteria,
     testPlan
+  };
+}
+
+
+export function reviewElaWamyProactiveProposalLocally(proposal, { reviewedPaths = [] } = {}) {
+  const findings = [];
+  const addFinding = (code, message) => findings.push({ severity: 'high', code, message });
+  const reviewed = new Set((Array.isArray(reviewedPaths) ? reviewedPaths : []).map(value => String(value || '')));
+  const files = Array.isArray(proposal?.files) ? proposal.files.map(value => String(value || '')) : [];
+  const evidence = Array.isArray(proposal?.evidence) ? proposal.evidence : [];
+  const steps = Array.isArray(proposal?.steps) ? proposal.steps.map(value => String(value || '')) : [];
+  const acceptanceCriteria = Array.isArray(proposal?.acceptanceCriteria) ? proposal.acceptanceCriteria : [];
+  const testPlan = Array.isArray(proposal?.testPlan) ? proposal.testPlan : [];
+  const candidateIdeas = Array.isArray(proposal?.candidateIdeas) ? proposal.candidateIdeas.map(value => String(value || '')) : [];
+  const alternatives = Array.isArray(proposal?.alternativesConsidered) ? proposal.alternativesConsidered : [];
+  const assumptions = Array.isArray(proposal?.assumptions) ? proposal.assumptions : [];
+  const tradeoffs = Array.isArray(proposal?.tradeoffs) ? proposal.tradeoffs : [];
+
+  if (!reviewed.size) addFinding('REVIEWED_PATHS_MISSING', 'لا توجد قائمة موثوقة بالملفات التي تمت قراءتها.');
+  if (files.length < 1 || files.length > 6) addFinding('FILE_SCOPE_INVALID', 'يجب أن يحتوي الاقتراح على ملف واحد إلى ستة ملفات مرتبطة.');
+  for (const path of files) {
+    if (!reviewed.has(path) || !/^[A-Za-z0-9_.\/-]+$/.test(path) || path.startsWith('/') || path.includes('..') || BLOCKED_PATH.test(path)) {
+      addFinding('FILE_NOT_ALLOWED', 'يوجد ملف خارج نطاق القراءة أو ضمن الملفات المحمية: ' + path.slice(0, 180));
+    }
+  }
+
+  if (evidence.length < 1) addFinding('EVIDENCE_MISSING', 'لا يوجد دليل مرتبط بملفات تمت قراءتها.');
+  for (const item of evidence) {
+    const path = String(item?.path || '');
+    const detail = String(item?.detail || '').trim();
+    if (!reviewed.has(path) || BLOCKED_PATH.test(path) || !/^[A-Za-z0-9_.\/-]+$/.test(path) || path.startsWith('/') || path.includes('..')) {
+      addFinding('EVIDENCE_PATH_NOT_VERIFIED', 'مسار الدليل غير موجود ضمن الملفات المقروءة أو محمي: ' + path.slice(0, 180));
+    }
+    if (detail.length < 20) addFinding('EVIDENCE_TOO_WEAK', 'وصف أحد الأدلة قصير ولا يوضح ما الذي يدعمه.');
+  }
+
+  if (!['low', 'medium'].includes(String(proposal?.riskLevel || '').toLowerCase())) {
+    addFinding('RISK_LEVEL_NOT_ALLOWED', 'المراجعة المحلية لا تسمح بالمخاطر العالية أو غير المحددة.');
+  }
+  if (steps.length < 2 || acceptanceCriteria.length < 2 || testPlan.length < 1) {
+    addFinding('PLAN_INCOMPLETE', 'خطة التنفيذ أو معايير القبول أو خطة الاختبار غير مكتملة.');
+  }
+  if (candidateIdeas.length < 3 || alternatives.length < 2 || assumptions.length < 1 || tradeoffs.length < 1) {
+    addFinding('REASONING_INCOMPLETE', 'مقارنة البدائل أو الأفكار أو الافتراضات أو المقايضات غير مكتملة.');
+  }
+
+  const score = proposal?.priorityScore || {};
+  const scoreValues = ['userImpact', 'novelty', 'feasibility', 'confidence'].map(key => Number(score[key]));
+  if (!scoreValues.every(value => Number.isInteger(value) && value >= 1 && value <= 5)) {
+    addFinding('PRIORITY_SCORE_INVALID', 'تقييم الأولوية خارج النطاق المسموح.');
+  } else {
+    const expectedTotal = Math.round((
+      Number(score.userImpact) * 0.40 +
+      Number(score.novelty) * 0.25 +
+      Number(score.feasibility) * 0.20 +
+      Number(score.confidence) * 0.15
+    ) * 20);
+    if (Number(score.total) !== expectedTotal) addFinding('PRIORITY_SCORE_MISMATCH', 'الدرجة الموزونة لا تطابق الأوزان المحسوبة داخل الخادم.');
+  }
+
+  const secretPattern = /(?:AIza[0-9A-Za-z_-]{20,}|sk-(?:or-v1-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/i;
+  const proposalText = [
+    proposal?.title, proposal?.opportunity, proposal?.benefit, proposal?.whySelected,
+    ...steps, ...acceptanceCriteria, ...testPlan, ...candidateIdeas, ...alternatives, ...assumptions, ...tradeoffs,
+    ...evidence.map(item => item?.detail || '')
+  ].map(value => String(value || '')).join('\n');
+  if (secretPattern.test(proposalText)) addFinding('SECRET_LIKE_TEXT', 'يحتوي نص الاقتراح على نمط يشبه مفتاحًا أو سرًا.');
+
+  const protectedTargetPattern = /(?:firestore(?:\.rules)?|firebase\.json|firebase-config\.generated\.json|\.env(?:\b|\/)|\.github\/workflows|vercel\.json|package(?:-lock)?\.json|server\/(?:server\.js|finance\.js|xpay\.js|order-service\.js)|\b(?:payment|payments|finance|wallet|xpay|deployment|deploy|github actions|production data|credentials?|secrets?)\b|قواعد\s*firestore|المدفوعات|المالية|المحفظة|بيانات الإنتاج|الأسرار|مفاتيح API)/i;
+  const mutationPattern = /(?:\b(?:edit|change|modify|delete|remove|drop|disable|enable|deploy|publish|merge|migrate|rewrite|alter|configure|update|write)\b|تعديل|تغيير|حذف|مسح|تعطيل|تفعيل|نشر|دمج|ترحيل|كتابة|تحديث)/i;
+  for (const step of steps) {
+    if (protectedTargetPattern.test(step) && mutationPattern.test(step)) {
+      addFinding('PROTECTED_CHANGE_IN_PLAN', 'تتضمن خطوة تنفيذ تغييرًا في مجال محمي مثل الأسرار أو الدفع أو قواعد البيانات أو النشر.');
+      break;
+    }
+  }
+
+  const normalize = value => String(value || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, '');
+  const ideaKeys = candidateIdeas.map(normalize).filter(Boolean);
+  if (new Set(ideaKeys).size !== ideaKeys.length || ideaKeys.includes(normalize(proposal?.title))) {
+    addFinding('IDEAS_NOT_DISTINCT', 'الأفكار البديلة يجب أن تكون متميزة عن بعضها وعن الاقتراح المختار.');
+  }
+
+  return {
+    reviewer: 'local-deterministic-safety-v1',
+    status: findings.length ? 'CHANGES_REQUIRED' : 'PASS',
+    summary: findings.length
+      ? 'لم يجتز الاقتراح جميع فحوص البنية والسياسات المحلية؛ لم يتم اعتماده.'
+      : 'اجتاز الاقتراح فحوص المسارات والأدلة والحدود المحمية واكتمال الخطة والدرجات. هذا فحص محلي حتمي وليس مراجعة ذكاء اصطناعي مستقلة.',
+    checks: {
+      reviewedFiles: reviewed.size,
+      proposedFiles: files.length,
+      evidenceItems: evidence.length,
+      riskLevel: String(proposal?.riskLevel || ''),
+      protectedPathsExcluded: files.every(path => reviewed.has(path) && !BLOCKED_PATH.test(path)),
+      planComplete: steps.length >= 2 && acceptanceCriteria.length >= 2 && testPlan.length >= 1,
+      reasoningComplete: candidateIdeas.length >= 3 && alternatives.length >= 2 && assumptions.length >= 1 && tradeoffs.length >= 1
+    },
+    findings
   };
 }
 
