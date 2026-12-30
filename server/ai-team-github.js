@@ -155,7 +155,11 @@ export function redactSecrets(content) {
     .replace(/(sk-or-v1-[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,})/g, '[REDACTED_PROVIDER_KEY]')
     .replace(/(FIREBASE_SERVICE_ACCOUNT\s*[:=]\s*)\{[\s\S]*?\}/gi, '$1[REDACTED_ENV_SECRET]')
     .replace(/((?:GEMINI_API_KEY|OPENROUTER_API_KEY|VERCEL_TOKEN|SUPABASE_SERVICE_ROLE_KEY|FIREBASE_SERVICE_ACCOUNT)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[REDACTED_ENV_SECRET]')
-    .replace(/(-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/g, '[REDACTED_PRIVATE_KEY]');
+    .replace(/(-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )? PRIVATE KEY-----)/g, '[REDACTED_PRIVATE_KEY]')
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[REDACTED_EMAIL]')
+    .replace(/(\b(?:phone|mobile|whatsapp|telephone|tel|contact number|رقم الهاتف|رقم التليفون|رقم الموبايل|واتساب|موبايل)\b\s*[:=]\s*["']?)(\+?(?:\d[\s().-]?){7,15})/gi, '$1[REDACTED_PHONE]')
+    .replace(/\b01[0125]\d{8}\b/g, '[REDACTED_PHONE]')
+    .replace(/\+\d[\d\s().-]{7,18}\d/g, '[REDACTED_PHONE]');
 }
 
 async function mapLimit(items, limit, mapper) {
