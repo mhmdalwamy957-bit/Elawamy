@@ -5491,7 +5491,9 @@ app.get(
         geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
         openRouterConfigured: Boolean(process.env.OPENROUTER_API_KEY),
         openRouterModel,
-        dualReviewReady: Boolean(process.env.GEMINI_API_KEY && process.env.OPENROUTER_API_KEY && openRouterModelAllowed)
+        dualReviewReady: Boolean(process.env.GEMINI_API_KEY && process.env.OPENROUTER_API_KEY && openRouterModelAllowed),
+        geminiFreeTierConfirmed: process.env.ELAWAMY_GEMINI_FREE_TIER_CONFIRMED === 'true',
+        proactiveProposalReady: Boolean(process.env.GEMINI_API_KEY && process.env.ELAWAMY_GEMINI_FREE_TIER_CONFIRMED === 'true')
       };
       const fcmVapidKey = String(process.env.FCM_VAPID_KEY || '').trim();
       return res.json({ ok: true, ...status, aiProviders, openRouterQuota, fcmVapidKey });
