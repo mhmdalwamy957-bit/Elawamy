@@ -250,6 +250,10 @@ const statusRouteSource = serverSource.slice(statusRouteStart, statusRouteEnd);
 assert.match(proposalRouteSource, /ELAWAMY_GEMINI_FREE_TIER_CONFIRMED !== 'true'/);
 assert.match(proposalRouteSource, /requestElaWamyGeminiTextPrimary/);
 assert.match(proposalRouteSource, /reviewElaWamyProactiveProposalLocally/);
+const adjudicationNoProposalIndex = proposalRouteSource.indexOf("if (!proposal.recommendationAvailable)");
+const finalLocalReviewIndex = proposalRouteSource.indexOf("const proposalLocalReview = reviewElaWamyProactiveProposalLocally(proposal");
+assert.ok(adjudicationNoProposalIndex >= 0 && finalLocalReviewIndex > adjudicationNoProposalIndex,
+  'a legitimate no-proposal result must be handled before the local reviewer reads proposal details');
 assert.doesNotMatch(proposalRouteSource, /OPENROUTER_API_KEY|requestElaWamyOpenRouterReview|openRouterQuota/,
   'scheduled proposals must not require or call a paid/external secondary provider');
 assert.match(statusRouteSource, /proactiveProposalReady: Boolean\(process\.env\.GEMINI_API_KEY && process\.env\.ELAWAMY_GEMINI_FREE_TIER_CONFIRMED === 'true'\)/);
