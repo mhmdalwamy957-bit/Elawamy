@@ -12,10 +12,18 @@ const assert = require('node:assert/strict');
     getElaWamyGitHubRepositorySnapshot,
     createElaWamyGitHubDraftPullRequest,
     getElaWamyGitHubPullRequestChecks,
-    applyTextReplacements
+    applyTextReplacements,
+    redactSecrets
   } = await import('../server/ai-team-github.js');
 
   const source = 'const flag = false;\nexport { flag };\n';
+  const publicContextSample = 'Contact: sample@example.com\nMobile: 01012345678\nWhatsApp: +20 100 123 4567\nAPI key: sk-or-v1-abcdefghijklmnop1234567890';
+  const sanitizedPublicContext = redactSecrets(publicContextSample);
+  assert.doesNotMatch(sanitizedPublicContext, /sample@example\.com|01012345678|\+20 100 123 4567|sk-or-v1-/i,
+    'free-tier prompt context must redact personal email, Egyptian/international phone numbers, and provider secrets');
+  assert.match(sanitizedPublicContext, /REDACTED_EMAIL/);
+  assert.match(sanitizedPublicContext, /REDACTED_PHONE/);
+  assert.match(sanitizedPublicContext, /REDACTED_PROVIDER_KEY/);
   assert.ok(applyTextReplacements(source, [{ old: 'const flag = false;', new: 'const flag = true;' }]).startsWith('const flag = true;'));
   assert.throws(() => applyTextReplacements(source, [{ old: 'const missing = false;', new: 'x' }]), /replacement anchor was not found exactly once/);
   assert.throws(() => applyTextReplacements(source + source, [{ old: 'const flag = false;', new: 'x' }]), /replacement anchor was not found exactly once/);
