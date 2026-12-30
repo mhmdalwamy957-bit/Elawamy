@@ -6004,24 +6004,6 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       thinkingLevel: 'high'
     });
     const proposal = parseElaWamyProactiveProposal(adjudicatedProposalRaw, repository.reviewedPaths);
-    const proposalLocalReview = reviewElaWamyProactiveProposalLocally(proposal, {
-      reviewedPaths: repository.reviewedPaths
-    });
-    if (proposalLocalReview.status !== 'PASS') {
-      await runRef.set({
-        status: 'no_proposal',
-        reason: proposal.recommendationAvailable ? 'local_safety_review_rejected' : proposal.reason,
-        proposalReviewStage: 'local_deterministic_final_check',
-        proposalReview: proposalLocalReview,
-        sourceCommit: repository.headSha,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp()
-      }, { merge: true });
-      return res.json({
-        ok: true, created: false,
-        reason: proposal.recommendationAvailable ? 'local_safety_review_rejected' : proposal.reason,
-        review: proposalLocalReview
-      });
-    }
     if (!proposal.recommendationAvailable) {
       await runRef.set({
         status: 'no_proposal', reason: proposal.reason, sourceCommit: repository.headSha,
@@ -6029,6 +6011,24 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
       }, { merge: true });
       return res.json({ ok: true, created: false, reason: proposal.reason });
+    }
+    const proposalLocalReview = reviewElaWamyProactiveProposalLocally(proposal, {
+      reviewedPaths: repository.reviewedPaths
+    });
+    if (proposalLocalReview.status !== 'PASS') {
+      await runRef.set({
+        status: 'no_proposal',
+        reason: 'local_safety_review_rejected',
+        proposalReviewStage: 'local_deterministic_final_check',
+        proposalReview: proposalLocalReview,
+        sourceCommit: repository.headSha,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      return res.json({
+        ok: true, created: false,
+        reason: 'local_safety_review_rejected',
+        review: proposalLocalReview
+      });
     }
 
     const normalizeProposalTitle = value => String(value || '')
