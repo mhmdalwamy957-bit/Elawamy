@@ -24,6 +24,9 @@ const assert = require('node:assert/strict');
   assert.match(sanitizedPublicContext, /REDACTED_EMAIL/);
   assert.match(sanitizedPublicContext, /REDACTED_PHONE/);
   assert.match(sanitizedPublicContext, /REDACTED_PROVIDER_KEY/);
+  const samplePrivateKey = '-----BEGIN PRIVATE KEY-----\\nunit-test-material\\n-----END PRIVATE KEY-----';
+  assert.equal(redactSecrets(samplePrivateKey), '[REDACTED_PRIVATE_KEY]',
+    'private key blocks must remain redacted after the new personal-data filters');
   assert.ok(applyTextReplacements(source, [{ old: 'const flag = false;', new: 'const flag = true;' }]).startsWith('const flag = true;'));
   assert.throws(() => applyTextReplacements(source, [{ old: 'const missing = false;', new: 'x' }]), /replacement anchor was not found exactly once/);
   assert.throws(() => applyTextReplacements(source + source, [{ old: 'const flag = false;', new: 'x' }]), /replacement anchor was not found exactly once/);
