@@ -38,6 +38,9 @@ assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('DUAL_AI_PROVID
 assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('GEMINI_FREE_TIER_NOT_CONFIRMED')), {
   errorCode: 'AI_PROVIDER_CONFIGURATION_MISSING', retryable: false, providerStatus: null, providerMessage: ''
 });
+assert.deepEqual(classifyElaWamyProactiveProposalError(new Error('GEMINI_FREE_TIER_REQUIRES_PUBLIC_REPOSITORY')), {
+  errorCode: 'AI_PROVIDER_DATA_POLICY_UNSAFE', retryable: false, providerStatus: null, providerMessage: ''
+});
 assert.deepEqual(classifyElaWamyProactiveProposalError(Object.assign(new Error('network failure'), { name: 'TimeoutError' })), {
   errorCode: 'AI_PROVIDER_NETWORK_OR_TIMEOUT', retryable: true, providerStatus: null, providerMessage: 'network failure'
 });
@@ -248,6 +251,9 @@ const statusRouteStart = serverSource.indexOf("'/api/ai/team/github/status'");
 const statusRouteEnd = serverSource.indexOf("'/api/ai/team/settings'", statusRouteStart);
 const statusRouteSource = serverSource.slice(statusRouteStart, statusRouteEnd);
 assert.match(proposalRouteSource, /ELAWAMY_GEMINI_FREE_TIER_CONFIRMED !== 'true'/);
+assert.match(proposalRouteSource, /repository\.visibility !== 'public'/);
+assert.doesNotMatch(proposalRouteSource, /recentProposalContext/,
+  'internal Firestore proposal summaries must remain server-side and not be sent to Gemini');
 assert.match(proposalRouteSource, /requestElaWamyGeminiTextPrimary/);
 assert.match(proposalRouteSource, /reviewElaWamyProactiveProposalLocally/);
 const adjudicationNoProposalIndex = proposalRouteSource.indexOf("if (!proposal.recommendationAvailable)");
