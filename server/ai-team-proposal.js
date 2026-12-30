@@ -36,6 +36,9 @@ export function classifyElaWamyProactiveProposalError(error) {
   if (/OPENROUTER_FREE_DAILY_QUOTA_EXHAUSTED/.test(message)) {
     return { errorCode: 'OPENROUTER_FREE_QUOTA_EXHAUSTED', retryable: false, providerStatus: null, providerMessage: '' };
   }
+  if (/GEMINI_FREE_TIER_REQUIRES_PUBLIC_REPOSITORY/.test(message)) {
+    return { errorCode: 'AI_PROVIDER_DATA_POLICY_UNSAFE', retryable: false, providerStatus: null, providerMessage: '' };
+  }
   if (/DUAL_AI_PROVIDERS_NOT_CONFIGURED|GEMINI_FREE_TIER_NOT_CONFIRMED|GEMINI_API_KEY_NOT_CONFIGURED|AI_NOT_CONFIGURED|OPENROUTER_NOT_CONFIGURED/.test(message)) {
     return { errorCode: 'AI_PROVIDER_CONFIGURATION_MISSING', retryable: false, providerStatus: null, providerMessage: '' };
   }
