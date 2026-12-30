@@ -243,11 +243,19 @@ const proposalRouteStart = serverSource.indexOf("'/api/ai/team/proposals/generat
 const proposalRouteEnd = serverSource.indexOf("'/api/ai/team/tasks'", proposalRouteStart);
 assert.ok(proposalRouteStart >= 0 && proposalRouteEnd > proposalRouteStart, 'scheduled proposal route boundaries are present');
 const proposalRouteSource = serverSource.slice(proposalRouteStart, proposalRouteEnd);
+const adminUiSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/js/ai-team-admin.js'), 'utf8');
+const statusRouteStart = serverSource.indexOf("'/api/ai/team/github/status'");
+const statusRouteEnd = serverSource.indexOf("'/api/ai/team/settings'", statusRouteStart);
+const statusRouteSource = serverSource.slice(statusRouteStart, statusRouteEnd);
 assert.match(proposalRouteSource, /ELAWAMY_GEMINI_FREE_TIER_CONFIRMED !== 'true'/);
 assert.match(proposalRouteSource, /requestElaWamyGeminiTextPrimary/);
 assert.match(proposalRouteSource, /reviewElaWamyProactiveProposalLocally/);
 assert.doesNotMatch(proposalRouteSource, /OPENROUTER_API_KEY|requestElaWamyOpenRouterReview|openRouterQuota/,
   'scheduled proposals must not require or call a paid/external secondary provider');
+assert.match(statusRouteSource, /proactiveProposalReady: Boolean\(process\.env\.GEMINI_API_KEY && process\.env\.ELAWAMY_GEMINI_FREE_TIER_CONFIRMED === 'true'\)/);
+assert.match(adminUiSource, /canRunProposals = providers\.proactiveProposalReady === true/);
+assert.match(adminUiSource, /proposalNowButton\.disabled = !canRunProposals/);
+assert.match(adminUiSource, /اقتراحات الفريق المجانية/);
 
 console.log('AI Team proactive proposal checks passed: HMAC integrity, replay freshness, local deterministic safety review, free-tier-only generation, and explicit approval boundary.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
