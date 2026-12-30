@@ -274,7 +274,8 @@ export function reviewElaWamyProactiveProposalLocally(proposal, { reviewedPaths 
   const secretPattern = /(?:AIza[0-9A-Za-z_-]{20,}|sk-(?:or-v1-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/i;
   const proposalText = [
     proposal?.title, proposal?.opportunity, proposal?.benefit, proposal?.whySelected,
-    ...steps, ...acceptanceCriteria, ...testPlan, ...candidateIdeas, ...alternatives, ...assumptions, ...tradeoffs
+    ...steps, ...acceptanceCriteria, ...testPlan, ...candidateIdeas, ...alternatives, ...assumptions, ...tradeoffs,
+    ...evidence.map(item => item?.detail || '')
   ].map(value => String(value || '')).join('\n');
   if (secretPattern.test(proposalText)) addFinding('SECRET_LIKE_TEXT', 'يحتوي نص الاقتراح على نمط يشبه مفتاحًا أو سرًا.');
 
