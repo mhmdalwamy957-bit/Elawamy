@@ -5870,17 +5870,6 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     const recentProposalDocs = recentTasks.docs
       .filter(doc => doc.data()?.source === 'scheduled_proposal')
       .slice(0, 25);
-    const recentProposalContext = recentProposalDocs.map(doc => {
-      const data = doc.data() || {};
-      return {
-        title: String(data.proposal?.title || data.task || '').slice(0, 160),
-        type: String(data.proposal?.proposalType || 'unknown'),
-        opportunity: String(data.proposal?.opportunity || data.proposal?.problem || '').slice(0, 360),
-        status: String(data.status || ''),
-        createdAt: data.createdAt?.toDate?.()?.toISOString?.() || null
-      };
-    }).filter(item => item.title).map(item => JSON.stringify(item)).join('\n');
-
     // Reserve one of the selected 5/10 daily idea slots. Unresolved proposals do not
     // block the remaining daily ideas; every proposal remains approval-only.
     const dailyRunsSnap = await db.collection('aiTeamProposalRuns')
@@ -5916,6 +5905,9 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
     const repository = await getElaWamyGitHubRepositorySnapshot({
       task: scanTask, includeContents: true, maxFiles: 26, maxTotalChars: 115_000
     });
+    if (repository.visibility !== 'public') {
+      throw new Error('GEMINI_FREE_TIER_REQUIRES_PUBLIC_REPOSITORY');
+    }
     const groupBriefs = ELAWAMY_AI_TEAM_GROUPS.map((group, index) => [
       (index + 1) + '. ' + group.name,
       ...group.roles.map(([id, name, focus]) => ' - ' + name + ': ' + focus)
@@ -5940,7 +5932,7 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       'الفرع الأساسي: ' + repository.baseBranch,
       'Commit: ' + repository.headSha,
       'الملفات التي قُرئت: ' + repository.reviewedFiles + ' من أصل ' + repository.totalFiles,
-      'المقترحات الحديثة التي يجب تجنب تكرارها (العنوان والسياق والحالة):\n' + (recentProposalContext || 'لا توجد مقترحات سابقة مسجلة.'),
+      'لا ترسل أي ملخصات لمقترحات Firestore السابقة إلى مزود الذكاء الاصطناعي؛ سيفحص الخادم التكرار محليًا بعد التوليد.',
       'المسارات المقروءة: ' + repository.reviewedPaths.join(', '),
       'محتوى الملفات:\n' + repository.contextText
     ].join('\n\n');
@@ -5992,7 +5984,7 @@ app.post('/api/ai/team/proposals/generate', async (req, res) => {
       prompt: [
         'المهمة: اختيار أفضل اقتراح واحد مفيد للمستخدم، مع رفض التكرار والافتراضات غير المدعومة.',
         'المستودع: ' + repository.repository + ' · Commit: ' + repository.headSha,
-        'المقترحات الحديثة التي يجب تجنبها:\n' + (recentProposalContext || 'لا توجد مقترحات سابقة مسجلة.'),
+        'لا ترسل أي ملخصات لمقترحات Firestore السابقة إلى مزود الذكاء الاصطناعي؛ سيفحص الخادم التكرار محليًا بعد التوليد.',
         'المسارات التي قرأها الفريق فقط: ' + repository.reviewedPaths.join(', '),
         'محتوى الملفات المقروءة:\n' + repository.contextText,
         'اقتراح Gemini الأولي:\n' + initialProposalRaw,
