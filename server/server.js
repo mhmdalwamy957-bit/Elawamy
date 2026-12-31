@@ -5068,6 +5068,13 @@ app.post(
   rateLimit({ name: 'ai-chat-daily', maxRequests: 30, windowMs: 24 * 60 * 60 * 1000 }),
   async (req, res) => {
     try {
+      if (process.env.ELAWAMY_GEMINI_FREE_TIER_CONFIRMED !== 'true') {
+        return res.status(503).json({
+          error: 'AI_FREE_TIER_NOT_CONFIRMED',
+          message: 'مساعد العوامي متوقف مؤقتًا لحماية رصيدك. لن يتم إرسال طلبات إلى Gemini قبل التأكد من أن مشروع Google مؤهل للخطة المجانية.'
+        });
+      }
+
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
         return res.status(503).json({

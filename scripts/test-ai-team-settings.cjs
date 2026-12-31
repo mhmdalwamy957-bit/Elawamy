@@ -27,17 +27,27 @@ const path = require('node:path');
     'utf8'
   );
   const cronEntries = [...scheduleWorkflow.matchAll(/^\s+- cron: '([^']+)'$/gm)].map(match => match[1]);
-  assert.deepEqual(cronEntries, [
-    '17 1 * * *', '17 3 * * *', '17 5 * * *', '17 7 * * *', '17 9 * * *',
-    '17 11 * * *', '17 13 * * *', '17 15 * * *', '17 17 * * *', '17 19 * * *'
-  ]);
-  const scheduleRunner = fs.readFileSync(
-    path.join(__dirname, 'run-ai-team-proactive-proposal.mjs'),
-    'utf8'
-  );
-  const mappedSlots = [...scheduleRunner.matchAll(/^\s*\['([^']+)', '([0-9]+)'\],?$/gm)]
-    .map(match => [match[1], Number(match[2])]);
-  assert.deepEqual(mappedSlots, cronEntries.map((cron, index) => [cron, index]));
+  assert.deepEqual(cronEntries, [],
+    'proactive proposal cron schedules must stay paused until Gemini Free Tier eligibility is confirmed');
+  assert.match(scheduleWorkflow, /repository_dispatch:/,
+    'manual admin proposal dispatch must remain available');
+  assert.match(scheduleWorkflow, /workflow_dispatch:/,
+    'manual workflow dispatch must remain available');
+  assert.doesNotMatch(scheduleWorkflow, /^\s+- cron:/m,
+    'no automatic proposal jobs may run while free-tier eligibility is unknown');
+
+  const serverSource = fs.readFileSync(path.join(__dirname, '../server/server.js'), 'utf8');
+  const aiChatStart = serverSource.indexOf("app.post(" + String.fromCharCode(10) + "  '/api/ai/chat',");
+  assert.ok(aiChatStart >= 0, 'the AI chat route must exist');
+  const draftsRouteStart = serverSource.indexOf("app.get(" + String.fromCharCode(10) + "  '/api/ai/drafts'", aiChatStart);
+  assert.ok(draftsRouteStart > aiChatStart, 'the AI chat route boundary must be found');
+  const aiChatSource = serverSource.slice(aiChatStart, draftsRouteStart);
+  const freeTierGuardPosition = aiChatSource.indexOf("ELAWAMY_GEMINI_FREE_TIER_CONFIRMED !== 'true'");
+  const geminiRequestPosition = aiChatSource.indexOf('generativelanguage.googleapis.com');
+  assert.ok(freeTierGuardPosition >= 0 && geminiRequestPosition > freeTierGuardPosition,
+    'customer AI chat must stop before any Gemini request unless project Free Tier eligibility is explicitly confirmed');
+  assert.match(aiChatSource, /AI_FREE_TIER_NOT_CONFIRMED/,
+    'the AI chat route must explain that the AI feature is paused while the free tier is unconfirmed');
 
   const valid = validateElaWamyAiTeamSettings({
     proposalsPerDay: 10,
