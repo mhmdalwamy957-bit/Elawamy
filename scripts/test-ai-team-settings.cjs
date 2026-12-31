@@ -26,20 +26,20 @@ const path = require('node:path');
     path.join(__dirname, '../.github/workflows/ai-team-proactive-proposals.yml'),
     'utf8'
   );
-  const cronEntries = [...scheduleWorkflow.matchAll(/^\\s+- cron: '([^']+)'$/gm)].map(match => match[1]);
+  const cronEntries = [...scheduleWorkflow.matchAll(/^\s+- cron: '([^']+)'$/gm)].map(match => match[1]);
   assert.deepEqual(cronEntries, [],
     'proactive proposal cron schedules must stay paused until Gemini Free Tier eligibility is confirmed');
   assert.match(scheduleWorkflow, /repository_dispatch:/,
     'manual admin proposal dispatch must remain available');
   assert.match(scheduleWorkflow, /workflow_dispatch:/,
     'manual workflow dispatch must remain available');
-  assert.doesNotMatch(scheduleWorkflow, /^\\s+- cron:/m,
+  assert.doesNotMatch(scheduleWorkflow, /^\s+- cron:/m,
     'no automatic proposal jobs may run while free-tier eligibility is unknown');
 
   const serverSource = fs.readFileSync(path.join(__dirname, '../server/server.js'), 'utf8');
-  const aiChatStart = serverSource.indexOf("app.post(\\n  '/api/ai/chat',");
+  const aiChatStart = serverSource.indexOf("app.post(" + String.fromCharCode(10) + "  '/api/ai/chat',");
   assert.ok(aiChatStart >= 0, 'the AI chat route must exist');
-  const draftsRouteStart = serverSource.indexOf("app.get(\\n  '/api/ai/drafts'", aiChatStart);
+  const draftsRouteStart = serverSource.indexOf("app.get(" + String.fromCharCode(10) + "  '/api/ai/drafts'", aiChatStart);
   assert.ok(draftsRouteStart > aiChatStart, 'the AI chat route boundary must be found');
   const aiChatSource = serverSource.slice(aiChatStart, draftsRouteStart);
   const freeTierGuardPosition = aiChatSource.indexOf("ELAWAMY_GEMINI_FREE_TIER_CONFIRMED !== 'true'");
