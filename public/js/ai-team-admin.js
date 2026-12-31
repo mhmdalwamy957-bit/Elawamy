@@ -1550,11 +1550,13 @@ onAuthStateChanged(auth, async user => {
       const freeQuotaLabel = github.openRouterQuota?.available && freeQuota
         ? ' · حصة OpenRouter المجانية اليوم: ' + Number(freeQuota.remaining) + ' متبقية من ' + Number(freeQuota.limit)
         : '';
-      providerStatus.textContent = 'Gemini: ' + (providers.geminiConfigured ? 'جاهز' : 'غير مضبوط') +
+      providerStatus.textContent = 'Gemini: ' + (providers.geminiConfigured
+        ? (providers.geminiFreeTierConfirmed ? 'الخطة المجانية مؤكدة' : 'المفتاح موجود لكن الاستدعاء متوقف لحماية الرصيد')
+        : 'غير مضبوط') +
         ' · OpenRouter: ' + (providers.openRouterConfigured ? 'جاهز' : 'غير مضبوط') +
         ' · النموذج: ' + (providers.openRouterModel || 'openrouter/free') +
         ' · المراجعة المتبادلة للمهام البرمجية: ' + (canRunTeam ? 'جاهزة' : 'متوقفة حتى ضبط المفتاحين والنموذج المجاني') +
-        ' · اقتراحات الفريق المجانية: ' + (canRunProposals ? 'جاهزة' : 'تحتاج Gemini وتأكيد الخطة المجانية') +
+        ' · اقتراحات الفريق المجانية: ' + (canRunProposals ? 'جاهزة' : 'متوقفة حتى تأكيد أهلية Gemini Free Tier') +
         freeQuotaLabel;
       taskInput.disabled = !canRunTeam;
       runButton.disabled = !canRunTeam;
