@@ -1,17 +1,8 @@
 name: ElaWamy AI Team Proactive Suggestions
 
 on:
-  schedule:
-    - cron: '17 1 * * *'
-    - cron: '17 3 * * *'
-    - cron: '17 5 * * *'
-    - cron: '17 7 * * *'
-    - cron: '17 9 * * *'
-    - cron: '17 11 * * *'
-    - cron: '17 13 * * *'
-    - cron: '17 15 * * *'
-    - cron: '17 17 * * *'
-    - cron: '17 19 * * *'
+  # Automatic runs are paused until Gemini Free Tier eligibility is confirmed.
+  # Manual dispatch remains available; the backend independently enforces the same guard.
   repository_dispatch:
     types: [elawamy-ai-team-manual-proposal]
   workflow_dispatch:
